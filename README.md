@@ -17,11 +17,11 @@ AIswitch+ is derived from the upstream project but is **not affiliated with, end
 
 To preserve existing local installations, these on-device identifiers intentionally remain unchanged:
 
-| Purpose | Retained identifier |
-| --- | --- |
-| Data directory | `.cc-switch` |
-| SQLite database | `cc-switch.db` |
-| Deep-link scheme | `ccswitch` |
+| Purpose            | Retained identifier    |
+| ------------------ | ---------------------- |
+| Data directory     | `.cc-switch`           |
+| SQLite database    | `cc-switch.db`         |
+| Deep-link scheme   | `ccswitch`             |
 | Desktop identifier | `com.ccswitch.desktop` |
 
 They are compatibility details, **not** the AIswitch+ product name. Do not manually rename, migrate, or delete them to rebrand an existing installation.
@@ -40,6 +40,37 @@ pnpm test:unit
 
 `pnpm build` creates a local build; it does not imply that a public release exists.
 
+## Repository and workspace layout
+
+This is one Git project with two independent working copies, not a shared folder:
+
+- Windows source workspace: `G:\Download_G\AIswitch+`
+- Debian source workspace (SSD): `/home/y/work/AIswitch+`
+
+Both clones contain the same tracked source and synchronize through the private GitHub remote. Each machine creates its own ignored dependencies and build cache; never copy `node_modules/`, `dist/`, `src-tauri/target/`, `.tmp/`, or `.cargo/` between them.
+
+```text
+AIswitch+/
+├── src/                React/Vite renderer: components, hooks, contexts, i18n
+├── src-tauri/          Rust/Tauri backend: commands, services, database, proxy
+├── tests/              Vitest, Testing Library, and MSW tests
+├── docs/               user manuals, Linux CLI/TUI handoff, sync policy
+├── assets/             packaged images and other static assets
+├── scripts/            development and release helpers
+├── package.json        frontend commands and dependencies
+└── AGENTS.md           contributor rules
+```
+
+On Debian, keep source, `node_modules`, and Cargo targets under `/home/y/work/AIswitch+`. The HDD at `/srv/data` holds only local, untracked operational files:
+
+```text
+/srv/data/builds/       finished packages
+/srv/data/downloads/    downloaded files
+/srv/data/archives/     compressed backups
+```
+
+Live AI-tool settings and databases stay outside the repository and are never committed. See the [GitHub sync policy](docs/github-sync-policy.md) and [Linux CLI/TUI handoff](docs/linux-tui-handoff.md) for the workflow and current Linux scope.
+
 ## Documentation
 
 - [English user manual](docs/user-manual/en/README.md)
@@ -49,7 +80,7 @@ pnpm test:unit
 
 ## Release status
 
-This working copy has no configured public AIswitch+ repository, website, release channel, updater feed, or signing key. Do not infer official downloads, release artifacts, sponsorships, or support channels from this repository. The preserved upstream remote is provenance only and is not an AIswitch+ publishing target.
+The private GitHub repository is for development synchronization only. There is no public AIswitch+ repository, website, release channel, updater feed, or signing key. Do not infer official downloads, release artifacts, sponsorships, or support channels from this repository. The preserved upstream remote is provenance only and is not an AIswitch+ publishing target.
 
 ## Validation safety
 

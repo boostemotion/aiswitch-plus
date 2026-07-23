@@ -17,12 +17,12 @@ AIswitch+ basiert auf dem Upstream-Projekt, ist jedoch **weder mit CC Switch ode
 
 Damit vorhandene lokale Installationen weiter funktionieren, bleiben diese gerätebezogenen Kennungen absichtlich unverändert:
 
-| Zweck | Beibehaltene Kennung |
-| --- | --- |
-| Datenverzeichnis | `.cc-switch` |
-| SQLite-Datenbank | `cc-switch.db` |
-| Deep-Link-Schema | `ccswitch` |
-| Desktop-Kennung | `com.ccswitch.desktop` |
+| Zweck            | Beibehaltene Kennung   |
+| ---------------- | ---------------------- |
+| Datenverzeichnis | `.cc-switch`           |
+| SQLite-Datenbank | `cc-switch.db`         |
+| Deep-Link-Schema | `ccswitch`             |
+| Desktop-Kennung  | `com.ccswitch.desktop` |
 
 Dies sind Kompatibilitätsdetails und **nicht** der Produktname AIswitch+. Benennen, migrieren oder löschen Sie diese Kennungen nicht manuell, um eine bestehende Installation umzubenennen.
 
@@ -40,6 +40,37 @@ pnpm test:unit
 
 `pnpm build` erstellt einen lokalen Build. Daraus folgt nicht, dass eine öffentliche Veröffentlichung existiert.
 
+## Repository- und Workspace-Struktur
+
+Dies ist ein Git-Projekt mit zwei unabhängigen Arbeitskopien, kein gemeinsam genutzter Ordner:
+
+- Windows-Quellarbeitsbereich: `G:\Download_G\AIswitch+`
+- Debian-Quellarbeitsbereich (SSD): `/home/y/work/AIswitch+`
+
+Beide Klone enthalten denselben versionierten Quellcode und synchronisieren über das private GitHub-Remote. Abhängigkeiten und Build-Caches werden auf jeder Maschine separat erzeugt. Kopieren Sie `node_modules/`, `dist/`, `src-tauri/target/`, `.tmp/` oder `.cargo/` nicht zwischen den Rechnern.
+
+```text
+AIswitch+/
+├── src/                React/Vite-Renderer: components, hooks, contexts, i18n
+├── src-tauri/          Rust/Tauri-Backend: commands, services, database, proxy
+├── tests/              Vitest-, Testing-Library- und MSW-Tests
+├── docs/               Handbücher, Linux-CLI/TUI-Übergabe, Synchronisationsrichtlinie
+├── assets/             Verpackte Bilder und andere statische Assets
+├── scripts/            Hilfen für Entwicklung und Release
+├── package.json        Frontend-Befehle und Abhängigkeiten
+└── AGENTS.md           Regeln für Mitwirkende
+```
+
+Unter Debian liegen Quellcode, `node_modules` und Cargo-Targets in `/home/y/work/AIswitch+`. Die HDD unter `/srv/data` enthält nur lokale, nicht von Git verfolgte Betriebsdateien:
+
+```text
+/srv/data/builds/       fertige Pakete
+/srv/data/downloads/    heruntergeladene Dateien
+/srv/data/archives/     komprimierte Backups
+```
+
+Echte Einstellungen und Datenbanken der KI-Werkzeuge liegen außerhalb des Repositorys und werden nie committet. Details zum Ablauf und zum aktuellen Linux-Umfang stehen in der [GitHub-Synchronisationsrichtlinie](docs/github-sync-policy.md) und der [Linux-CLI/TUI-Übergabe](docs/linux-tui-handoff.md).
+
 ## Dokumentation
 
 - [English user manual](docs/user-manual/en/README.md)
@@ -49,7 +80,7 @@ pnpm test:unit
 
 ## Veröffentlichungsstatus
 
-Für diese Arbeitskopie sind weder ein öffentliches AIswitch+-Repository oder eine Website noch ein Release-Kanal, Update-Feed oder Signaturschlüssel konfiguriert. Aus diesem Repository dürfen keine offiziellen Downloads, Release-Artefakte, Sponsoren oder Support-Kanäle abgeleitet werden. Der beibehaltene Upstream-Remote dient ausschließlich der Herkunftsdokumentation und ist kein Veröffentlichungsziel für AIswitch+.
+Das private GitHub-Repository dient ausschließlich der Entwicklungssynchronisierung. Es gibt kein öffentliches AIswitch+-Repository, keine Website, keinen Release-Kanal, keinen Update-Feed und keinen Signaturschlüssel. Aus diesem Repository dürfen keine offiziellen Downloads, Release-Artefakte, Sponsoren oder Support-Kanäle abgeleitet werden. Der beibehaltene Upstream-Remote dient ausschließlich der Herkunftsdokumentation und ist kein Veröffentlichungsziel für AIswitch+.
 
 ## Sicherheit bei der Validierung
 
