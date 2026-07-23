@@ -1,4 +1,4 @@
-use crate::config::{get_home_dir, write_text_file};
+use crate::config::{ensure_config_directory, get_home_dir, write_text_file};
 use crate::error::AppError;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -158,7 +158,7 @@ pub fn write_gemini_env_atomic(map: &HashMap<String, String>) -> Result<(), AppE
 
     // 确保目录存在
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "Gemini")?;
 
         // 设置目录权限为 700（仅所有者可读写执行）
         #[cfg(unix)]
@@ -296,7 +296,7 @@ fn update_selected_type(selected_type: &str) -> Result<(), AppError> {
 
     // 确保目录存在
     if let Some(parent) = settings_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "Gemini")?;
     }
 
     // 读取现有的 settings.json（如果存在）

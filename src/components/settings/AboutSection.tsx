@@ -1,10 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   Copy,
-  ExternalLink,
-  Github,
-  Globe,
   Info,
   Loader2,
   RefreshCw,
@@ -14,6 +11,7 @@ import {
   ArrowUpCircle,
   ChevronDown,
   Stethoscope,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,18 +26,22 @@ import { toast } from "sonner";
 import { getVersion } from "@tauri-apps/api/app";
 import { settingsApi } from "@/lib/api";
 import type {
+  PackageJunctionRestoreReport,
   ToolInstallation,
   ToolInstallationReport,
+  ToolLifecycleSafetyReport,
 } from "@/lib/api/settings";
-import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
 import { motion } from "framer-motion";
 import appIcon from "@/assets/icons/app-icon.png";
+import { AntigravityIcon } from "@/components/BrandIcons";
 import { APP_ICON_MAP } from "@/config/appConfig";
 import type { AppId } from "@/lib/api/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
+import { UPSTREAM_REPOSITORY_URL } from "@/lib/updater";
+import { useUpdate } from "@/contexts/UpdateContext";
 import { ToolUpgradeConfirmDialog } from "./ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "./ToolInstallRow";
 
@@ -62,13 +64,20 @@ interface ToolVersion {
 const TOOL_NAMES = [
   "claude",
   "codex",
-  "gemini",
+  "antigravity",
+  "grok",
   "opencode",
   "openclaw",
   "hermes",
 ] as const;
 type ToolName = (typeof TOOL_NAMES)[number];
 type ToolLifecycleAction = "install" | "update";
+
+// This card manages the `agy` CLI only. Its publisher documents background
+// self-updates, not a stable foreground update command, so it is installable
+// but intentionally excluded from direct Update and Update All actions.
+const hasForegroundUpdate = (tool: ToolName) => tool !== "antigravity";
+const isAgyCli = (tool: ToolName) => tool === "antigravity";
 
 type WslShellPreference = {
   wslShell?: string | null;
@@ -124,16 +133,36 @@ const HERMES_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy B
   HERMES_WINDOWS_INSTALL_SCRIPT,
 )}`;
 
+const AGY_WINDOWS_INSTALL_SCRIPT = `
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("agy-install-" + [guid]::NewGuid().ToString() + ".ps1")
+$exitCode = 1
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri "https://antigravity.google/cli/install.ps1" -OutFile $tmp -ErrorAction Stop
+  & $tmp
+  if ($null -eq $LASTEXITCODE) { $exitCode = 0 } else { $exitCode = $LASTEXITCODE }
+} catch {
+  $exitCode = 1
+} finally {
+  Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+}
+exit $exitCode
+`;
+const AGY_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
+  AGY_WINDOWS_INSTALL_SCRIPT,
+)}`;
+
 const POSIX_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 ${posixScriptInstallCommand("https://claude.ai/install.sh")} || npm i -g @anthropic-ai/claude-code@latest
 # Codex
 npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
+# Grok Build
+npm i -g @xai-official/grok@latest
 # OpenCode
 ${posixScriptInstallCommand("https://opencode.ai/install")} || npm i -g opencode-ai@latest
 # OpenClaw
 npm i -g openclaw@latest
+# Antigravity CLI (agy)
+${posixScriptInstallCommand("https://antigravity.google/cli/install.sh")}
 # Hermes
 ${posixScriptInstallCommand("https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh")}`;
 
@@ -141,12 +170,14 @@ const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 npm i -g @anthropic-ai/claude-code@latest
 # Codex
 npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
+# Grok Build
+npm i -g @xai-official/grok@latest
 # OpenCode
 npm i -g opencode-ai@latest
 # OpenClaw
 npm i -g openclaw@latest
+# Antigravity CLI (agy)
+${AGY_WINDOWS_INSTALL_COMMAND}
 # Hermes
 ${HERMES_WINDOWS_INSTALL_COMMAND}`;
 
@@ -157,7 +188,8 @@ const ONE_CLICK_INSTALL_COMMANDS = isWindows()
 const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini CLI",
+  antigravity: "Antigravity CLI (agy)",
+  grok: "Grok Build",
   opencode: "OpenCode",
   openclaw: "OpenClaw",
   hermes: "Hermes",
@@ -169,14 +201,24 @@ function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
 }
 
-const TOOL_APP_IDS: Record<ToolName, AppId> = {
+const TOOL_APP_IDS: Record<Exclude<ToolName, "antigravity">, AppId> = {
   claude: "claude",
   codex: "codex",
-  gemini: "gemini",
+  grok: "grokbuild",
   opencode: "opencode",
   openclaw: "openclaw",
   hermes: "hermes",
 };
+
+function toolIcon(tool: ToolName) {
+  if (tool === "antigravity") {
+    return <AntigravityIcon size={14} />;
+  }
+
+  return (
+    APP_ICON_MAP[TOOL_APP_IDS[tool]]?.icon ?? <Terminal className="h-4 w-4" />
+  );
+}
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
 // 设置页用 Radix Tabs，非激活 Tab 会被卸载——每次切回「关于」都重挂 AboutSection，若都
@@ -208,13 +250,13 @@ function mergeToolVersions(
 export function AboutSection({ isPortable }: AboutSectionProps) {
   // ... (use hooks as before) ...
   const { t } = useTranslation();
+  const { hasUpdate, upstreamRelease, isChecking, checkUpdate } = useUpdate();
   // 惰性初始化自模块缓存：重挂时首帧即渲染上次的值，避免 loading 闪烁；首次挂载缓存
   // 为空则回退到原始初值（null / loading）。
   const [version, setVersion] = useState<string | null>(() => appVersionCache);
   const [isLoadingVersion, setIsLoadingVersion] = useState(
     () => appVersionCache === null,
   );
-  const [isDownloading, setIsDownloading] = useState(false);
   const [toolVersions, setToolVersions] = useState<ToolVersion[]>(
     () => toolVersionsCache?.data ?? [],
   );
@@ -230,9 +272,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     null,
   );
   const [showInstallCommands, setShowInstallCommands] = useState(false);
-
-  const { hasUpdate, updateInfo, checkUpdate, resetDismiss, isChecking } =
-    useUpdate();
 
   const [wslShellByTool, setWslShellByTool] = useState<
     Record<string, WslShellPreference>
@@ -250,6 +289,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     toolNames: ToolName[];
     plans: ToolInstallationReport[];
   } | null>(null);
+  // setState is asynchronous, so this ref closes the double-confirm window before
+  // the modal can unmount and the normal busy-state render can take effect.
+  const upgradeConfirmationInFlight = useRef(false);
   // 升级 preflight(probe 阶段)的 in-flight 工具集合。
   // probeToolInstallations 是个 1-3 秒级别的跨进程探测(对每个工具跑 --version + canonicalize),
   // 在它返回之前 toolActions / batchAction 都还没被置位 → 按钮不会 disabled → 用户快速双击
@@ -261,6 +303,41 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     () => new Set(),
   );
 
+  const describeLifecycleSafety = useCallback(
+    (report: ToolLifecycleSafetyReport) =>
+      t(`settings.toolLifecycleSafety.${report.reason}`, {
+        tool: toolDisplayName(report.tool),
+        path: report.config_path,
+        defaultValue: t("settings.toolLifecycleSafety.unknown", {
+          tool: toolDisplayName(report.tool),
+          path: report.config_path,
+        }),
+      }),
+    [t],
+  );
+
+  const describeLifecycleSafetyError = useCallback(
+    (error: unknown) => {
+      const message = extractErrorMessage(error);
+      // Tauri normally forwards the backend message verbatim, but allow a transport
+      // prefix while keeping Windows drive-letter colons inside the captured path.
+      const match = message.match(
+        /tool_lifecycle_safety:([^:]+):([^:]*):(.*)$/s,
+      );
+      if (!match) {
+        return null;
+      }
+      return describeLifecycleSafety({
+        reason: match[1] || "unknown",
+        tool: match[2] || "",
+        config_path: match[3] || "",
+        allows_execution: false,
+        config_is_link: true,
+      });
+    },
+    [describeLifecycleSafety],
+  );
+
   const toolVersionByName = useMemo(() => {
     return new Map(toolVersions.map((tool) => [tool.name, tool]));
   }, [toolVersions]);
@@ -269,7 +346,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     () =>
       TOOL_NAMES.filter((toolName) => {
         const tool = toolVersionByName.get(toolName);
-        return isUpdateAvailable(tool?.version, tool?.latest_version);
+        return (
+          hasForegroundUpdate(toolName) &&
+          isUpdateAvailable(tool?.version, tool?.latest_version)
+        );
       }),
     [toolVersionByName],
   );
@@ -417,82 +497,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ... (handlers like handleOpenReleaseNotes, handleCheckUpdate) ...
-
-  const handleOpenReleaseNotes = useCallback(async () => {
-    try {
-      const targetVersion = updateInfo?.availableVersion ?? version ?? "";
-      const displayVersion = targetVersion.startsWith("v")
-        ? targetVersion
-        : targetVersion
-          ? `v${targetVersion}`
-          : "";
-
-      if (!displayVersion) {
-        await settingsApi.openExternal(
-          "https://github.com/farion1231/cc-switch/releases",
-        );
-        return;
-      }
-
-      await settingsApi.openExternal(
-        `https://github.com/farion1231/cc-switch/releases/tag/${displayVersion}`,
-      );
-    } catch (error) {
-      console.error("[AboutSection] Failed to open release notes", error);
-      toast.error(t("settings.openReleaseNotesFailed"));
-    }
-  }, [t, updateInfo?.availableVersion, version]);
-
-  const handleCheckUpdate = useCallback(async () => {
-    if (hasUpdate) {
-      if (isPortable) {
-        try {
-          await settingsApi.checkUpdates();
-        } catch (error) {
-          console.error("[AboutSection] Portable update failed", error);
-        }
-        return;
-      }
-
-      setIsDownloading(true);
-      try {
-        resetDismiss();
-        const installed = await settingsApi.installUpdateAndRestart();
-        if (!installed) {
-          toast.success(t("settings.upToDate"), { closeButton: true });
-        }
-      } catch (error) {
-        console.error("[AboutSection] Update failed", error);
-        toast.error(t("settings.updateFailed"), {
-          description: extractErrorMessage(error) || undefined,
-          closeButton: true,
-        });
-        try {
-          await settingsApi.checkUpdates();
-        } catch (fallbackError) {
-          console.error(
-            "[AboutSection] Failed to open fallback updater",
-            fallbackError,
-          );
-        }
-      } finally {
-        setIsDownloading(false);
-      }
-      return;
-    }
-
-    try {
-      const available = await checkUpdate();
-      if (!available) {
-        toast.success(t("settings.upToDate"), { closeButton: true });
-      }
-    } catch (error) {
-      console.error("[AboutSection] Check update failed", error);
-      toast.error(t("settings.checkUpdateFailed"));
-    }
-  }, [checkUpdate, hasUpdate, isPortable, resetDismiss, t]);
-
   const handleCopyInstallCommands = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(ONE_CLICK_INSTALL_COMMANDS);
@@ -502,6 +506,34 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       toast.error(t("settings.installCommandsCopyFailed"));
     }
   }, [t]);
+
+  const handleCheckUpstreamRelease = useCallback(async () => {
+    try {
+      const available = await checkUpdate();
+      toast.success(
+        available
+          ? t("settings.upstreamUpdateFound")
+          : t("settings.upstreamUpToDate"),
+        { closeButton: true },
+      );
+    } catch (error) {
+      console.error("[AboutSection] Failed to check upstream release", error);
+      toast.error(t("settings.checkUpstreamReleaseFailed"), {
+        closeButton: true,
+      });
+    }
+  }, [checkUpdate, t]);
+
+  const handleOpenUpstreamRelease = useCallback(async () => {
+    try {
+      await settingsApi.openExternal(
+        upstreamRelease?.releaseUrl ?? `${UPSTREAM_REPOSITORY_URL}/releases`,
+      );
+    } catch (error) {
+      console.error("[AboutSection] Failed to open upstream release", error);
+      toast.error(t("settings.openReleaseNotesFailed"), { closeButton: true });
+    }
+  }, [t, upstreamRelease?.releaseUrl]);
 
   // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
   // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、
@@ -574,6 +606,8 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         soft: boolean;
         kind?: "notRunnable" | "versionUnchanged";
       }[] = [];
+      const protectedLinksVerified: ToolLifecycleSafetyReport[] = [];
+      const restoredPackageJunctions: PackageJunctionRestoreReport[] = [];
       let succeeded = 0;
 
       for (const toolName of toolNames) {
@@ -583,10 +617,16 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           const previousVersion = previousTool?.version ?? null;
           const previousLatestVersion = previousTool?.latest_version ?? null;
 
-          await settingsApi.runToolLifecycleAction(
+          const executionResult = await settingsApi.runToolLifecycleAction(
             [toolName],
             action,
             wslShellByTool,
+          );
+          protectedLinksVerified.push(
+            ...executionResult.protected_links_verified,
+          );
+          restoredPackageJunctions.push(
+            ...executionResult.restored_package_junctions,
           );
           // 静默执行真正结束后刷新该工具版本，卡片立即反映结果。
           const refreshed = await refreshToolVersions(
@@ -642,7 +682,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             `[AboutSection] Failed to run tool action for ${toolName}`,
             error,
           );
-          const detail = extractErrorMessage(error) || String(error);
+          const detail =
+            describeLifecycleSafetyError(error) ??
+            extractErrorMessage(error) ??
+            String(error);
           failures.push({ toolName, detail, soft: false });
         } finally {
           setToolActions((prev) => {
@@ -663,12 +706,34 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           : t("settings.toolUpdate");
 
       if (failures.length === 0) {
+        const protectedLinkDescription = [
+          ...protectedLinksVerified.map((report) =>
+            t("settings.toolLifecycleSafety.link_preserved", {
+              tool: toolDisplayName(report.tool),
+              path: report.config_path,
+            }),
+          ),
+          ...restoredPackageJunctions.map((report) =>
+            t("settings.toolLifecycleSafety.package_junction_restored", {
+              tool: toolDisplayName(report.tool),
+              path: report.package_entry,
+              target: report.target,
+            }),
+          ),
+        ].join("\n");
         toast.success(
           t("settings.toolActionDone", {
             count: succeeded,
             action: actionLabel,
           }),
-          { closeButton: true },
+          {
+            description: protectedLinkDescription ? (
+              <span className="whitespace-pre-line">
+                {protectedLinkDescription}
+              </span>
+            ) : undefined,
+            closeButton: true,
+          },
         );
         return;
       }
@@ -686,6 +751,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             .join("\n")
         : failures[0]?.detail;
 
+      const failureDescriptionNode = failureDescription ? (
+        <span className="whitespace-pre-line">{failureDescription}</span>
+      ) : undefined;
       const hardFailures = failures.filter((f) => !f.soft);
       const allSoftVersionUnchanged =
         failures.length > 0 &&
@@ -699,13 +767,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             ? t("settings.toolActionVersionUnchangedTitle")
             : t("settings.toolActionInstalledNotRunnable"),
           {
-            description: failureDescription || undefined,
+            description: failureDescriptionNode,
             closeButton: true,
           },
         );
       } else if (succeeded === 0) {
         toast.error(t("settings.toolActionFailed"), {
-          description: failureDescription || undefined,
+          description: failureDescriptionNode,
           closeButton: true,
         });
       } else {
@@ -716,7 +784,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             failed: failures.length,
             action: actionLabel,
           }),
-          { description: failureDescription || undefined, closeButton: true },
+          { description: failureDescriptionNode, closeButton: true },
         );
       }
     },
@@ -726,6 +794,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       toolVersionByName,
       refreshToolVersions,
       diagnoseToolSilently,
+      describeLifecycleSafetyError,
     ],
   );
 
@@ -755,6 +824,75 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         return next;
       });
       try {
+        let safetyReports: ToolLifecycleSafetyReport[];
+        try {
+          safetyReports = await settingsApi.preflightToolLifecycleAction(
+            toolNames,
+            action,
+            wslShellByTool,
+          );
+        } catch (error) {
+          console.error(
+            "[AboutSection] lifecycle safety preflight failed",
+            error,
+          );
+          toast.error(
+            describeLifecycleSafetyError(error) ??
+              t("settings.toolLifecycleSafety.preflight_failed"),
+            { closeButton: true },
+          );
+          return;
+        }
+
+        if (!Array.isArray(safetyReports)) {
+          console.error(
+            "[AboutSection] lifecycle safety preflight returned a non-array response",
+            safetyReports,
+          );
+          toast.error(t("settings.toolLifecycleSafety.preflight_failed"), {
+            closeButton: true,
+          });
+          return;
+        }
+
+        const reportsByTool = new Map(
+          safetyReports
+            .filter(
+              (report): report is ToolLifecycleSafetyReport =>
+                typeof report?.tool === "string" &&
+                typeof report.allows_execution === "boolean" &&
+                typeof report.reason === "string" &&
+                typeof report.config_path === "string" &&
+                typeof report.config_is_link === "boolean",
+            )
+            .map((report) => [report.tool, report]),
+        );
+        const hasCompleteSafetyReports =
+          safetyReports.length === toolNames.length &&
+          reportsByTool.size === toolNames.length &&
+          toolNames.every((toolName) => reportsByTool.has(toolName));
+        if (!hasCompleteSafetyReports) {
+          console.error(
+            "[AboutSection] lifecycle safety preflight returned incomplete reports",
+            safetyReports,
+          );
+          toast.error(t("settings.toolLifecycleSafety.preflight_failed"), {
+            closeButton: true,
+          });
+          return;
+        }
+
+        const blocked = safetyReports.find(
+          (report) => !report.allows_execution,
+        );
+        if (blocked) {
+          toast.error(t("settings.toolLifecycleSafety.blocked_title"), {
+            description: describeLifecycleSafety(blocked),
+            closeButton: true,
+          });
+          return;
+        }
+
         if (action === "install") {
           await executeRun(toolNames, action);
           return;
@@ -763,9 +901,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         try {
           reports = await settingsApi.probeToolInstallations(toolNames);
         } catch (error) {
-          // 探测失败不应阻断升级：退回直接执行（等同旧行为）。
           console.error("[AboutSection] probeToolInstallations failed", error);
-          await executeRun(toolNames, action);
+          toast.error(t("settings.toolLifecycleSafety.preflight_failed"), {
+            closeButton: true,
+          });
           return;
         }
         const needConfirm = reports.filter((r) => r.needs_confirmation);
@@ -782,15 +921,45 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         });
       }
     },
-    [executeRun, preflightTools, toolActions],
+    [
+      describeLifecycleSafety,
+      describeLifecycleSafetyError,
+      executeRun,
+      preflightTools,
+      t,
+      toolActions,
+      wslShellByTool,
+    ],
   );
 
   const handleConfirmUpgrade = useCallback(() => {
-    if (pendingUpgrade) {
-      void executeRun(pendingUpgrade.toolNames, "update");
+    if (!pendingUpgrade || upgradeConfirmationInFlight.current) return;
+    if (
+      pendingUpgrade.toolNames.some(
+        (name) => preflightTools.has(name) || toolActions[name] !== undefined,
+      )
+    ) {
+      return;
     }
+
+    const { toolNames } = pendingUpgrade;
+    upgradeConfirmationInFlight.current = true;
+    setPreflightTools((prev) => {
+      const next = new Set(prev);
+      toolNames.forEach((name) => next.add(name));
+      return next;
+    });
     setPendingUpgrade(null);
-  }, [pendingUpgrade, executeRun]);
+
+    void executeRun(toolNames, "update").finally(() => {
+      upgradeConfirmationInFlight.current = false;
+      setPreflightTools((prev) => {
+        const next = new Set(prev);
+        toolNames.forEach((name) => next.delete(name));
+        return next;
+      });
+    });
+  }, [pendingUpgrade, executeRun, preflightTools, toolActions]);
 
   const handleCancelUpgrade = useCallback(() => setPendingUpgrade(null), []);
 
@@ -829,9 +998,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           <div className="flex items-center gap-8">
             <div className="flex flex-col items-center gap-2">
               <div className="flex items-center gap-2">
-                <img src={appIcon} alt="CC Switch" className="h-5 w-5" />
+                <img src={appIcon} alt="AIswitch+" className="h-5 w-5" />
                 <h4 className="text-lg font-semibold text-foreground">
-                  CC Switch
+                  AIswitch+
                 </h4>
               </div>
               <div className="flex items-center gap-2">
@@ -855,93 +1024,57 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => settingsApi.openExternal("https://ccswitch.io")}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {t("settings.officialWebsite")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                settingsApi.openExternal(
-                  "https://github.com/farion1231/cc-switch",
-                )
-              }
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Github className="h-3.5 w-3.5" />
-              {t("settings.github")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleOpenReleaseNotes}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t("settings.releaseNotes")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleCheckUpdate}
-              disabled={isChecking || isDownloading}
-              className="h-8 gap-1.5 text-xs"
-            >
-              {isDownloading ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {t("settings.updating")}
-                </>
-              ) : hasUpdate ? (
-                <>
-                  <Download className="h-3.5 w-3.5" />
-                  {t("settings.updateTo", {
-                    version: updateInfo?.availableVersion ?? "",
+          <div className="flex max-w-72 flex-col items-start gap-2 sm:items-end">
+            <div className="text-left text-xs text-muted-foreground sm:text-right">
+              <p>
+                {t("settings.upstreamTracking", {
+                  version: upstreamRelease?.trackedVersion ?? "3.18.0",
+                })}
+              </p>
+              {upstreamRelease && (
+                <p>
+                  {t("settings.upstreamLatestVersion", {
+                    version: upstreamRelease.latestVersion,
                   })}
-                </>
-              ) : isChecking ? (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  {t("settings.checking")}
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  {t("settings.checkForUpdates")}
-                </>
+                </p>
               )}
-            </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasUpdate && upstreamRelease && (
+                <Badge className="border-yellow-500/20 bg-yellow-500/10 text-yellow-700 hover:bg-yellow-500/15 dark:text-yellow-300">
+                  {t("settings.upstreamUpdateAvailableShort", {
+                    version: upstreamRelease.latestVersion,
+                  })}
+                </Badge>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 text-xs"
+                onClick={handleCheckUpstreamRelease}
+                disabled={isChecking}
+              >
+                <RefreshCw
+                  className={
+                    isChecking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"
+                  }
+                />
+                {isChecking
+                  ? t("settings.checking")
+                  : t("settings.checkUpstreamRelease")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 gap-1.5 text-xs"
+                onClick={handleOpenUpstreamRelease}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {t("settings.viewUpstreamRelease")}
+              </Button>
+            </div>
           </div>
         </div>
-
-        {hasUpdate && updateInfo && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            className="rounded-lg bg-primary/10 border border-primary/20 px-4 py-3 text-sm"
-          >
-            <p className="font-medium text-primary mb-1">
-              {t("settings.updateAvailable", {
-                version: updateInfo.availableVersion,
-              })}
-            </p>
-            {updateInfo.notes && (
-              <p className="text-muted-foreground line-clamp-3 leading-relaxed">
-                {updateInfo.notes}
-              </p>
-            )}
-          </motion.div>
-        )}
       </motion.div>
 
       <div className="space-y-3">
@@ -1001,7 +1134,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         <div className="grid gap-3 px-1 sm:grid-cols-2 xl:grid-cols-3">
           {TOOL_NAMES.map((toolName, index) => {
             const tool = toolVersionByName.get(toolName);
-            const appConfig = APP_ICON_MAP[TOOL_APP_IDS[toolName]];
             const displayName = TOOL_DISPLAY_NAMES[toolName];
             // 单卡片 loading 用「结果是否已到」而非「整批是否结束」驱动，实现渐进式刷新：
             //   - loadingTools[t]：本工具探测在途（首次加载或单工具刷新）；
@@ -1024,7 +1156,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                 ? null
                 : !tool?.version
                   ? "install"
-                  : isOutdated
+                  : isOutdated && hasForegroundUpdate(toolName)
                     ? "update"
                     : null;
             const runningAction = toolActions[toolName];
@@ -1042,7 +1174,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-background/80 text-muted-foreground">
-                      {appConfig?.icon ?? <Terminal className="h-4 w-4" />}
+                      {toolIcon(toolName)}
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">
@@ -1061,9 +1193,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                   {isToolVersionLoading ? (
                     <Loader2 className="mt-1 h-4 w-4 animate-spin text-muted-foreground" />
                   ) : tool?.version ? (
-                    isOutdated ? (
+                    isOutdated && hasForegroundUpdate(toolName) ? (
                       <span className="mt-1 shrink-0 rounded-full border border-yellow-500/20 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-600 dark:text-yellow-400">
                         {t("settings.updateAvailableShort")}
+                      </span>
+                    ) : isOutdated && isAgyCli(toolName) ? (
+                      <span className="mt-1 shrink-0 rounded-full border border-blue-500/20 bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-600 dark:text-blue-400">
+                        {t("settings.antigravityCliAutoUpdatingShort")}
                       </span>
                     ) : (
                       <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-green-500" />
@@ -1177,6 +1313,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                     // 已安装但跑不起来：重装无济于事，不给按钮，给一句指向环境的提示。
                     <span className="text-xs text-yellow-600 dark:text-yellow-400">
                       {t("settings.toolCheckEnv")}
+                    </span>
+                  ) : isAgyCli(toolName) && tool?.version ? (
+                    <span className="text-right text-xs text-muted-foreground">
+                      {t("settings.antigravityCliAutoUpdate")}
                     </span>
                   ) : action ? (
                     <Button

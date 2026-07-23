@@ -1,4 +1,4 @@
-use crate::config::{atomic_write, write_json_file};
+use crate::config::{atomic_write, ensure_config_directory, write_json_file};
 use crate::error::AppError;
 use crate::opencode_config::get_opencode_dir;
 use crate::provider::Provider;
@@ -174,9 +174,7 @@ impl OmoService {
         let merged = Self::build_config(v, profile_data);
         let config_path = Self::config_path(v);
 
-        if let Some(parent) = config_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-        }
+        ensure_config_directory(&get_opencode_dir(), "OpenCode")?;
 
         let previous_contents = Self::snapshot_config_file(&config_path)?;
         write_json_file(&config_path, &merged)?;

@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+mod accounts;
 mod auth;
 mod balance;
 mod codex_oauth;
@@ -28,6 +29,7 @@ pub mod skill;
 mod stream_check;
 mod subscription;
 mod sync_support;
+mod xai_oauth;
 
 mod lightweight;
 mod s3_sync;
@@ -35,6 +37,7 @@ mod usage;
 mod webdav_sync;
 mod workspace;
 
+pub use accounts::*;
 pub use auth::*;
 pub use balance::*;
 pub use codex_oauth::*;
@@ -62,6 +65,7 @@ pub use settings::*;
 pub use skill::*;
 pub use stream_check::*;
 pub use subscription::*;
+pub use xai_oauth::*;
 
 pub use lightweight::*;
 pub use s3_sync::*;

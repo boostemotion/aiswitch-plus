@@ -9,12 +9,12 @@ interface UpdateBadgeProps {
 }
 
 export function UpdateBadge({ className = "", onClick }: UpdateBadgeProps) {
-  const { hasUpdate, updateInfo } = useUpdate();
+  const { hasUpdate, upstreamRelease } = useUpdate();
   const { t } = useTranslation();
-  const isActive = hasUpdate && updateInfo;
+  const isActive = hasUpdate && upstreamRelease;
   const title = isActive
-    ? t("settings.updateAvailable", {
-        version: updateInfo?.availableVersion ?? "",
+    ? t("settings.upstreamUpdateAvailable", {
+        version: upstreamRelease?.latestVersion ?? "",
       })
     : t("settings.checkForUpdates");
 

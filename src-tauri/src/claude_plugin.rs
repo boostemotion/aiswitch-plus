@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::config::{atomic_write, ensure_config_directory};
 use crate::error::AppError;
 
 const CLAUDE_DIR: &str = ".claude";
@@ -21,9 +22,7 @@ pub fn claude_config_path() -> Result<PathBuf, AppError> {
 
 pub fn ensure_claude_dir_exists() -> Result<PathBuf, AppError> {
     let dir = claude_dir()?;
-    if !dir.exists() {
-        fs::create_dir_all(&dir).map_err(|e| AppError::io(&dir, e))?;
-    }
+    ensure_config_directory(&dir, "Claude")?;
     Ok(dir)
 }
 
@@ -80,7 +79,7 @@ pub fn write_claude_config() -> Result<bool, AppError> {
     if changed || !path.exists() {
         let serialized = serde_json::to_string_pretty(&obj)
             .map_err(|e| AppError::JsonSerialize { source: e })?;
-        fs::write(&path, format!("{serialized}\n")).map_err(|e| AppError::io(&path, e))?;
+        atomic_write(&path, format!("{serialized}\n").as_bytes())?;
         Ok(true)
     } else {
         Ok(false)
@@ -114,7 +113,10 @@ pub fn clear_claude_config() -> Result<bool, AppError> {
 
     let serialized =
         serde_json::to_string_pretty(&value).map_err(|e| AppError::JsonSerialize { source: e })?;
-    fs::write(&path, format!("{serialized}\n")).map_err(|e| AppError::io(&path, e))?;
+    if let Some(parent) = path.parent() {
+        ensure_config_directory(parent, "Claude")?;
+    }
+    atomic_write(&path, format!("{serialized}\n").as_bytes())?;
     Ok(true)
 }
 

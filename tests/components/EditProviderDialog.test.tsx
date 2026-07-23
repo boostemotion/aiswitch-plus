@@ -40,10 +40,12 @@ vi.mock("@/components/common/FullScreenPanel", () => ({
 
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
+    appId,
     initialData,
     onSubmit,
     isProxyTakeover,
   }: {
+    appId: string;
     initialData: {
       name?: string;
       websiteUrl?: string;
@@ -52,6 +54,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       meta?: Record<string, unknown>;
       icon?: string;
       iconColor?: string;
+      providerKey?: string;
     };
     onSubmit: (values: {
       name: string;
@@ -69,13 +72,17 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit({
-          name: initialData.name ?? "",
+          name:
+            appId === "hermes"
+              ? "Renamed Hermes copy"
+              : (initialData.name ?? ""),
           websiteUrl: initialData.websiteUrl ?? "",
           notes: initialData.notes,
           settingsConfig: JSON.stringify(initialData.settingsConfig ?? {}),
           meta: initialData.meta,
           icon: initialData.icon,
           iconColor: initialData.iconColor,
+          ...(appId === "hermes" ? { providerKey: "renamed-hermes-copy" } : {}),
         });
       }}
     >
@@ -201,5 +208,45 @@ describe("EditProviderDialog", () => {
     expect(
       JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
     ).toEqual(provider.settingsConfig);
+  });
+
+  it("保存 Hermes 复制供应商时保留新的标识和显示名称", async () => {
+    const provider: Provider = {
+      id: "cpa-copy-copy",
+      name: "sub",
+      category: "custom",
+      settingsConfig: {
+        name: "cpa-copy-copy",
+        base_url: "https://api.example.com/v1",
+        api_key: "test-key",
+      },
+    };
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+    apiMocks.getCurrent.mockResolvedValue("");
+
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={handleSubmit}
+        appId="hermes"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+    expect(handleSubmit).toHaveBeenCalledWith({
+      provider: expect.objectContaining({
+        id: "renamed-hermes-copy",
+        name: "Renamed Hermes copy",
+        settingsConfig: expect.objectContaining({
+          name: "renamed-hermes-copy",
+        }),
+      }),
+      originalId: "cpa-copy-copy",
+    });
   });
 });

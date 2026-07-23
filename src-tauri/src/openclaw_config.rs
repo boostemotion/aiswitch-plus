@@ -3,7 +3,7 @@
 //! 处理 `~/.openclaw/openclaw.json` 配置文件的读写操作（JSON5 格式）。
 //! OpenClaw 使用累加式供应商管理，所有供应商配置共存于同一配置文件中。
 
-use crate::config::{atomic_write, get_app_config_dir};
+use crate::config::{atomic_write, ensure_config_directory, get_app_config_dir};
 use crate::error::AppError;
 use crate::settings::{effective_backup_retain_count, get_openclaw_override_dir};
 use chrono::Local;
@@ -323,6 +323,7 @@ impl OpenClawConfigDocument {
 
     fn save(self) -> Result<OpenClawWriteOutcome, AppError> {
         let _guard = openclaw_write_lock().lock()?;
+        ensure_config_directory(&get_openclaw_dir(), "OpenClaw")?;
 
         let current_source = if self.path.exists() {
             Some(fs::read_to_string(&self.path).map_err(|e| AppError::io(&self.path, e))?)
@@ -384,7 +385,7 @@ fn write_root_section(section: &str, value: &Value) -> Result<OpenClawWriteOutco
 
 fn create_openclaw_backup(source: &str) -> Result<PathBuf, AppError> {
     let backup_dir = get_app_config_dir().join("backups").join("openclaw");
-    fs::create_dir_all(&backup_dir).map_err(|e| AppError::io(&backup_dir, e))?;
+    ensure_config_directory(&backup_dir, "AIswitch+")?;
 
     let base_id = format!("openclaw_{}", Local::now().format("%Y%m%d_%H%M%S"));
     let mut filename = format!("{base_id}.json5");

@@ -1,7 +1,7 @@
 use indexmap::IndexMap;
 
 use crate::app_config::AppType;
-use crate::config::write_text_file;
+use crate::config::{ensure_config_directory, write_text_file};
 use crate::error::AppError;
 use crate::prompt::Prompt;
 use crate::prompt_files::prompt_file_path;
@@ -39,6 +39,9 @@ impl PromptService {
         if is_enabled {
             // 启用提示词：写入内容到文件
             let target_path = prompt_file_path(&app)?;
+            if let Some(parent) = target_path.parent() {
+                ensure_config_directory(parent, app.as_str())?;
+            }
             write_text_file(&target_path, &prompt.content)?;
         } else {
             // 禁用提示词：检查是否还有其他已启用的提示词
@@ -49,6 +52,9 @@ impl PromptService {
                 // 所有提示词都已禁用，清空文件
                 let target_path = prompt_file_path(&app)?;
                 if target_path.exists() {
+                    if let Some(parent) = target_path.parent() {
+                        ensure_config_directory(parent, app.as_str())?;
+                    }
                     write_text_file(&target_path, "")?;
                 }
             }
@@ -129,6 +135,9 @@ impl PromptService {
 
         if let Some(prompt) = prompts.get_mut(id) {
             prompt.enabled = true;
+            if let Some(parent) = target_path.parent() {
+                ensure_config_directory(parent, app.as_str())?;
+            }
             write_text_file(&target_path, &prompt.content)?; // 原子写入
             state.db.save_prompt(app.as_str(), prompt)?;
         } else {

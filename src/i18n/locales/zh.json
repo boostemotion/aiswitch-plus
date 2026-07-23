@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "CC Switch",
+    "title": "AIswitch+",
     "description": "Claude Code / Codex / Gemini CLI 全方位辅助工具"
   },
   "common": {
@@ -43,9 +43,9 @@
     "notSet": "未设置"
   },
   "firstRunNotice": {
-    "title": "欢迎使用 CC Switch",
-    "bodyDefault": "CC Switch 可以帮你在 Claude Code / Codex / Gemini CLI 的多个供应商之间一键切换。如果你之前已经配置过这些工具，CC Switch 会自动把现有设置保存为名为 “default” 的供应商，保证你的配置不会丢失。",
-    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时点一下即可切回官方默认配置。切换前 CC Switch 会自动把当前配置备份回 default，可以放心来回切。CC Switch 就是这样工作的 😊",
+    "title": "欢迎使用 AIswitch+",
+    "bodyDefault": "AIswitch+ 可以帮你在 Claude Code / Codex / Gemini CLI 的多个供应商之间一键切换。如果你之前已经配置过这些工具，AIswitch+ 会自动把现有设置保存为名为 “default” 的供应商，保证你的配置不会丢失。",
+    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时点一下即可切回官方默认配置。切换前 AIswitch+ 会自动把当前配置备份回 default，可以放心来回切。AIswitch+ 就是这样工作的 😊",
     "confirm": "我知道了"
   },
   "apiKeyInput": {
@@ -192,7 +192,7 @@
     "modeProxy": "需要路由",
     "modelMappingToggle": "需要模型映射",
     "modelMappingOffHint": "仅当供应商直接接受 Claude Desktop 可识别的三档角色 ID（claude-sonnet-* / claude-opus-* / claude-haiku-*）时才适用直连；其他模型名（含 claude-3-5-sonnet-… 等旧式 ID）请打开此开关走映射。",
-    "modelMappingOnHint": "Claude Desktop 只接受 claude-sonnet-* / claude-opus-* / claude-haiku-* 三档角色 ID。开启后 CC Switch 会把这三档映射到供应商的实际模型，并在使用期间保持本地路由开启。",
+    "modelMappingOnHint": "Claude Desktop 只接受 claude-sonnet-* / claude-opus-* / claude-haiku-* 三档角色 ID。开启后 AIswitch+ 会把这三档映射到供应商的实际模型，并在使用期间保持本地路由开启。",
     "routeMapTitle": "模型映射",
     "routeMapHint": "为 Sonnet、Opus、Haiku 三档分别填写实际请求模型；菜单显示名可写 DeepSeek、Kimi 等品牌名。留空的档会自动沿用 Sonnet（或第一个已填档）的模型，确保子 agent 调用的 Haiku 始终可用。",
     "routeModelLabel": "模型角色",
@@ -232,7 +232,7 @@
     "switchSuccess": "切换成功！",
     "codexRestartRequired": "切换成功，请重启客户端以生效",
     "claudeDesktopRestartRequired": "切换成功，重启 Claude Desktop 后生效",
-    "claudeDesktopProxyRestartRequired": "切换成功，请保持 CC Switch 运行，并重启 Claude Desktop 后生效",
+    "claudeDesktopProxyRestartRequired": "切换成功，请保持 AIswitch+ 运行，并重启 Claude Desktop 后生效",
     "addToConfigSuccess": "已添加到配置",
     "removeFromConfigSuccess": "已从配置移除",
     "switchFailedTitle": "切换失败",
@@ -268,13 +268,16 @@
     "backfillWarning": "切换成功，但旧供应商配置回填失败，您手动修改的配置可能未保存",
     "windowControlFailed": "窗口控制失败：{{error}}",
     "officialBlockedByProxy": "本地路由模式下不能切换到官方供应商，使用路由访问官方 API 可能导致账号被封禁",
-    "proxyOfficialWarning": "当前供应商 {{name}} 是官方供应商，建议切换到第三方供应商后再使用本地路由"
+    "proxyOfficialWarning": "当前供应商 {{name}} 是官方供应商，建议切换到第三方供应商后再使用本地路由",
+    "grokBuildRestartRequired": "切换成功，请重启 Grok Build 以生效",
+    "proxyReasonManagedOAuth": "使用托管 OAuth 登录（令牌由本地路由注入）",
+    "proxyReasonRoutingRequired": "需要本地路由处理请求"
   },
   "confirm": {
     "deleteProvider": "删除供应商",
     "deleteProviderMessage": "确定要删除供应商 \"{{name}}\" 吗？此操作无法撤销。",
     "removeProvider": "移除供应商",
-    "removeProviderMessage": "确定要从配置中移除供应商 \"{{name}}\" 吗？\n\n移除后该供应商将不再生效，但配置数据会保留在 CC Switch 中，您可以随时重新添加。",
+    "removeProviderMessage": "确定要从配置中移除供应商 \"{{name}}\" 吗？\n\n移除后该供应商将不再生效，但配置数据会保留在 AIswitch+ 中，您可以随时重新添加。",
     "proxy": {
       "title": "启用本地路由服务",
       "message": "本地路由是一项高级功能，启用前请确保您已了解其工作原理。\n\n建议先查阅相关文档或咨询您的供应商，以获取正确的配置方式。",
@@ -313,6 +316,10 @@
       "confirm": "我知道了"
     }
   },
+  "accounts": {
+    "title": "账号管理",
+    "description": "管理导入账号和已绑定到供应商的 OAuth 账号。"
+  },
   "settings": {
     "title": "设置",
     "general": "通用",
@@ -325,7 +332,48 @@
       "description": "在 Claude Code 中使用您的其他订阅，请注意合规风险。",
       "beta": "Beta",
       "copilotDescription": "管理 GitHub Copilot 账号",
-      "codexOauthDescription": "管理 ChatGPT 账号"
+      "codexOauthDescription": "管理 ChatGPT 账号",
+      "accountCatalog": {
+        "title": "导入账号目录",
+        "description": "导入您拥有或获得明确授权管理的账号。凭据仅加密保存在本地，绝不会显示。",
+        "import": "导入账号",
+        "safetyNotice": "仅允许处理已授权账号。预览会脱敏，检测需要手动逐个发起。",
+        "importedAccounts": "已导入账号",
+        "empty": "尚未导入账号。",
+        "account": "账号",
+        "credential": "凭据类型",
+        "lastCheck": "最近手动检测",
+        "customEndpoint": "已配置端点",
+        "notChecked": "未检测",
+        "healthUnavailable": "此凭据暂不支持手动检测",
+        "check": "检测",
+        "checkOne": "手动检测 {{name}}",
+        "remove": "移除 {{name}}",
+        "removeConfirm": "移除 {{name}} 及其本地加密凭据？此操作无法撤销。",
+        "previewTitle": "确认账号导入",
+        "previewDescription": "此处仅显示脱敏账号元数据，不会显示凭据。",
+        "validCount": "{{count}} 条可导入",
+        "invalidCount": "{{count}} 条无效",
+        "duplicateCount": "{{count}} 条重复",
+        "row": "行",
+        "status": "状态",
+        "duplicate": "已导入",
+        "ready": "可导入",
+        "invalidRecord": "无效的导入记录",
+        "attestation": "我拥有这些账号，或已获得明确授权来管理它们。",
+        "confirmImport": "确认加密导入",
+        "previewExpired": "导入预览已过期，请重新选择文件。",
+        "operationFailed": "账号操作未能完成；为保护凭据，不会显示详细信息。",
+        "health": {
+          "authenticated": "已获认证响应",
+          "authentication_rejected": "认证被拒绝",
+          "transport_failure": "传输失败",
+          "policy_blocked": "被端点策略阻止",
+          "endpoint_unsupported": "端点不受支持",
+          "unexpected_response": "响应异常"
+        }
+      },
+      "xaiOauthDescription": "管理 xAI / Grok 账号"
     },
     "advanced": {
       "configDir": {
@@ -356,7 +404,7 @@
       },
       "globalProxy": {
         "title": "全局出站代理",
-        "description": "配置 CC Switch 访问外部 API 时使用的代理"
+        "description": "配置 AIswitch+ 访问外部 API 时使用的代理"
       },
       "data": {
         "title": "数据管理",
@@ -427,7 +475,7 @@
     "themeDark": "深色",
     "themeSystem": "跟随系统",
     "importExport": "SQL 导入导出",
-    "importExportHint": "导入/导出数据库 SQL 备份（仅支持导入由 CC Switch 导出的备份），便于备份或迁移。",
+    "importExportHint": "导入/导出数据库 SQL 备份（仅支持导入由 AIswitch+ 导出的备份），便于备份或迁移。",
     "exportConfig": "导出 SQL 备份",
     "selectConfigFile": "选择 SQL 文件",
     "noFileSelected": "尚未选择配置文件。",
@@ -665,7 +713,7 @@
     "windowBehavior": "窗口行为",
     "windowBehaviorHint": "配置窗口最小化与 Claude 插件联动策略。",
     "launchOnStartup": "开机自启",
-    "launchOnStartupDescription": "随系统启动自动运行 CC Switch",
+    "launchOnStartupDescription": "随系统启动自动运行 AIswitch+",
     "silentStartup": "静默启动",
     "silentStartupDescription": "程序启动时不显示主窗口，仅在系统托盘运行",
     "autoLaunchFailed": "设置开机自启失败",
@@ -698,10 +746,10 @@
     },
     "skillStorage": {
       "title": "Skills 存储位置",
-      "description": "选择 CC Switch 存放 Skills 主副本的目录",
-      "ccSwitch": "CC Switch",
+      "description": "选择 AIswitch+ 存放 Skills 主副本的目录",
+      "ccSwitch": "AIswitch+",
       "unified": "~/.agents/skills",
-      "ccSwitchHint": "技能存储在 ~/.cc-switch/skills/，由 CC Switch 统一管理并同步到各应用。",
+      "ccSwitchHint": "技能存储在 ~/.cc-switch/skills/，由 AIswitch+ 统一管理并同步到各应用。",
       "unifiedHint": "技能存储在 ~/.agents/skills/，遵循 Agent Skills 开放标准。兼容的工具（Claude Code、Codex、Gemini CLI 等）可直接发现此目录中的技能。",
       "confirmTitle": "迁移技能存储",
       "confirmMessage": "将移动 {{count}} 个技能到新位置，是否继续？",
@@ -747,15 +795,16 @@
     },
     "configDirectoryOverride": "配置目录覆盖（高级）",
     "configDirectoryDescription": "在 WSL 等环境使用 Claude Code 或 Codex 的时候，可手动指定为 WSL 里的配置目录，供应商数据与主环境保持一致。",
-    "appConfigDir": "CC Switch 配置目录",
-    "appConfigDirDescription": "自定义 CC Switch 的配置存储位置（指定到云同步文件夹即可云同步配置）",
+    "appConfigDir": "AIswitch+ 配置目录",
+    "appConfigDirDescription": "自定义 AIswitch+ 的配置存储位置（指定到云同步文件夹即可云同步配置）",
+    "appConfigDirCompatibility": "默认目录名 .cc-switch 是保留的兼容标识，用于继续使用现有配置和备份；不会自动迁移、重命名或删除其中的数据。",
     "browsePlaceholderApp": "例如：C:\\Users\\Administrator\\.cc-switch",
     "claudeConfigDir": "Claude Code 配置目录",
     "claudeConfigDirDescription": "覆盖 Claude 配置目录 (settings.json)。真正自定义目录会在目录内存放 Claude MCP 的 .claude.json；默认 ~/.claude 目录仍使用 Claude 默认的 ~/.claude.json。",
     "codexConfigDir": "Codex 配置目录",
     "codexConfigDirDescription": "覆盖 Codex 配置目录。",
-    "geminiConfigDir": "Gemini 配置目录",
-    "geminiConfigDirDescription": "覆盖 Gemini 配置目录 (.env)。",
+    "geminiConfigDir": "Gemini 配置目录（旧版）",
+    "geminiConfigDirDescription": "覆盖旧版 Gemini 配置目录。此设置不用于 Antigravity。",
     "opencodeConfigDir": "OpenCode 配置目录",
     "opencodeConfigDirDescription": "覆盖 OpenCode 配置目录 (opencode.json)。",
     "openclawConfigDir": "OpenClaw 配置目录",
@@ -775,7 +824,17 @@
     "updating": "更新中...",
     "checking": "检查中...",
     "upToDate": "已是最新",
-    "aboutHint": "查看版本信息与更新状态。",
+    "aboutHint": "查看版本信息与本地工具状态。",
+    "updateChannelUnavailable": "AIswitch+ 的更新通道尚未配置，暂不可用。",
+    "upstreamTracking": "跟进 CC Switch v{{version}}。仅提示上游发布，不会下载或安装更新。",
+    "upstreamLatestVersion": "上游最新：v{{version}}",
+    "checkUpstreamRelease": "检查上游更新",
+    "viewUpstreamRelease": "查看上游发布",
+    "upstreamUpdateAvailable": "上游 CC Switch 已发布 v{{version}}。",
+    "upstreamUpdateAvailableShort": "上游 v{{version}}",
+    "upstreamUpdateFound": "发现新的上游发布。",
+    "upstreamUpToDate": "未发现比当前跟进基线更新的正式上游版本。",
+    "checkUpstreamReleaseFailed": "检查上游发布失败，请稍后重试。",
     "portableMode": "当前为便携版，更新需手动下载。",
     "updateAvailable": "检测到新版本：{{version}}",
     "updateBadge": "有更新可用",
@@ -788,7 +847,9 @@
     "officialWebsite": "官方网站",
     "github": "GitHub",
     "manualInstallCommands": "手动安装命令",
-    "oneClickInstallHint": "安装或升级 Claude Code / Codex / Gemini CLI / OpenCode / OpenClaw / Hermes",
+    "oneClickInstallHint": "安装或升级 Claude Code / Codex / OpenCode / OpenClaw / Hermes / Antigravity CLI（agy）；agy 安装后会在后台自动更新。",
+    "antigravityCliAutoUpdate": "agy 会在后台自动更新；此卡片不管理 Antigravity 桌面应用。",
+    "antigravityCliAutoUpdatingShort": "后台自动更新",
     "localEnvCheck": "本地环境检查",
     "updateAllTools": "全部升级（{{count}}）",
     "currentVersion": "当前版本",
@@ -800,6 +861,29 @@
     "toolActionDone": "{{count}} 个工具{{action}}完成",
     "toolActionPartial": "{{succeeded}} 个{{action}}成功，{{failed}} 个失败",
     "toolActionFailed": "安装/升级命令执行失败",
+    "toolLifecycleSafety": {
+      "blocked_title": "为保护配置连接，已阻止操作",
+      "preflight_failed": "无法完成生命周期安全检查，未启动任何操作",
+      "unknown": "由于配置状态未知，无法安全运行 {{tool}}：{{path}}。未启动任何操作。",
+      "unsupported_tool": "生命周期操作不支持 {{tool}}，未启动任何操作。",
+      "link_changed": "生命周期操作期间 {{tool}} 的配置连接发生变化：{{path}}。AIswitch+ 没有修复或替换该连接；请先检查连接后再继续。",
+      "link_preserved": "生命周期操作后观察到 {{tool}} 的配置连接未变化：{{path}}。这只验证连接条目未变，不代表包管理器没有修改目标目录内的文件。",
+      "package_junction_restored": "{{tool}} 的 CLI 包连接已恢复：{{path}} → {{target}}。更新后的包已保存在原目标目录。",
+      "package_junction_restore_failed": "{{tool}} 生命周期操作已结束，但无法安全恢复 CLI 包 Junction：{{path}}。已尝试回滚；请检查该路径后再继续。",
+      "invalid_entry": "{{tool}} 配置路径不是可用目录：{{path}}。为保护用户数据，未更改任何文件。",
+      "invalid_link": "{{tool}} 配置连接不可用：{{path}}。为保护用户数据，未更改任何文件。",
+      "inspect_failed": "无法安全检查 {{tool}} 配置路径：{{path}}。未启动任何生命周期操作。",
+      "linked_config_install_blocked": "{{tool}} 的配置目录是连接：{{path}}。安装程序可能修改用户目录，因此未启动安装。",
+      "wsl_link_unverifiable": "{{tool}} 使用 WSL，而配置目录是 Windows 连接：{{path}}。无法安全验证跨环境生命周期操作，因此未启动任何操作。",
+      "linked_config_no_safe_update_path": "{{tool}} 的配置目录是连接：{{path}}。未找到可确认的包管理器更新路径，因此未启动更新。请使用该工具的官方方式手动更新。",
+      "normal_directory": "{{tool}} 使用普通配置目录：{{path}}。可以继续执行生命周期操作。",
+      "linked_config_package_manager_only": "{{tool}} 的配置目录是连接：{{path}}。仅允许已验证的包管理器更新路径；安装程序和工具自带更新器仍会被阻止。",
+      "linked_config_verified_cli_update": "{{tool}} 的配置目录是连接：{{path}}。已确认当前 CLI 属于该目录的官方独立安装，将使用官方更新程序，并在执行前后复核连接未变化。",
+      "agy_install_root_normal": "{{tool}} 的二进制安装目录是普通目录：{{path}}。可以继续使用官方 CLI 安装程序。",
+      "agy_install_root_linked": "{{tool}} 的二进制安装目录或其现有父目录是连接：{{path}}。为保留该连接，未启动安装程序。",
+      "agy_install_root_unverifiable": "无法安全验证 {{tool}} 的二进制安装目录：{{path}}。未启动安装程序。",
+      "agy_no_foreground_update": "{{tool}} 会在后台自动更新，未启动前台更新命令。"
+    },
     "toolNotRunnable": "已安装但无法运行（未探测到版本）",
     "toolActionVersionUnchangedTitle": "版本没有变化",
     "toolActionVersionUnchanged": "仍是 {{version}}（最新：{{latest}}）。上游升级器可能报告成功但没有实际更新。",
@@ -832,7 +916,7 @@
     "importFailedError": "导入配置失败：{{message}}",
     "exportFailedError": "导出配置失败:",
     "restartRequired": "需要重启应用",
-    "restartRequiredMessage": "修改 CC Switch 配置目录后需要重启应用才能生效，是否立即重启？",
+    "restartRequiredMessage": "修改 AIswitch+ 配置目录后需要重启应用才能生效，是否立即重启？",
     "restartNow": "立即重启",
     "restartLater": "稍后重启",
     "restartFailed": "应用重启失败，请手动关闭后重新打开。",
@@ -866,7 +950,10 @@
       "defaultCostMultiplierRequired": "默认倍率不能为空",
       "defaultCostMultiplierInvalid": "默认倍率格式不正确"
     },
-    "saveFailedGeneric": "保存失败，请重试"
+    "saveFailedGeneric": "保存失败，请重试",
+    "grokConfigDir": "Grok Build 配置目录",
+    "grokConfigDirDescription": "覆盖 Grok Build 配置目录 (config.toml)。",
+    "browsePlaceholderGrok": "例如：/home/<你的用户名>/.grok"
   },
   "apps": {
     "claude": "Claude",
@@ -875,9 +962,11 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",
-    "hermes": "Hermes"
+    "hermes": "Hermes",
+    "grokbuild": "Grok Build"
   },
   "sessionManager": {
     "title": "会话管理",
@@ -1003,42 +1092,42 @@
     "officialHint": "💡 官方供应商使用浏览器登录，无需配置 API Key",
     "getApiKey": "获取 API Key",
     "partnerPromotion": {
-      "sudocode": "SudoCode 让 Claude Code 与 Claude Desktop 接入 Claude Opus 4.8，Codex 接入 GPT-5.6，一个 Key 统一使用。CC Switch 用户注册并加入 QQ 群 726213516，联系群主领取 ¥10 试用额度。",
-      "code0": "code0.ai 是面向开发者的 AI 编程服务平台，支持 Claude Code、Codex、Gemini。CC Switch 用户专属福利：通过官网联系客服即可领取测试额度！",
-      "nekocode": "NekoCode 为开发者提供稳定、高效、可靠的 Claude、Codex 等 AI 模型 API 中转服务，价格透明、按量计费。CC Switch 用户专享 9 折：通过上方链接注册，充值时输入优惠码 cc-switch 即享 9 折优惠！",
-      "packycode": "PackyCode 是 CC Switch 的官方合作伙伴，使用此链接注册并在充值时填写 \"cc-switch\" 优惠码，可以享受9折优惠",
-      "apikeyfun": "APIKEY.FUN 为 CC Switch 的用户提供了特别优惠，通过专属链接注册，可享受最高充值永久 95 折优惠。",
-      "apinebula": "APINEBULA 为 CC Switch 用户提供特别优惠：使用专属链接注册并在充值时填写 \"ccswitch\" 优惠码，可享九折优惠。",
+      "sudocode": "SudoCode 让 Claude Code 与 Claude Desktop 接入 Claude Opus 4.8，Codex 接入 GPT-5.6，一个 Key 统一使用。AIswitch+ 用户注册并加入 QQ 群 726213516，联系群主领取 ¥10 试用额度。",
+      "code0": "code0.ai 是面向开发者的 AI 编程服务平台，支持 Claude Code、Codex、Gemini。AIswitch+ 用户专属福利：通过官网联系客服即可领取测试额度！",
+      "nekocode": "NekoCode 为开发者提供稳定、高效、可靠的 Claude、Codex 等 AI 模型 API 中转服务，价格透明、按量计费。AIswitch+ 用户专享 9 折：通过上方链接注册，充值时输入优惠码 cc-switch 即享 9 折优惠！",
+      "packycode": "PackyCode 是 AIswitch+ 的官方合作伙伴，使用此链接注册并在充值时填写 \"cc-switch\" 优惠码，可以享受9折优惠",
+      "apikeyfun": "APIKEY.FUN 为 AIswitch+ 的用户提供了特别优惠，通过专属链接注册，可享受最高充值永久 95 折优惠。",
+      "apinebula": "APINEBULA 为 AIswitch+ 用户提供特别优惠：使用专属链接注册并在充值时填写 \"ccswitch\" 优惠码，可享九折优惠。",
       "atlascloud": "Atlas Cloud 是一个全模态 AI 推理平台，通过单一 API 为开发者提供视频生成、图像生成及 LLM 接入。立即查看全新“编程计划”优惠，获取更具性价比的 API 接入。",
-      "patewayai": "PatewayAI 为 CC Switch 的用户提供了特别福利，通过此链接注册可以获得3美元额度。",
-      "claudeapi": "ClaudeAPI 为 CC Switch 的用户提供了特别福利，通过此链接注册可以领取测试额度。",
+      "patewayai": "PatewayAI 为 AIswitch+ 的用户提供了特别福利，通过此链接注册可以获得3美元额度。",
+      "claudeapi": "ClaudeAPI 为 AIswitch+ 的用户提供了特别福利，通过此链接注册可以领取测试额度。",
       "claudecn": "ClaudeCN 是一家实体企业运营的企业级AI中转平台，支持企业采购流程，可对公打款、签约，服务合规有保障。",
-      "runapi": "RunAPI 为 CC Switch 的用户提供了特别福利，通过此链接注册并联系客服可领取 ¥14 免费额度。",
+      "runapi": "RunAPI 为 AIswitch+ 的用户提供了特别福利，通过此链接注册并联系客服可领取 ¥14 免费额度。",
       "minimax_cn": "MiniMax Coding Plan 特惠，Starter 套餐 9.9 元起",
       "minimax_en": "MiniMax Coding Plan 黑五特惠，Starter 套餐现仅 $2/月（2折优惠！）",
       "opencode_go": "使用此链接订阅 OpenCode Go，首月只需 $5，并可获得额外的 $5 额度！",
       "dmxapi": "Claude Code 专属模型 3.4 折优惠进行中！",
-      "cubence": "Cubence 是 CC Switch 的官方合作伙伴，使用此链接注册并在充值时填写 \"CCSWITCH\" 优惠码，每次充值均可享受9折优惠",
-      "aigocode": "AIGoCode 是 CC Switch 的官方合作伙伴，使用此链接注册首次充值时可以获得10%额度奖励！",
-      "rightcode": "RightCode 是 CC Switch 的官方合作伙伴，使用此链接注册每次充值均可赠送5%额外额度！",
-      "aicodemirror": "AICodeMirror 是 CC Switch 的官方合作伙伴，使用此链接注册可享受8折优惠！",
-      "crazyrouter": "CrazyRouter 为 CC Switch 的用户提供了特殊优惠，首次充值赠予 30% 额外额度！",
-      "sssaicode": "SSAI Code 为 CC Switch 的用户提供了特殊优惠，每次充值赠予额外 $10 额度！",
-      "siliconflow": "硅基流动是 CC Switch 的官方合作伙伴",
-      "ucloud": "优云智算为CC Switch 的用户提供了特殊优惠，通过此链接注册，可以获得五元平台体验金！",
-      "micu": "Micu 是 CC Switch 的官方合作伙伴",
+      "cubence": "Cubence 是 AIswitch+ 的官方合作伙伴，使用此链接注册并在充值时填写 \"CCSWITCH\" 优惠码，每次充值均可享受9折优惠",
+      "aigocode": "AIGoCode 是 AIswitch+ 的官方合作伙伴，使用此链接注册首次充值时可以获得10%额度奖励！",
+      "rightcode": "RightCode 是 AIswitch+ 的官方合作伙伴，使用此链接注册每次充值均可赠送5%额外额度！",
+      "aicodemirror": "AICodeMirror 是 AIswitch+ 的官方合作伙伴，使用此链接注册可享受8折优惠！",
+      "crazyrouter": "CrazyRouter 为 AIswitch+ 的用户提供了特殊优惠，首次充值赠予 30% 额外额度！",
+      "sssaicode": "SSAI Code 为 AIswitch+ 的用户提供了特殊优惠，每次充值赠予额外 $10 额度！",
+      "siliconflow": "硅基流动是 AIswitch+ 的官方合作伙伴",
+      "ucloud": "优云智算为AIswitch+ 的用户提供了特殊优惠，通过此链接注册，可以获得五元平台体验金！",
+      "micu": "Micu 是 AIswitch+ 的官方合作伙伴",
       "etok": "官网加入ETok社群，订阅套餐。",
-      "shengsuanyun": "胜算云为 CC Switch 的用户提供了特别福利，使用此链接注册的新用户可获 10 元模力及首充 10% 赠送！",
-      "doubaoseed": "豆包大模型为 CC Switch 的用户提供了专属福利：通过此链接注册即可获取豆包全系列文本模型 50万tokens推理额度以及Seedance2.0的500万tokens免费额度",
-      "volcengine_agentplan": "火山方舟 Coding Plan 为 CC Switch 的用户提供了专属福利：通过此链接订阅方舟 Coding Plan，新客户首两个月享 2.5 折优惠，再用专属邀请码 6J6FV5N2 领取奖励叠加 9.5 折，低至 9.4 元/月！",
+      "shengsuanyun": "胜算云为 AIswitch+ 的用户提供了特别福利，使用此链接注册的新用户可获 10 元模力及首充 10% 赠送！",
+      "doubaoseed": "豆包大模型为 AIswitch+ 的用户提供了专属福利：通过此链接注册即可获取豆包全系列文本模型 50万tokens推理额度以及Seedance2.0的500万tokens免费额度",
+      "volcengine_agentplan": "火山方舟 Coding Plan 为 AIswitch+ 的用户提供了专属福利：通过此链接订阅方舟 Coding Plan，新客户首两个月享 2.5 折优惠，再用专属邀请码 6J6FV5N2 领取奖励叠加 9.5 折，低至 9.4 元/月！",
       "byteplus": "通过此链接注册即可获取每个模型50万tokens的免费推理额度。",
       "ccsub": "CCSub 是稳定、实惠的 AI API 中转平台，Claude Code 官方订阅的超强平替，一个 Key 覆盖全部模型，价格约为官方 1/3。",
       "subrouter": "SubRouter 是中转站聚合平台，一个 Key 可接入多个模型与供应商。",
       "qiniu": "七牛云是多协议 AI 中转平台，一个 Key 即可调用原生 Claude、GPT、Gemini 模型，兼容 Anthropic、OpenAI、Gemini 多种接口。",
-      "fenno": "Fenno.ai 是稳定高效的 API 中转服务商，可接入多种主流模型。CC Switch 用户专属福利：通过此链接订阅 9.9 元 /150 刀额度的超值 Coding Plan！",
-      "zetaapi": "ZetaAPI 主打模型不掺水、不降智，价格低至官方价 35 折。CC Switch 用户专属福利：通过此链接注册，首次充值使用优惠码 CC-SWITCH 即可享受九折优惠！",
-      "teamorouter": "TeamoRouter 是企业级 Agentic LLM 网关，价格最高可达 90% 折扣。为 CC Switch 的用户提供了特别福利：新用户通过此链接注册，首次充值享 10% 折扣！",
-      "unity2": "Unity2.ai 为 CC Switch 用户提供专属福利：通过此链接注册可领取 $2 余额，加入官方群再送 $10，最高可领 $12 免费额度！"
+      "fenno": "Fenno.ai 是稳定高效的 API 中转服务商，可接入多种主流模型。AIswitch+ 用户专属福利：通过此链接订阅 9.9 元 /150 刀额度的超值 Coding Plan！",
+      "zetaapi": "ZetaAPI 主打模型不掺水、不降智，价格低至官方价 35 折。AIswitch+ 用户专属福利：通过此链接注册，首次充值使用优惠码 CC-SWITCH 即可享受九折优惠！",
+      "teamorouter": "TeamoRouter 是企业级 Agentic LLM 网关，价格最高可达 90% 折扣。为 AIswitch+ 的用户提供了特别福利：新用户通过此链接注册，首次充值享 10% 折扣！",
+      "unity2": "Unity2.ai 为 AIswitch+ 用户提供专属福利：通过此链接注册可领取 $2 余额，加入官方群再送 $10，最高可领 $12 免费额度！"
     },
     "presets": {
       "ucloud": "优云智算",
@@ -1150,7 +1239,8 @@
     "fetchModelsAuthFailed": "API Key 无效或无权限",
     "fetchModelsNotSupported": "该供应商不支持获取模型列表",
     "fetchModelsEndpointNotFound": "未找到可用的模型列表端点，请检查 Base URL 或确认供应商是否开放该接口",
-    "fetchModelsTimeout": "请求超时，请检查网络连接"
+    "fetchModelsTimeout": "请求超时，请检查网络连接",
+    "providerKeyStatusLoading": "正在加载供应商标识状态，请稍后再试"
   },
   "copilot": {
     "authSection": "GitHub Copilot 认证",
@@ -1372,7 +1462,7 @@
     "headerName": "请求头",
     "headerValue": "值",
     "headerNamePlaceholder": "X-Title",
-    "headerValuePlaceholder": "CC Switch",
+    "headerValuePlaceholder": "AIswitch+",
     "removeHeader": "删除请求头",
     "noHeaders": "暂无自定义请求头",
     "extraOptions": "额外选项",
@@ -1578,7 +1668,18 @@
     "modelsDevTruncated": "仅显示前 {{shown}} 条，共 {{total}} 条结果，请缩小搜索范围",
     "modelsDevDefaultHint": "默认展示最新发布的 {{shown}} 个模型（共 {{total}} 个），输入关键字可全量搜索",
     "cacheReadCostPerMillion": "缓存读取成本 (每百万 tokens, USD)",
-    "cacheCreationCostPerMillion": "缓存写入成本 (每百万 tokens, USD)"
+    "cacheCreationCostPerMillion": "缓存写入成本 (每百万 tokens, USD)",
+    "rebuildCodex": {
+      "title": "Codex 用量维护",
+      "description": "从本地 rollout 日志重新构建 Codex 会话用量",
+      "warning": "重建前会自动备份数据库。若源 JSONL 已删除，对应历史将无法重新导入。",
+      "action": "重建 Codex 用量",
+      "confirmTitle": "确认重建 Codex 用量",
+      "confirmMessage": "此操作会清除现有 Codex 会话明细与汇总，再从本地 Codex 日志重新导入。\n\n已删除日志对应的历史将丢失；缺少父 rollout 的 fork 会暂缓导入。",
+      "confirmAction": "备份并重建",
+      "completed": "重建完成：导入 {{imported}} 条，错误 {{errors}}，疑似重复 {{suspected}}，暂缓文件 {{deferred}}",
+      "failed": "Codex 用量重建失败：{{error}}"
+    }
   },
   "usageScript": {
     "title": "配置用量查询",
@@ -1670,9 +1771,13 @@
   },
   "dbUpgrade": {
     "title": "数据库版本过新",
-    "description": "当前数据库由更新版本的 CC Switch 创建，需要升级应用后才能继续使用。升级不会删除你的数据。",
+    "description": "当前数据库由更新版本的 AIswitch+ 创建，无法由此构建打开；你的数据不会被修改。",
     "versionInfo": "数据库版本 v{{db}} · 应用支持 v{{supported}}",
     "dbPath": "数据库文件",
+    "updateChannelUnavailableTitle": "自动更新暂不可用",
+    "updateChannelUnavailableDescription": "AIswitch+ 的发布更新通道尚未配置，此构建无法下载更新。请保持数据库不变，并在兼容的 AIswitch+ 构建可用后再使用。",
+    "openConfigDir": "打开配置目录",
+    "quit": "退出",
     "checking": "正在检查可用更新…",
     "updateAvailable": "发现新版本 v{{version}}，升级后即可继续使用。",
     "incompatibleTitle": "升级也无法解决",
@@ -1681,14 +1786,15 @@
     "downloading": "正在下载更新…",
     "upgradeNow": "升级应用",
     "retry": "重试升级",
-    "openReleases": "打开发布页",
-    "openConfigDir": "打开配置目录",
-    "quit": "退出"
+    "openReleases": "打开发布页"
   },
   "errors": {
     "usage_query_failed": "用量查询失败",
     "configLoadFailedTitle": "配置加载失败",
-    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。"
+    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。",
+    "frontendCrashTitle": "界面遇到了问题",
+    "frontendCrashMessage": "已尝试将错误信息写入应用诊断日志。请重新加载界面；如果问题持续，请在提交 Issue 时附上日志。",
+    "reloadInterface": "重新加载界面"
   },
   "presetSelector": {
     "title": "选择配置类型",
@@ -1713,7 +1819,7 @@
       "deleteConfirm": "确定要删除服务器 \"{{id}}\" 吗？此操作无法撤销。",
       "noServers": "暂无服务器",
       "enabledApps": "启用的应用",
-      "noImportFound": "未发现需要导入的 MCP 服务器。所有服务器已在 CC Switch 统一管理中。",
+      "noImportFound": "未发现需要导入的 MCP 服务器。所有服务器已在 AIswitch+ 统一管理中。",
       "importSuccess": "成功导入 {{count}} 个 MCP 服务器",
       "apps": {
         "claude": "Claude",
@@ -1721,7 +1827,8 @@
         "gemini": "Gemini",
         "opencode": "OpenCode",
         "openclaw": "OpenClaw",
-        "hermes": "Hermes"
+        "hermes": "Hermes",
+        "grokbuild": "Grok Build"
       }
     },
     "userLevelPath": "用户级 MCP 配置路径",
@@ -2293,10 +2400,10 @@
     "noInstalledDescription": "从仓库发现并安装技能，或导入已有的技能",
     "discover": "发现技能",
     "import": "导入已有",
-    "importDescription": "选择要导入到 CC Switch 统一管理的技能",
+    "importDescription": "选择要导入到 AIswitch+ 统一管理的技能",
     "importSuccess": "成功导入 {{count}} 个技能",
     "importSelected": "导入已选 ({{count}})",
-    "noUnmanagedFound": "未发现需要导入的技能。所有技能已在 CC Switch 统一管理中。",
+    "noUnmanagedFound": "未发现需要导入的技能。所有技能已在 AIswitch+ 统一管理中。",
     "unmanagedAvailable": "发现可导入的技能",
     "foundIn": "发现于",
     "local": "本地",
@@ -2341,7 +2448,7 @@
   },
   "deeplink": {
     "confirmImport": "确认导入供应商配置",
-    "confirmImportDescription": "以下配置将导入到 CC Switch",
+    "confirmImportDescription": "以下配置将导入到 AIswitch+",
     "importPrompt": "导入提示词",
     "importPromptDescription": "请确认是否导入此系统提示词",
     "importMcp": "导入 MCP Servers",
@@ -2957,5 +3064,38 @@
     "expiredHint": "请运行 {{tool}} 命令刷新登录",
     "queryFailed": "查询失败",
     "refresh": "刷新"
+  },
+  "grokBuild": {
+    "apiBackend": "API Backend",
+    "contextWindow": "上下文窗口",
+    "contextWindowInvalid": "上下文窗口必须是正整数",
+    "profile": "客户端模型档位",
+    "rawConfig": "config.toml",
+    "invalidToml": "config.toml 格式错误：{{error}}"
+  },
+  "xaiOauth": {
+    "authStatus": "xAI OAuth 认证",
+    "accountCount": "{{count}} 个可用账号",
+    "reauthRequired": "需要重新登录",
+    "notAuthenticated": "未认证",
+    "selectAccount": "选择账号",
+    "selectAccountPlaceholder": "选择 xAI 账号",
+    "useDefaultAccount": "使用默认账号",
+    "accounts": "xAI 账号",
+    "defaultAccount": "默认",
+    "expired": "凭据已失效",
+    "setAsDefault": "设为默认",
+    "removeAccount": "移除账号",
+    "addOrReauth": "添加账号或重新登录",
+    "login": "使用 xAI 登录",
+    "waitingForAuth": "等待 xAI 授权中…",
+    "enterCode": "若浏览器未自动填入，请输入：",
+    "retry": "重试",
+    "logoutAll": "移除所有 xAI 账号",
+    "loginRequired": "请先登录 xAI 账号"
+  },
+  "managedAuth": {
+    "selectedAccountNeedsReauth": "已绑定账号不存在或需要重新登录",
+    "selectedAccountUnavailable": "已绑定账号不存在或需要重新登录，请重新选择账号"
   }
 }

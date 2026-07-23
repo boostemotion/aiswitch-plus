@@ -5,14 +5,16 @@ use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "macos", windows))]
 use crate::config::get_home_dir;
-use crate::config::{atomic_write, delete_file, read_json_file, write_json_file};
+use crate::config::{
+    atomic_write, delete_file, ensure_config_directory, read_json_file, write_json_file,
+};
 use crate::database::Database;
 use crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID;
 use crate::error::AppError;
 use crate::provider::{ClaudeDesktopMode, Provider};
 
 pub const PROFILE_ID: &str = "00000000-0000-4000-8000-000000157210";
-pub const PROFILE_NAME: &str = "CC Switch";
+pub const PROFILE_NAME: &str = "AIswitch+";
 
 #[cfg(any(target_os = "macos", windows, test))]
 const CONFIG_FILE: &str = "claude_desktop_config.json";
@@ -371,7 +373,7 @@ pub fn validate_direct_provider(provider: &Provider) -> Result<(), AppError> {
 
         if matches!(
             meta.provider_type.as_deref(),
-            Some("github_copilot") | Some("codex_oauth")
+            Some("github_copilot") | Some("codex_oauth") | Some("xai_oauth")
         ) {
             return Err(AppError::localized(
                 "claude_desktop.provider.type_unsupported",
@@ -476,7 +478,12 @@ fn is_managed_oauth_proxy_provider(provider: &Provider) -> bool {
         .meta
         .as_ref()
         .and_then(|meta| meta.provider_type.as_deref())
-        .is_some_and(|provider_type| matches!(provider_type, "github_copilot" | "codex_oauth"))
+        .is_some_and(|provider_type| {
+            matches!(
+                provider_type,
+                "github_copilot" | "codex_oauth" | "xai_oauth"
+            )
+        })
 }
 
 pub fn validate_provider(provider: &Provider) -> Result<(), AppError> {
@@ -951,6 +958,18 @@ fn with_rollback<F>(paths: &ClaudeDesktopPaths, op: F) -> Result<(), AppError>
 where
     F: FnOnce(&ClaudeDesktopPaths) -> Result<(), AppError>,
 {
+    ensure_config_directory(&paths.config_library_path, "Claude Desktop")?;
+    for path in [
+        &paths.normal_config_path,
+        &paths.threep_config_path,
+        &paths.profile_path,
+        &paths.meta_path,
+    ] {
+        if let Some(parent) = path.parent() {
+            ensure_config_directory(parent, "Claude Desktop")?;
+        }
+    }
+
     let snapshots = snapshot_files(paths)?;
     match op(paths) {
         Ok(()) => Ok(()),
@@ -1081,7 +1100,7 @@ fn restore_snapshots(snapshots: &[FileSnapshot]) -> Result<(), AppError> {
         match &snapshot.content {
             Some(content) => {
                 if let Some(parent) = snapshot.path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+                    ensure_config_directory(parent, "Claude Desktop")?;
                 }
                 atomic_write(&snapshot.path, content)?;
             }
@@ -1583,6 +1602,7 @@ mod tests {
         for (provider_type, api_format) in [
             ("github_copilot", "openai_chat"),
             ("codex_oauth", "openai_responses"),
+            ("xai_oauth", "openai_responses"),
         ] {
             let provider = oauth_proxy_provider(provider_type, provider_type, api_format);
             validate_proxy_provider(&provider).expect("oauth proxy provider should validate");

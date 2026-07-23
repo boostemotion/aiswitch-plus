@@ -2,24 +2,36 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::{
-    atomic_write, delete_file, get_home_dir, read_json_file, sanitize_provider_name,
-    write_json_file, write_text_file,
+    atomic_write, delete_file, ensure_config_directory, get_home_dir, read_json_file,
+    sanitize_provider_name, write_json_file, write_text_file,
 };
 use crate::error::AppError;
 use crate::model_capabilities::{image_input_capability_from_modalities, ImageInputCapability};
+use once_cell::sync::OnceCell;
 use serde_json::{json, Value};
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use toml_edit::DocumentMut;
 
 pub const CC_SWITCH_CODEX_MODEL_PROVIDER_ID: &str = "custom";
 /// Temporary model-provider id used while the built-in `codex-official`
-/// provider is routed through CC Switch.  A dedicated id is an ownership
+/// provider is routed through AIswitch+.  A dedicated id is an ownership
 /// marker: unlike a generic localhost `base_url`, it can be detected and
 /// cleaned up without mistaking a user's own local provider for takeover.
 pub const CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID: &str = "cc-switch-official";
 pub const CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME: &str = "cc-switch-model-catalog.json";
 const CODEX_PROXY_AUTH_PLACEHOLDER: &str = "PROXY_MANAGED";
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+// Generating a ProxyChat catalog only needs one stable Codex model template per
+// process. Without this cache every provider switch/takeover can start the
+// Codex CLI again, which is especially expensive for npm-installed `codex.cmd`
+// on Windows. Tests deliberately bypass the global cache because they isolate
+// CODEX_HOME and seed different model templates.
+#[cfg(not(test))]
+static CODEX_MODEL_CATALOG_TEMPLATE_CACHE: OnceCell<Value> = OnceCell::new();
 
 /// Top-level `config.toml` key that controls Codex's built-in web-search tool.
 pub(crate) const CODEX_WEB_SEARCH_FIELD: &str = "web_search";
@@ -215,9 +227,7 @@ pub fn write_codex_live_atomic(
     let auth_path = get_codex_auth_path();
     let config_path = get_codex_config_path();
 
-    if let Some(parent) = auth_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-    }
+    ensure_config_directory(&get_codex_config_dir(), "Codex")?;
 
     // 读取旧内容用于回滚
     let old_auth = if auth_path.exists() {
@@ -306,6 +316,7 @@ pub(crate) fn is_custom_codex_model_provider_id(id: &str) -> bool {
 /// and provider-scoped bearer tokens live in `config.toml`. Provider switches
 /// should not overwrite the user's ChatGPT login cache.
 pub fn write_codex_live_config_atomic(config_text_opt: Option<&str>) -> Result<(), AppError> {
+    ensure_config_directory(&get_codex_config_dir(), "Codex")?;
     let config_path = get_codex_config_path();
     let cfg_text = match config_text_opt {
         Some(config_text) => config_text.to_string(),
@@ -804,13 +815,28 @@ fn codex_cli_candidates() -> Vec<PathBuf> {
     candidates
 }
 
+fn codex_bundled_models_command(candidate: &Path) -> Command {
+    let mut command = Command::new(candidate);
+    command
+        .args(["debug", "models", "--bundled"])
+        .stdin(Stdio::null());
+
+    // A release build uses the Windows GUI subsystem, so a console child that
+    // is created without this flag gets its own transient console window. npm
+    // installs Codex as `codex.cmd`, which Windows launches through cmd.exe.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    command
+}
+
 fn load_codex_model_template_from_bundled() -> Result<Option<Value>, AppError> {
     for candidate in codex_cli_candidates() {
         let candidate_label = candidate.to_string_lossy();
-        let output = match Command::new(&candidate)
-            .args(["debug", "models", "--bundled"])
-            .output()
-        {
+        let output = match codex_bundled_models_command(&candidate).output() {
             Ok(output) => output,
             Err(err) => {
                 log::debug!("failed to run `{candidate_label} debug models --bundled`: {err}");
@@ -864,13 +890,49 @@ fn load_codex_native_responses_template() -> Value {
     serde_json::from_str(text).expect("bundled codex native responses template must be valid JSON")
 }
 
-fn load_codex_model_catalog_template() -> Result<Value, AppError> {
+/// Fields Codex's external-catalog parser REQUIRES (no serde default): when
+/// one is missing Codex rejects the whole catalog file at startup ("missing
+/// field ..."). `base_instructions` is the other known required field; the
+/// templates always carry it and `codex_catalog_model_entry` handles it.
+/// When Codex requires a new field, add it here AND to the static templates.
+const CODEX_CATALOG_PARSER_REQUIRED_FIELDS: &[&str] = &["supports_reasoning_summaries"];
+
+/// `models_cache.json` is shared by every Codex install on the machine (npm
+/// CLI, desktop-bundled binary, ...), and each version serializes its own
+/// `ModelInfo` shape — the cache's field set follows whichever process wrote
+/// it last, so it cannot be assumed to satisfy the current external-catalog
+/// schema (observed live: 0.144.5 requires `supports_reasoning_summaries`
+/// while a coexisting build kept rewriting the cache without it). Backfill
+/// ONLY parser-required fields from the bundled static template: optional
+/// capability fields keep their missing-means-default semantics, and existing
+/// values always win.
+fn fill_template_fields_from_static(template: &mut Value) {
+    let Some(static_template) = load_codex_model_template_static() else {
+        return;
+    };
+    let (Some(template_obj), Some(static_obj)) =
+        (template.as_object_mut(), static_template.as_object())
+    else {
+        return;
+    };
+    for key in CODEX_CATALOG_PARSER_REQUIRED_FIELDS {
+        if !template_obj.contains_key(*key) {
+            if let Some(value) = static_obj.get(*key) {
+                template_obj.insert((*key).to_string(), value.clone());
+            }
+        }
+    }
+}
+
+fn load_codex_model_catalog_template_uncached() -> Result<Value, AppError> {
     // ① models_cache.json (created by Codex when it connects to OpenAI)
-    if let Some(template) = load_codex_model_template_from_cache()? {
+    if let Some(mut template) = load_codex_model_template_from_cache()? {
+        fill_template_fields_from_static(&mut template);
         return Ok(template);
     }
     // ② codex CLI (PATH + platform-specific common paths)
-    if let Some(template) = load_codex_model_template_from_bundled()? {
+    if let Some(mut template) = load_codex_model_template_from_bundled()? {
+        fill_template_fields_from_static(&mut template);
         return Ok(template);
     }
     // ③ Static fallback bundled at compile time
@@ -881,6 +943,29 @@ fn load_codex_model_catalog_template() -> Result<Value, AppError> {
     Err(AppError::Message(format!(
         "Codex model catalog template `{CODEX_MODEL_CATALOG_TEMPLATE_SLUG}` not found. Please start Codex once so models_cache.json is available, or ensure the `codex` CLI is on PATH."
     )))
+}
+
+fn get_or_load_codex_model_catalog_template<F>(
+    cache: &OnceCell<Value>,
+    loader: F,
+) -> Result<Value, AppError>
+where
+    F: FnOnce() -> Result<Value, AppError>,
+{
+    cache.get_or_try_init(loader).cloned()
+}
+
+#[cfg(not(test))]
+fn load_codex_model_catalog_template() -> Result<Value, AppError> {
+    get_or_load_codex_model_catalog_template(
+        &CODEX_MODEL_CATALOG_TEMPLATE_CACHE,
+        load_codex_model_catalog_template_uncached,
+    )
+}
+
+#[cfg(test)]
+fn load_codex_model_catalog_template() -> Result<Value, AppError> {
+    load_codex_model_catalog_template_uncached()
 }
 
 fn codex_model_catalog_from_specs(
@@ -1007,6 +1092,7 @@ pub fn prepare_codex_config_text_with_model_catalog(
             CodexCatalogToolProfile::ProxyChat => false,
         };
         let config_text = set_codex_native_web_search_field(&config_text, disable_web_search)?;
+        ensure_config_directory(&get_codex_config_dir(), "Codex")?;
         write_json_file(&catalog_path, &catalog)?;
         Ok(config_text)
     } else {
@@ -1282,6 +1368,11 @@ fn set_codex_experimental_bearer_token(config_text: &str, token: &str) -> Result
             .and_then(|item| item.as_table_mut())
         {
             provider_table["experimental_bearer_token"] = toml_edit::value(token);
+            // Current Codex resolves `env_key` before consulting the provider-scoped
+            // bearer token. Keep the stored provider template unchanged, but remove
+            // the live projection's env lookup so switching works without mutating
+            // the parent process environment.
+            provider_table.remove("env_key");
             return Ok(doc.to_string());
         }
     }
@@ -1438,7 +1529,7 @@ pub fn apply_codex_official_proxy_route(
         }
     };
 
-    // Clean only CC Switch's placeholder from every stale provider table. Real
+    // Clean only AIswitch+'s placeholder from every stale provider table. Real
     // user bearer tokens are preserved, as are all unrelated provider fields.
     remove_codex_proxy_placeholders_from_providers(&mut providers);
 
@@ -1453,7 +1544,7 @@ pub fn apply_codex_official_proxy_route(
     Ok(doc.to_string())
 }
 
-/// Whether a live Codex config is the official route projected by CC Switch.
+/// Whether a live Codex config is the official route projected by AIswitch+.
 pub fn codex_config_has_official_proxy_route(config_text: &str) -> bool {
     if !config_text.contains(CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID) {
         return false;
@@ -1470,7 +1561,7 @@ pub fn codex_config_has_official_proxy_route(config_text: &str) -> bool {
         == Some(CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID)
 }
 
-/// Remove only the official takeover route owned by CC Switch. This is a
+/// Remove only the official takeover route owned by AIswitch+. This is a
 /// last-resort crash cleanup when no live backup or provider SSOT is usable.
 pub fn remove_codex_official_proxy_route(config_text: &str) -> Result<String, AppError> {
     let mut doc = config_text
@@ -1743,6 +1834,52 @@ pub fn prepare_codex_provider_live_config(
     })
 }
 
+fn restore_codex_active_provider_env_key(
+    config_text: &str,
+    template_config_text: &str,
+) -> Result<String, AppError> {
+    if config_text.trim().is_empty() || template_config_text.trim().is_empty() {
+        return Ok(config_text.to_string());
+    }
+
+    let mut doc = config_text
+        .parse::<DocumentMut>()
+        .map_err(|e| AppError::Message(format!("Invalid Codex config.toml: {e}")))?;
+    let template = template_config_text
+        .parse::<DocumentMut>()
+        .map_err(|e| AppError::Message(format!("Invalid stored Codex config.toml: {e}")))?;
+
+    let Some(provider_id) = active_codex_model_provider_id(&doc) else {
+        return Ok(config_text.to_string());
+    };
+    if active_codex_model_provider_id(&template).as_deref() != Some(provider_id.as_str()) {
+        return Ok(config_text.to_string());
+    }
+
+    let Some(env_key) = template
+        .get("model_providers")
+        .and_then(|item| item.as_table())
+        .and_then(|providers| providers.get(provider_id.as_str()))
+        .and_then(|item| item.as_table())
+        .and_then(|provider| provider.get("env_key"))
+        .and_then(|item| item.as_str())
+        .map(str::to_string)
+    else {
+        return Ok(config_text.to_string());
+    };
+
+    if let Some(provider) = doc
+        .get_mut("model_providers")
+        .and_then(|item| item.as_table_mut())
+        .and_then(|providers| providers.get_mut(provider_id.as_str()))
+        .and_then(|item| item.as_table_mut())
+    {
+        provider["env_key"] = toml_edit::value(env_key);
+    }
+
+    Ok(doc.to_string())
+}
+
 /// During DB backfill, lift a live `experimental_bearer_token` back into
 /// `auth.OPENAI_API_KEY` so the stored provider keeps its canonical shape
 /// and generated live tokens don't leak into stored provider TOML.
@@ -1767,6 +1904,11 @@ pub fn restore_codex_provider_token_for_backfill(
     };
 
     let cleaned_config = remove_codex_experimental_bearer_token(&config_text)?;
+    let template_config = template_settings
+        .get("config")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let cleaned_config = restore_codex_active_provider_env_key(&cleaned_config, template_config)?;
 
     if let Some(obj) = settings.as_object_mut() {
         obj.insert("config".to_string(), Value::String(cleaned_config));
@@ -1792,6 +1934,24 @@ pub fn restore_codex_settings_for_backfill(
 ) -> Result<(), AppError> {
     if restore_provider_token {
         restore_codex_provider_token_for_backfill(settings, template_settings)?;
+    }
+
+    let Some(config_text) = settings
+        .get("config")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return Ok(());
+    };
+    let template_config = template_settings
+        .get("config")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let restored_config = restore_codex_active_provider_env_key(&config_text, template_config)?;
+    if restored_config != config_text {
+        if let Some(obj) = settings.as_object_mut() {
+            obj.insert("config".to_string(), Value::String(restored_config));
+        }
     }
     Ok(())
 }
@@ -2322,6 +2482,13 @@ profile = "work"
 name = "Vendor Alpha"
 base_url = "https://alpha.example/v1"
 wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+
+[model_providers.vendor_beta]
+name = "Vendor Beta"
+base_url = "https://beta.example/v1"
+wire_api = "responses"
+env_key = "VENDOR_BETA_API_KEY"
 
 [profiles.work]
 model_provider = "vendor_alpha"
@@ -2352,6 +2519,24 @@ model = "gpt-5.4"
                 .and_then(|v| v.as_str()),
             Some("sk-test")
         );
+        assert!(
+            parsed["model_providers"]["vendor_alpha"]
+                .get("env_key")
+                .is_none(),
+            "live bearer-token projection must not also require an environment variable"
+        );
+        let inactive_provider = &parsed["model_providers"]["vendor_beta"];
+        assert_eq!(
+            inactive_provider
+                .get("env_key")
+                .and_then(toml::Value::as_str),
+            Some("VENDOR_BETA_API_KEY"),
+            "projection must not remove env_key from an inactive provider"
+        );
+        assert!(
+            inactive_provider.get("experimental_bearer_token").is_none(),
+            "projection must not copy the active provider token into inactive providers"
+        );
         assert_eq!(
             parsed
                 .get("profiles")
@@ -2360,6 +2545,102 @@ model = "gpt-5.4"
                 .and_then(|v| v.as_str()),
             Some("vendor_alpha"),
             "profile provider references should be preserved"
+        );
+    }
+
+    #[test]
+    fn backfill_restores_active_provider_env_key_from_stored_template() {
+        let mut live_settings = json!({
+            "auth": { "tokens": { "access_token": "oauth-cache" } },
+            "config": r#"model_provider = "vendor_alpha"
+model = "user-edited-model"
+
+[model_providers.vendor_alpha]
+name = "Vendor Alpha"
+base_url = "https://edited.example/v1"
+wire_api = "responses"
+experimental_bearer_token = "sk-live-test"
+"#,
+        });
+        let template_settings = json!({
+            "auth": { "OPENAI_API_KEY": "sk-stored-test" },
+            "config": r#"model_provider = "vendor_alpha"
+model = "original-model"
+
+[model_providers.vendor_alpha]
+name = "Vendor Alpha"
+base_url = "https://original.example/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+"#,
+        });
+
+        restore_codex_provider_token_for_backfill(&mut live_settings, &template_settings)
+            .expect("restore provider token and env key");
+
+        assert_eq!(
+            live_settings
+                .pointer("/auth/OPENAI_API_KEY")
+                .and_then(Value::as_str),
+            Some("sk-live-test")
+        );
+        let config = live_settings["config"].as_str().expect("config text");
+        let parsed: toml::Value = toml::from_str(config).expect("parse restored config");
+        let provider = &parsed["model_providers"]["vendor_alpha"];
+        assert_eq!(
+            provider.get("env_key").and_then(toml::Value::as_str),
+            Some("OPENAI_API_KEY")
+        );
+        assert!(provider.get("experimental_bearer_token").is_none());
+        assert_eq!(
+            provider.get("base_url").and_then(toml::Value::as_str),
+            Some("https://edited.example/v1"),
+            "backfill must preserve unrelated live edits"
+        );
+        assert_eq!(
+            parsed.get("model").and_then(toml::Value::as_str),
+            Some("user-edited-model")
+        );
+    }
+
+    #[test]
+    fn oauth_backfill_restores_projected_env_key_without_restoring_a_token() {
+        let mut live_settings = json!({
+            "auth": { "tokens": { "access_token": "oauth-cache" } },
+            "config": r#"model_provider = "official_proxy"
+
+[model_providers.official_proxy]
+name = "Official Proxy"
+base_url = "https://proxy.example/v1"
+wire_api = "responses"
+"#,
+        });
+        let template_settings = json!({
+            "auth": { "tokens": { "access_token": "oauth-cache" } },
+            "config": r#"model_provider = "official_proxy"
+
+[model_providers.official_proxy]
+name = "Official Proxy"
+base_url = "https://proxy.example/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+requires_openai_auth = true
+"#,
+        });
+
+        restore_codex_settings_for_backfill(&mut live_settings, &template_settings, false).unwrap();
+
+        let config = live_settings["config"].as_str().expect("config text");
+        let parsed: toml::Value = toml::from_str(config).expect("parse restored config");
+        assert_eq!(
+            parsed["model_providers"]["official_proxy"]
+                .get("env_key")
+                .and_then(toml::Value::as_str),
+            Some("OPENAI_API_KEY")
+        );
+        assert!(
+            live_settings.pointer("/auth/OPENAI_API_KEY").is_none(),
+            "OAuth-only backfill must not invent an API key"
         );
     }
 
@@ -2645,6 +2926,68 @@ base_url = "https://production.api/v1"
             .and_then(|v| v.get("base_url"))
             .and_then(|v| v.as_str());
         assert_eq!(base_url, Some("https://production.api/v1"));
+    }
+
+    #[test]
+    fn dynamic_template_backfills_parser_required_fields_from_static() {
+        // Simulate a template cloned from a models_cache.json written by a
+        // Codex build whose ModelInfo lacks parser-side required fields such
+        // as `supports_reasoning_summaries` (codex >= 0.144.5 rejects the
+        // whole catalog file without it).
+        let mut template = json!({
+            "slug": "gpt-5.5",
+            "context_window": 272_000,
+            "supports_parallel_tool_calls": false
+        });
+        fill_template_fields_from_static(&mut template);
+
+        assert_eq!(
+            template
+                .get("supports_reasoning_summaries")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        // Keys already present in the dynamic template are never overwritten.
+        assert_eq!(
+            template
+                .get("supports_parallel_tool_calls")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            template.get("context_window").and_then(Value::as_u64),
+            Some(272_000)
+        );
+        // Optional capability fields must NOT be backfilled: for the catalog
+        // parser "missing" means the parser default, not the static
+        // template's value.
+        assert!(template.get("supports_search_tool").is_none());
+        assert!(template.get("supports_image_detail_original").is_none());
+        assert!(template.get("web_search_tool_type").is_none());
+    }
+
+    #[test]
+    fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
+        // End to end: a stale dynamic template, once backfilled, must yield
+        // catalog entries codex 0.144.5+ can parse.
+        let mut template = json!({ "slug": "gpt-5.5" });
+        fill_template_fields_from_static(&mut template);
+        let specs = vec![CodexCatalogModelSpec {
+            model: "k3".to_string(),
+            display_name: "Kimi K3".to_string(),
+            context_window: 262_144,
+            supports_parallel_tool_calls: None,
+            input_modalities: None,
+            base_instructions: None,
+        }];
+        let catalog =
+            codex_model_catalog_from_specs(&specs, &template, CodexCatalogToolProfile::ProxyChat);
+        assert_eq!(
+            catalog["models"][0]
+                .get("supports_reasoning_summaries")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
     }
 
     #[test]
@@ -3307,6 +3650,63 @@ web_search = "disabled"
                 .any(|candidate| candidate == Path::new("codex")),
             "codex CLI candidates must include the PATH entry"
         );
+    }
+
+    #[test]
+    fn codex_bundled_models_command_uses_expected_program_and_args() {
+        let command = codex_bundled_models_command(Path::new("codex"));
+        assert_eq!(command.get_program(), "codex");
+        assert_eq!(
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            ["debug", "models", "--bundled"]
+        );
+    }
+
+    #[test]
+    fn successful_model_catalog_template_load_is_cached() {
+        use std::cell::Cell;
+
+        let cache = OnceCell::new();
+        let calls = Cell::new(0);
+        let first = get_or_load_codex_model_catalog_template(&cache, || {
+            calls.set(calls.get() + 1);
+            Ok(json!({ "slug": "first" }))
+        })
+        .expect("first template load");
+        let second = get_or_load_codex_model_catalog_template(&cache, || {
+            calls.set(calls.get() + 1);
+            Ok(json!({ "slug": "second" }))
+        })
+        .expect("cached template load");
+
+        assert_eq!(first, json!({ "slug": "first" }));
+        assert_eq!(second, first);
+        assert_eq!(calls.get(), 1, "successful template should load only once");
+    }
+
+    #[test]
+    fn failed_model_catalog_template_load_can_retry() {
+        use std::cell::Cell;
+
+        let cache = OnceCell::new();
+        let calls = Cell::new(0);
+        let first = get_or_load_codex_model_catalog_template(&cache, || {
+            calls.set(calls.get() + 1);
+            Err(AppError::Message("temporary failure".to_string()))
+        });
+        assert!(first.is_err());
+
+        let second = get_or_load_codex_model_catalog_template(&cache, || {
+            calls.set(calls.get() + 1);
+            Ok(json!({ "slug": "recovered" }))
+        })
+        .expect("retry template load");
+
+        assert_eq!(second, json!({ "slug": "recovered" }));
+        assert_eq!(calls.get(), 2, "failed loads must not poison the cache");
     }
 
     #[test]

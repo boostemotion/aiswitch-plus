@@ -155,7 +155,11 @@ describe("SettingsPage integration", () => {
     const appInput = await screen.findByPlaceholderText(
       "settings.browsePlaceholderApp",
     );
+    expect(screen.getByLabelText("settings.appConfigDir")).toBe(appInput);
     expect((appInput as HTMLInputElement).value).toBe("/home/mock/.cc-switch");
+    expect(
+      screen.getByText("settings.appConfigDirCompatibility"),
+    ).toBeInTheDocument();
   });
 
   it("imports configuration and triggers success callback", async () => {

@@ -1,5 +1,6 @@
 use super::provider::{sanitize_claude_settings_for_live, ProviderService};
 use crate::app_config::{AppType, MultiAppConfig};
+use crate::config::ensure_config_directory;
 use crate::error::AppError;
 use crate::provider::Provider;
 use chrono::Utc;
@@ -27,7 +28,7 @@ impl ConfigService {
             .ok_or_else(|| AppError::Config("Invalid config path".into()))?
             .join("backups");
 
-        fs::create_dir_all(&backup_dir).map_err(|e| AppError::io(&backup_dir, e))?;
+        ensure_config_directory(&backup_dir, "AIswitch+")?;
 
         let backup_path = backup_dir.join(format!("{backup_id}.json"));
         let contents = fs::read(config_path).map_err(|e| AppError::io(config_path, e))?;
@@ -88,6 +89,7 @@ impl ConfigService {
         Self::sync_current_provider_for_app(config, &AppType::Claude)?;
         Self::sync_current_provider_for_app(config, &AppType::Codex)?;
         Self::sync_current_provider_for_app(config, &AppType::Gemini)?;
+        Self::sync_current_provider_for_app(config, &AppType::GrokBuild)?;
         Ok(())
     }
 
@@ -125,6 +127,7 @@ impl ConfigService {
                 // Claude Desktop 3P profiles are managed by claude_desktop_config.
             }
             AppType::Gemini => Self::sync_gemini_live(config, &current_id, &provider)?,
+            AppType::GrokBuild => crate::grok_config::write_grok_provider_live(&provider)?,
             AppType::OpenCode => {
                 // OpenCode uses additive mode, no live sync needed
                 // OpenCode providers are managed directly in the config file
@@ -216,7 +219,7 @@ impl ConfigService {
 
         let settings_path = crate::config::get_claude_settings_path();
         if let Some(parent) = settings_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+            ensure_config_directory(parent, "Claude")?;
         }
 
         let settings = sanitize_claude_settings_for_live(&provider.settings_config);

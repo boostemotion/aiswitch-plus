@@ -119,6 +119,14 @@ describe("UsageDashboard", () => {
     expect(screen.getByTestId("select-5000")).toBeInTheDocument();
   });
 
+  it("can hide its heading when hosted by a titled page", () => {
+    renderDashboard({ showHeader: false });
+
+    expect(
+      screen.queryByRole("heading", { name: "usage.title" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("persists refresh interval changes", async () => {
     const onRefreshIntervalChange = vi.fn().mockResolvedValue(true);
     renderDashboard({ onRefreshIntervalChange });

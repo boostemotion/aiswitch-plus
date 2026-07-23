@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::config::write_text_file;
+use crate::config::{ensure_config_directory, write_text_file};
 use crate::openclaw_config::get_openclaw_dir;
 
 /// Allowed workspace filenames (whitelist for security)
@@ -140,8 +140,8 @@ pub async fn write_daily_memory_file(filename: String, content: String) -> Resul
 
     let memory_dir = get_openclaw_dir().join("workspace").join("memory");
 
-    std::fs::create_dir_all(&memory_dir)
-        .map_err(|e| format!("Failed to create memory directory: {e}"))?;
+    ensure_config_directory(&memory_dir, "OpenClaw")
+        .map_err(|e| format!("Failed to create OpenClaw memory directory: {e}"))?;
 
     let path = memory_dir.join(&filename);
 
@@ -329,9 +329,9 @@ pub async fn write_workspace_file(filename: String, content: String) -> Result<(
 
     let workspace_dir = get_openclaw_dir().join("workspace");
 
-    // Ensure workspace directory exists
-    std::fs::create_dir_all(&workspace_dir)
-        .map_err(|e| format!("Failed to create workspace directory: {e}"))?;
+    // Reuse an existing OpenClaw directory link without replacing it.
+    ensure_config_directory(&workspace_dir, "OpenClaw")
+        .map_err(|e| format!("Failed to create OpenClaw workspace directory: {e}"))?;
 
     let path = workspace_dir.join(&filename);
 
@@ -349,9 +349,8 @@ pub async fn open_workspace_directory(handle: AppHandle, subdir: String) -> Resu
         _ => get_openclaw_dir().join("workspace"),
     };
 
-    if !dir.exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create directory: {e}"))?;
-    }
+    ensure_config_directory(&dir, "OpenClaw")
+        .map_err(|e| format!("Failed to create OpenClaw directory: {e}"))?;
 
     handle
         .opener()

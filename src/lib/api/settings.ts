@@ -253,6 +253,21 @@ export const settingsApi = {
     return await invoke("get_tool_versions", { tools, wslShellByTool });
   },
 
+  async preflightToolLifecycleAction(
+    tools: string[],
+    action: "install" | "update",
+    wslShellByTool?: Record<
+      string,
+      { wslShell?: string | null; wslShellFlag?: string | null }
+    >,
+  ): Promise<ToolLifecycleSafetyReport[]> {
+    return await invoke("preflight_tool_lifecycle_action", {
+      tools,
+      action,
+      wslShellByTool,
+    });
+  },
+
   async runToolLifecycleAction(
     tools: string[],
     action: "install" | "update",
@@ -260,8 +275,8 @@ export const settingsApi = {
       string,
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
-  ): Promise<void> {
-    await invoke("run_tool_lifecycle_action", {
+  ): Promise<ToolLifecycleExecutionResult> {
+    return await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
@@ -309,6 +324,27 @@ export interface ToolInstallation {
   error: string | null;
   source: string;
   is_path_default: boolean;
+}
+
+/** Lifecycle safety decision returned by the read-only backend preflight. */
+export interface ToolLifecycleSafetyReport {
+  tool: string;
+  allows_execution: boolean;
+  reason: string;
+  config_path: string;
+  config_is_link: boolean;
+}
+
+export interface PackageJunctionRestoreReport {
+  tool: string;
+  package_entry: string;
+  target: string;
+}
+
+/** Returned after a successful lifecycle process and protected-link recheck. */
+export interface ToolLifecycleExecutionResult {
+  protected_links_verified: ToolLifecycleSafetyReport[];
+  restored_package_junctions: PackageJunctionRestoreReport[];
 }
 
 /** 一次"探测工具安装分布"的结果。字段对应后端 ToolInstallationReport。 */

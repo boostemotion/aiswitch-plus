@@ -1,48 +1,26 @@
-import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { isUpdateAvailable } from "./version";
 
-export type UpdateChannel = "stable" | "beta";
+export const UPSTREAM_REPOSITORY_URL =
+  "https://github.com/farion1231/cc-switch";
 
-export interface UpdateInfo {
-  currentVersion: string;
-  availableVersion: string;
-  notes?: string;
-  pubDate?: string;
+export interface UpstreamRelease {
+  trackedVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  publishedAt?: string;
 }
 
 export interface CheckOptions {
   timeout?: number;
-  channel?: UpdateChannel;
 }
 
-export async function getCurrentVersion(): Promise<string> {
-  try {
-    return await getVersion();
-  } catch {
-    return "";
-  }
+export function isUpstreamReleaseAvailable(release: UpstreamRelease): boolean {
+  return isUpdateAvailable(release.trackedVersion, release.latestVersion);
 }
 
-export async function checkForUpdate(
-  opts: CheckOptions = {},
-): Promise<
-  { status: "up-to-date" } | { status: "available"; info: UpdateInfo }
-> {
-  // 动态引入，避免在未安装插件时导致打包期问题
-  const { check } = await import("@tauri-apps/plugin-updater");
-
-  const currentVersion = await getCurrentVersion();
-  const update = await check({ timeout: opts.timeout ?? 30000 } as any);
-
-  if (!update) {
-    return { status: "up-to-date" };
-  }
-
-  const info: UpdateInfo = {
-    currentVersion,
-    availableVersion: (update as any).version ?? "",
-    notes: (update as any).notes,
-    pubDate: (update as any).date,
-  };
-
-  return { status: "available", info };
+export async function checkForUpstreamRelease(
+  _opts: CheckOptions = {},
+): Promise<UpstreamRelease> {
+  return await invoke<UpstreamRelease>("check_upstream_release");
 }

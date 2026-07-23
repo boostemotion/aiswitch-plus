@@ -6,6 +6,7 @@ use crate::services::ProviderService;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tauri::AppHandle;
@@ -17,6 +18,8 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(target_os = "windows")]
+const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 
 /// 打开外部链接
 #[tauri::command]
@@ -50,18 +53,143 @@ pub async fn copy_text_to_clipboard(text: String) -> Result<bool, String> {
     .map_err(|e| format!("剪贴板任务执行失败: {e}"))?
 }
 
-/// 检查更新
-#[tauri::command]
-pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
-    handle
-        .opener()
-        .open_url(
-            "https://github.com/farion1231/cc-switch/releases/latest",
-            None::<String>,
-        )
-        .map_err(|e| format!("打开更新页面失败: {e}"))?;
+const CC_SWITCH_UPSTREAM_RELEASE_API: &str =
+    "https://api.github.com/repos/farion1231/cc-switch/releases/latest";
+const CC_SWITCH_UPSTREAM_RELEASE_WEB_LATEST: &str =
+    "https://github.com/farion1231/cc-switch/releases/latest";
+const CC_SWITCH_UPSTREAM_RELEASE_URL_PREFIX: &str =
+    "https://github.com/farion1231/cc-switch/releases/tag/";
+const CC_SWITCH_UPSTREAM_RELEASE_TAG_PATH_PREFIX: &str = "/farion1231/cc-switch/releases/tag/";
+const CC_SWITCH_TRACKED_VERSION: &str = "3.18.0";
 
-    Ok(true)
+/// The release metadata that AIswitch+ follows from its upstream project.
+/// This is intentionally read-only: it cannot download or install an update.
+#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamRelease {
+    tracked_version: String,
+    latest_version: String,
+    release_url: String,
+    published_at: Option<String>,
+}
+
+fn parse_cc_switch_upstream_release(json: &serde_json::Value) -> Option<UpstreamRelease> {
+    if json.get("draft")?.as_bool()? || json.get("prerelease")?.as_bool()? {
+        return None;
+    }
+
+    let tag = json.get("tag_name")?.as_str()?.trim();
+    let latest_version = tag.strip_prefix('v').unwrap_or(tag);
+    if !strict_semver_version(latest_version) {
+        return None;
+    }
+
+    let expected_release_url = format!("{CC_SWITCH_UPSTREAM_RELEASE_URL_PREFIX}{tag}");
+    if json.get("html_url")?.as_str()? != expected_release_url {
+        return None;
+    }
+
+    Some(UpstreamRelease {
+        tracked_version: CC_SWITCH_TRACKED_VERSION.to_string(),
+        latest_version: latest_version.to_string(),
+        release_url: expected_release_url,
+        published_at: json
+            .get("published_at")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+fn upstream_release_from_tag(tag: &str, published_at: Option<String>) -> Option<UpstreamRelease> {
+    let latest_version = tag.strip_prefix('v').unwrap_or(tag);
+    strict_semver_version(latest_version).then(|| UpstreamRelease {
+        tracked_version: CC_SWITCH_TRACKED_VERSION.to_string(),
+        latest_version: latest_version.to_string(),
+        release_url: format!("{CC_SWITCH_UPSTREAM_RELEASE_URL_PREFIX}{tag}"),
+        published_at,
+    })
+}
+
+fn parse_cc_switch_upstream_release_redirect(location: &str) -> Option<UpstreamRelease> {
+    let base = reqwest::Url::parse(CC_SWITCH_UPSTREAM_RELEASE_WEB_LATEST).ok()?;
+    let url = match reqwest::Url::parse(location) {
+        Ok(url) => url,
+        Err(_) => base.join(location).ok()?,
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+
+    let tag = url
+        .path()
+        .strip_prefix(CC_SWITCH_UPSTREAM_RELEASE_TAG_PATH_PREFIX)?;
+    if tag.is_empty() || tag.contains('/') || tag.contains('%') {
+        return None;
+    }
+    upstream_release_from_tag(tag, None)
+}
+
+/// Read the fixed upstream release feed. No updater is configured for AIswitch+.
+#[tauri::command]
+pub async fn check_upstream_release() -> Result<UpstreamRelease, String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|error| format!("创建上游发布检查客户端失败: {error}"))?;
+
+    let api_response = client
+        .get(CC_SWITCH_UPSTREAM_RELEASE_API)
+        .header("User-Agent", "AIswitch+ upstream-release-check")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await;
+
+    if let Ok(response) = api_response {
+        if response.status().is_success()
+            && response.url().as_str() == CC_SWITCH_UPSTREAM_RELEASE_API
+        {
+            if let Ok(release) = response.json::<serde_json::Value>().await {
+                if let Some(release) = parse_cc_switch_upstream_release(&release) {
+                    return Ok(release);
+                }
+            }
+        }
+    }
+
+    // Anonymous GitHub API traffic can be rate-limited. The publisher-owned
+    // latest-release redirect provides the same stable tag without an API token.
+    let response = client
+        .get(CC_SWITCH_UPSTREAM_RELEASE_WEB_LATEST)
+        .header("User-Agent", "AIswitch+ upstream-release-check")
+        .send()
+        .await
+        .map_err(|error| format!("检查上游发布失败: {error}"))?;
+    if !response.status().is_redirection()
+        || response.url().as_str() != CC_SWITCH_UPSTREAM_RELEASE_WEB_LATEST
+    {
+        return Err("上游发布服务返回了无效响应。".to_string());
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| "上游发布服务未返回发布链接。".to_string())?;
+    parse_cc_switch_upstream_release_redirect(location)
+        .ok_or_else(|| "上游发布信息不符合预期。".to_string())
+}
+
+/// Kept for older renderers. This is not an application updater.
+#[tauri::command]
+pub async fn check_for_updates() -> Result<bool, String> {
+    Ok(false)
 }
 
 /// 判断是否为便携版（绿色版）运行
@@ -111,8 +239,14 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 6] = [
-    "claude", "codex", "gemini", "opencode", "openclaw", "hermes",
+const VALID_TOOLS: [&str; 7] = [
+    "claude",
+    "codex",
+    "antigravity",
+    "grok",
+    "opencode",
+    "openclaw",
+    "hermes",
 ];
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -177,12 +311,50 @@ pub async fn get_tool_versions(
     Ok(results)
 }
 
+fn preflight_requested_tools(
+    requested: &[&str],
+    action: ToolLifecycleAction,
+) -> Result<Vec<ToolLifecycleSafetyPlan>, String> {
+    let plans: Vec<_> = requested
+        .iter()
+        .map(|tool| preflight_tool_lifecycle(tool, action))
+        .collect();
+    if let Some(blocked) = plans.iter().find(|plan| !plan.report.allows_execution) {
+        return Err(lifecycle_safety_error(&blocked.report));
+    }
+    Ok(plans)
+}
+
+/// Read-only lifecycle safety check. The runtime command repeats this check immediately
+/// before process launch, so a renderer result can never authorize a stale path state.
+#[tauri::command]
+pub async fn preflight_tool_lifecycle_action(
+    tools: Vec<String>,
+    action: String,
+    _wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+) -> Result<Vec<ToolLifecycleSafetyReport>, String> {
+    let action = ToolLifecycleAction::from_str(&action)?;
+    let requested = normalize_requested_tools(&tools);
+    if requested.is_empty() {
+        return Err("No supported tools selected".to_string());
+    }
+
+    tokio::task::spawn_blocking(move || {
+        Ok(requested
+            .into_iter()
+            .map(|tool| preflight_tool_lifecycle(tool, action).report)
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("tool lifecycle preflight task join error: {e}"))?
+}
+
 #[tauri::command]
 pub async fn run_tool_lifecycle_action(
     tools: Vec<String>,
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
-) -> Result<(), String> {
+) -> Result<ToolLifecycleExecutionResult, String> {
     let action = ToolLifecycleAction::from_str(&action)?;
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
@@ -194,12 +366,74 @@ pub async fn run_tool_lifecycle_action(
         ToolLifecycleAction::Update => "tool_update",
     };
 
-    // build 阶段含锚定探测（对每个工具跑 `--version` 定位命令行实际命中那处），
-    // 与执行一并放进 blocking 线程，避免阻塞 async runtime。
+    // Build, safety inspection, process launch, and any retained package-Junction
+    // restoration share one blocking task. A protected configuration link only
+    // permits an anchored package-manager update, never a tool-owned self-updater.
     tokio::task::spawn_blocking(move || {
-        let command_line =
-            build_tool_lifecycle_command(&requested, action, wsl_shell_by_tool.as_ref())?;
-        run_tool_lifecycle_silently(&command_line, label)
+        let plans = preflight_requested_tools(&requested, action)?;
+        let overrides = plans
+            .iter()
+            .filter_map(|plan| {
+                plan.command_override
+                    .as_ref()
+                    .map(|command| (plan.report.tool.as_str(), command.clone()))
+            })
+            .collect::<HashMap<_, _>>();
+        let command_line = build_tool_lifecycle_command(
+            &requested,
+            action,
+            wsl_shell_by_tool.as_ref(),
+            Some(&overrides),
+        )?;
+
+        // The first safety decision may be seconds old after installation discovery
+        // and command planning. Refuse to launch if a protected entry changed in
+        // that interval, then recheck after the process regardless of its outcome.
+        verify_protected_link_snapshots(&plans, false)?;
+        #[cfg(target_os = "windows")]
+        verify_package_junction_restore_guards(&plans)?;
+        let run_result = run_tool_lifecycle_silently(&command_line, label);
+        verify_protected_link_snapshots(&plans, true)?;
+
+        // npm can replace the retained package Junction before a later lifecycle
+        // step exits unsuccessfully. Restore the verified filesystem invariant first,
+        // then preserve the original process failure for the caller.
+        #[cfg(target_os = "windows")]
+        let restored_package_junctions = plans
+            .iter()
+            .filter_map(|plan| plan.package_junction_restore.as_ref())
+            .map(|restore| {
+                restore_package_junction(restore).map_err(|error| {
+                    log::error!(
+                        "Codex package Junction restoration failed for {}: {error}",
+                        restore.package_entry.display()
+                    );
+                    format!(
+                        "tool_lifecycle_safety:package_junction_restore_failed:{}:{}",
+                        restore.tool,
+                        restore.package_entry.display()
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        #[cfg(not(target_os = "windows"))]
+        let restored_package_junctions = Vec::new();
+
+        // The package transaction must not affect the independent configuration
+        // Junction. Recheck all post-execution invariants once more before reporting.
+        verify_protected_link_snapshots(&plans, true)?;
+        #[cfg(target_os = "windows")]
+        verify_restored_package_junctions(&plans)?;
+        run_result?;
+
+        Ok(ToolLifecycleExecutionResult {
+            protected_links_verified: plans
+                .iter()
+                .filter(|plan| plan.report.config_is_link)
+                .map(|plan| plan.report.clone())
+                .collect(),
+            restored_package_junctions,
+        })
     })
     .await
     .map_err(|e| format!("tool lifecycle task join error: {e}"))?
@@ -208,7 +442,7 @@ pub async fn run_tool_lifecycle_action(
 /// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
 /// 不再弹出可见终端窗口（与 `launch_terminal_running` 的"开窗即返回"形成对比，
 /// 后者仍保留给 provider 切换等需要交互式终端的场景）。
-/// 失败时回传 stderr/stdout 末尾若干行，供前端 toast 提示。
+/// 失败时只返回稳定的退出状态，避免将安装器输出中的路径、环境或凭据片段显示到前端。
 #[cfg(not(target_os = "windows"))]
 fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
     use std::process::Command;
@@ -218,57 +452,117 @@ fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), S
         .arg("-c")
         .arg(command_line)
         .output()
-        .map_err(|e| format!("启动安装进程失败: {e}"))?;
+        .map_err(|_| "tool_lifecycle_failed:launch".to_string())?;
     finish_lifecycle_output(&output)
 }
 
-/// Windows 静默执行：command_line 是 .bat 内容（@echo off + call/wsl 行，CRLF 分隔），
-/// 写临时 .bat 后用 `cmd /C` 执行，`CREATE_NO_WINDOW` 抑制 console 窗口。
 #[cfg(target_os = "windows")]
-fn run_tool_lifecycle_silently(command_line: &str, label: &str) -> Result<(), String> {
+fn windows_system_directory() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    }
+
+    let mut buffer = vec![0_u16; 260];
+    loop {
+        // SAFETY: `buffer` is writable for exactly `buffer.len()` UTF-16 units and
+        // remains alive for the duration of the Windows API call.
+        let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+        if length == 0 {
+            return None;
+        }
+        let length = length as usize;
+        if length < buffer.len() {
+            buffer.truncate(length);
+            return Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer)));
+        }
+        buffer.resize(length.saturating_add(1), 0);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_system_executable(relative_path: &[&str]) -> Option<PathBuf> {
+    let mut executable = windows_system_directory()?;
+    for component in relative_path {
+        executable.push(component);
+    }
+    executable.is_file().then_some(executable)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_cmd_path() -> Result<PathBuf, String> {
+    windows_system_executable(&["cmd.exe"])
+        .ok_or_else(|| "tool_lifecycle_failed:launch".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_powershell_path() -> Option<PathBuf> {
+    windows_system_executable(&["WindowsPowerShell", "v1.0", "powershell.exe"])
+}
+
+/// Windows 静默执行：命令直接作为 `cmd.exe /D /C` 参数传入，避免在共享临时目录
+/// 创建、再按路径执行可被替换的批处理文件。`/D` 禁用 AutoRun，避免环境脚本注入。
+#[cfg(target_os = "windows")]
+fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let bat_file =
-        std::env::temp_dir().join(format!("cc_switch_{}_{}.bat", label, std::process::id()));
-    std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
+    // cmd.exe /C accepts one command string rather than a batch file. Join the
+    // generated command lines explicitly so only the first line is not discarded.
+    let command_line = command_line.replace("\r\n", " & ").replace('\n', " & ");
 
-    let output = Command::new("cmd")
+    // The existing Windows command builders use `%%%%` for literal percent signs
+    // in paths because `call` performs a second expansion. Direct cmd execution
+    // cannot safely preserve those paths without a batch file, so fail closed.
+    if command_line.contains("%%%%") {
+        return Err("tool_lifecycle_failed:prepare".to_string());
+    }
+
+    // cmd.exe limits its command string to 8,191 characters. Refuse a command that
+    // could be truncated instead of silently running only a prefix of the batch.
+    if command_line.encode_utf16().count() > 7_500 {
+        return Err("tool_lifecycle_failed:prepare".to_string());
+    }
+
+    let output = Command::new(windows_cmd_path()?)
+        .arg("/D")
+        .arg("/S")
         .arg("/C")
-        .arg(&bat_file)
+        // Command::arg applies C-runtime quoting which cmd.exe does not interpret
+        // as a normal argv consumer. Wrap the complete script ourselves and keep
+        // its already-quoted paths verbatim inside that one cmd command string.
+        .raw_arg(format!("\"{command_line}\""))
         .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    let _ = std::fs::remove_file(&bat_file);
+        .output()
+        .map_err(|_| "tool_lifecycle_failed:launch".to_string())?;
 
-    finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
+    finish_lifecycle_output(&output)
 }
 
-/// 把子进程退出结果转成 `Result`：成功返回 `Ok`；失败提取 stderr（空则回退 stdout）
-/// 的末尾若干行作为错误详情，避免把整段安装日志塞进 toast。
+/// Convert a child-process exit status into a stable public error. Installer output
+/// can include profile paths, registries, environment values, or credentials, so it
+/// is deliberately not returned through the IPC/toast boundary.
 fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> {
     if output.status.success() {
         return Ok(());
     }
-    let stderr = decode_command_output(&output.stderr);
-    let stdout = decode_command_output(&output.stdout);
-    let raw = if stderr.trim().is_empty() {
-        stdout.trim()
-    } else {
-        stderr.trim()
-    };
-    let detail = last_lines(raw, 8);
-    Err(if detail.is_empty() {
-        format!("命令执行失败 (exit code: {:?})", output.status.code())
-    } else {
-        detail
-    })
+
+    let exit_code = output
+        .status
+        .code()
+        .map(|code| code.to_string())
+        .unwrap_or_else(|| "terminated".to_string());
+    Err(format!("tool_lifecycle_failed:{exit_code}"))
 }
 
-/// 取文本末尾最多 `n` 行（npm / pip 的关键错误通常出现在输出尾部）。
-fn last_lines(text: &str, n: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(n);
-    lines[start..].join("\n")
+/// A user-displayable version-probe error that does not echo tool-controlled output.
+fn version_check_failure(exit_code: Option<i32>) -> String {
+    let status = exit_code
+        .map(|code| code.to_string())
+        .unwrap_or_else(|| "terminated".to_string());
+    format!("Version check failed (exit code: {status})")
 }
 
 fn decode_command_output(bytes: &[u8]) -> String {
@@ -373,10 +667,1016 @@ impl FromStr for ToolLifecycleAction {
     }
 }
 
+/// Read-only decision returned before a tool lifecycle process is allowed to run.
+/// `reason` is a stable UI translation key suffix, not installer output.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ToolLifecycleSafetyReport {
+    tool: String,
+    allows_execution: bool,
+    reason: String,
+    config_path: String,
+    config_is_link: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfigLinkEntryIdentity {
+    #[cfg(target_os = "windows")]
+    Windows {
+        volume_serial_number: u32,
+        file_index: u64,
+    },
+    #[cfg(unix)]
+    Unix { dev: u64, ino: u64 },
+    #[cfg(not(any(target_os = "windows", unix)))]
+    Unsupported,
+}
+
+fn config_link_entry_identity(
+    path: &Path,
+    _metadata: &fs::Metadata,
+) -> Result<ConfigLinkEntryIdentity, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+
+        const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+        let invalid_handle = -1isize as RawHandle;
+
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide_path` is NUL-terminated and remains alive for the call;
+        // all optional security/template pointers are null as permitted by CreateFileW.
+        let handle = unsafe {
+            CreateFileW(
+                wide_path.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == invalid_handle {
+            return Err("inspect_failed:unable to open directory link identity".to_string());
+        }
+
+        // SAFETY: `handle` is a valid, uniquely owned CreateFileW handle after
+        // the INVALID_HANDLE_VALUE check; transferring it to File closes it once.
+        let file = unsafe { fs::File::from_raw_handle(handle) };
+        // SAFETY: BY_HANDLE_FILE_INFORMATION is a plain Win32 output structure
+        // whose all-zero state is valid before GetFileInformationByHandle fills it.
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `file` owns a live handle and `information` is a valid writable
+        // output buffer for the duration of this synchronous Win32 call.
+        let success = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) };
+        if success == 0 {
+            return Err("inspect_failed:unable to read directory link identity".to_string());
+        }
+
+        return Ok(ConfigLinkEntryIdentity::Windows {
+            volume_serial_number: information.dwVolumeSerialNumber,
+            file_index: ((information.nFileIndexHigh as u64) << 32)
+                | information.nFileIndexLow as u64,
+        });
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(ConfigLinkEntryIdentity::Unix {
+            dev: _metadata.dev(),
+            ino: _metadata.ino(),
+        })
+    }
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        let _ = (path, metadata);
+        Ok(ConfigLinkEntryIdentity::Unsupported)
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone)]
+enum PackageOwnershipProbe {
+    Volta {
+        tool: String,
+        bin_path: String,
+        expected_package: String,
+        manager: PathBuf,
+        package_root: PathBuf,
+        protected_target: Option<PathBuf>,
+    },
+    Pnpm {
+        bin_path: String,
+        expected_package: String,
+        manager: PathBuf,
+        package_root: PathBuf,
+        protected_target: Option<PathBuf>,
+    },
+    Npm {
+        bin_path: String,
+        expected_package: String,
+        manager: PathBuf,
+        global_root: PathBuf,
+        package_root: PathBuf,
+        protected_target: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct ConfigLinkSnapshot {
+    entry_path: PathBuf,
+    entry_identity: ConfigLinkEntryIdentity,
+    entry_is_link: bool,
+    resolved_target: PathBuf,
+    resolved_target_identity: ConfigLinkEntryIdentity,
+    resolved_file_sha256: Option<[u8; 32]>,
+    verify_after_execution: bool,
+    #[cfg(target_os = "windows")]
+    ownership_probe: Option<PackageOwnershipProbe>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PackageJunctionRestoreReport {
+    tool: String,
+    package_entry: String,
+    target: String,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone)]
+struct PackageJunctionRestorePlan {
+    tool: String,
+    package_entry: PathBuf,
+    target: PathBuf,
+    expected_package: String,
+    package_entry_parent_snapshot: ConfigLinkSnapshot,
+    target_parent_snapshot: ConfigLinkSnapshot,
+    target_snapshot: ConfigLinkSnapshot,
+}
+
+/// Returned only after a lifecycle command exits successfully and each protected
+/// link still has the same directory entry and resolved target. Package Junction
+/// restoration is reported separately from protected configuration-link checks.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ToolLifecycleExecutionResult {
+    protected_links_verified: Vec<ToolLifecycleSafetyReport>,
+    restored_package_junctions: Vec<PackageJunctionRestoreReport>,
+}
+
+#[derive(Debug, Clone)]
+struct ToolLifecycleSafetyPlan {
+    report: ToolLifecycleSafetyReport,
+    /// A package-manager-only command used instead of an opaque self-updater.
+    command_override: Option<String>,
+    /// Every retained lifecycle entry must preserve its identity and type at the
+    /// configured execution boundaries. This includes initially normal config roots,
+    /// linked roots, and pre-launch-only package-manager ownership evidence.
+    link_snapshots: Vec<ConfigLinkSnapshot>,
+    /// Configuration roots that were absent during planning must still be absent
+    /// immediately before launch. After execution they may exist only as normal
+    /// directories, because installers legitimately create a missing config root.
+    absent_config_paths: Vec<PathBuf>,
+    /// A normal `agy` root is checked again at the process boundary so it cannot
+    /// be swapped for a link after preflight but before the installer runs.
+    agy_install_root: Option<PathBuf>,
+    #[cfg(target_os = "windows")]
+    package_junction_restore: Option<PackageJunctionRestorePlan>,
+}
+
+fn tool_config_dir(tool: &str) -> Result<PathBuf, String> {
+    match tool {
+        "claude" => Ok(crate::config::get_claude_config_dir()),
+        "codex" => Ok(crate::codex_config::get_codex_config_dir()),
+        "grok" => Ok(crate::grok_config::get_grok_config_dir()),
+        "opencode" => Ok(crate::opencode_config::get_opencode_dir()),
+        "openclaw" => Ok(crate::openclaw_config::get_openclaw_dir()),
+        "hermes" => Ok(crate::hermes_config::get_hermes_dir()),
+        _ => Err(format!("Unsupported tool action target: {tool}")),
+    }
+}
+
+fn supports_managed_lifecycle(_tool: &str) -> bool {
+    true
+}
+
+/// `agy` is installed only by its publisher-hosted installer, not by a verified
+/// package manager. The CLI documents background self-updates, but no stable
+/// foreground update command that this application can safely invoke.
+fn supports_foreground_update(tool: &str) -> bool {
+    tool != "antigravity"
+}
+
+fn agy_binary_install_root() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    {
+        dirs::data_local_dir()
+            .map(|path| path.join("agy").join("bin"))
+            .ok_or_else(|| "agy_install_root_unverifiable".to_string())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        dirs::home_dir()
+            .map(|path| path.join(".local").join("bin"))
+            .ok_or_else(|| "agy_install_root_unverifiable".to_string())
+    }
+}
+
+fn lifecycle_file_sha256(path: &Path) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = fs::File::open(path).map_err(|error| format!("inspect_failed:{error}"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("inspect_failed:{error}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().into())
+}
+
+fn lifecycle_metadata_is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        return metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+/// Snapshot any existing lifecycle path without creating or repairing it. Both the
+/// entry identity and its resolved target are retained so a directory, file, symlink,
+/// or Junction replacement is visible at the process launch boundary. Files also
+/// retain a content digest because an in-place script overwrite preserves file identity.
+fn snapshot_lifecycle_path(path: &Path) -> Result<Option<ConfigLinkSnapshot>, String> {
+    let entry = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("inspect_failed:{error}")),
+    };
+    let resolved = fs::metadata(path).map_err(|error| format!("invalid_link:{error}"))?;
+    let resolved_target =
+        fs::canonicalize(path).map_err(|error| format!("invalid_link:{error}"))?;
+    let resolved_target_identity = config_link_entry_identity(&resolved_target, &resolved)?;
+    let resolved_file_sha256 = resolved
+        .is_file()
+        .then(|| lifecycle_file_sha256(&resolved_target))
+        .transpose()?;
+    Ok(Some(ConfigLinkSnapshot {
+        entry_path: path.to_path_buf(),
+        entry_identity: config_link_entry_identity(path, &entry)?,
+        entry_is_link: lifecycle_metadata_is_link(&entry),
+        resolved_target,
+        resolved_target_identity,
+        resolved_file_sha256,
+        verify_after_execution: true,
+        #[cfg(target_os = "windows")]
+        ownership_probe: None,
+    }))
+}
+
+/// Inspect an existing configuration root without creating or repairing it.
+/// Normal directories are retained too so a Junction swap after preflight is visible.
+fn snapshot_config_path(path: &Path) -> Result<Option<ConfigLinkSnapshot>, String> {
+    let Some(snapshot) = snapshot_lifecycle_path(path)? else {
+        return Ok(None);
+    };
+    if !fs::metadata(path)
+        .map_err(|error| format!("invalid_link:{error}"))?
+        .is_dir()
+    {
+        return Err("invalid_entry".to_string());
+    }
+    Ok(Some(snapshot))
+}
+
+/// Return only existing linked roots for callers that intentionally ignore normal paths.
+fn snapshot_config_link(path: &Path) -> Result<Option<ConfigLinkSnapshot>, String> {
+    Ok(snapshot_config_path(path)?.filter(|snapshot| snapshot.entry_is_link))
+}
+
+/// Retain every component of a missing config path. Initially absent components
+/// must remain absent until launch, while existing ancestors must preserve their
+/// identity and must not already redirect through a symlink or Junction.
+fn snapshot_missing_config_path_guards(
+    path: &Path,
+) -> Result<(Vec<ConfigLinkSnapshot>, Vec<PathBuf>), String> {
+    let mut existing_ancestors = Vec::new();
+    let mut absent_components = Vec::new();
+    for ancestor in path.ancestors() {
+        match snapshot_config_path(ancestor)? {
+            Some(snapshot) => existing_ancestors.push(snapshot),
+            None => absent_components.push(ancestor.to_path_buf()),
+        }
+    }
+    Ok((existing_ancestors, absent_components))
+}
+
+fn package_manager_update_command_for_installation(
+    tool: &str,
+    installs: &[ToolInstallation],
+) -> Option<String> {
+    let inst = default_install(installs)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        protected_link_package_manager_command(tool, &inst.path, None)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        protected_posix_package_manager_command(tool, &inst.path)
+    }
+}
+
+struct ProtectedLinkUpdatePlan {
+    command: String,
+    reason: &'static str,
+    snapshots: Vec<ConfigLinkSnapshot>,
+    #[cfg(target_os = "windows")]
+    package_junction_restore: Option<PackageJunctionRestorePlan>,
+}
+
+/// Build a source-aware update plan for an already-discovered installation.
+/// The plan retains the exact executable and package-manager ownership evidence
+/// used to authorize the command so launch-boundary verification cannot observe
+/// an unrelated second probe.
+fn protected_link_update_plan(
+    tool: &str,
+    installs: &[ToolInstallation],
+    resolved_target: &Path,
+) -> Option<ProtectedLinkUpdatePlan> {
+    #[cfg(target_os = "windows")]
+    {
+        if tool == "grok" {
+            let inst = default_install(installs)?;
+            if is_grok_native_install(&inst.path, inst.real.to_string_lossy().as_ref()) {
+                let command = anchored_official_update_command(tool, &inst.path)?;
+                let mut executable_snapshot = snapshot_lifecycle_path(&inst.real).ok()??;
+                executable_snapshot.verify_after_execution = false;
+                return Some(ProtectedLinkUpdatePlan {
+                    command,
+                    reason: "linked_config_verified_cli_update",
+                    snapshots: vec![executable_snapshot],
+                    package_junction_restore: None,
+                });
+            }
+        }
+
+        if tool == "codex" {
+            let standalone_installs = installs
+                .iter()
+                .filter(|installation| {
+                    codex_standalone_home_from_real(&installation.real).is_some()
+                })
+                .collect::<Vec<_>>();
+            if let Some(plan) = standalone_installs.into_iter().find_map(|installation| {
+                let command = codex_standalone_update_command_for_installation(
+                    installation,
+                    Some(resolved_target),
+                )?;
+                let mut executable_snapshot =
+                    snapshot_lifecycle_path(&installation.real).ok()??;
+                verify_config_link_snapshot(&executable_snapshot).ok()?;
+                executable_snapshot.verify_after_execution = false;
+                Some(ProtectedLinkUpdatePlan {
+                    command,
+                    reason: "linked_config_verified_cli_update",
+                    snapshots: vec![executable_snapshot],
+                    package_junction_restore: None,
+                })
+            }) {
+                return Some(plan);
+            }
+        }
+
+        let inst = default_install(installs)?;
+        let package_plan =
+            protected_link_package_manager_plan(tool, &inst.path, Some(resolved_target))?;
+        Some(ProtectedLinkUpdatePlan {
+            command: package_plan.command,
+            reason: "linked_config_package_manager_only",
+            snapshots: package_plan.snapshots,
+            package_junction_restore: package_plan.package_junction_restore,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = resolved_target;
+        let inst = default_install(installs)?;
+        protected_posix_package_manager_command(tool, &inst.path).map(|command| {
+            ProtectedLinkUpdatePlan {
+                command,
+                reason: "linked_config_package_manager_only",
+                snapshots: Vec::new(),
+            }
+        })
+    }
+}
+
+fn protected_link_update_command(
+    tool: &str,
+    installs: &[ToolInstallation],
+    resolved_target: &Path,
+) -> Option<(String, &'static str)> {
+    protected_link_update_plan(tool, installs, resolved_target)
+        .map(|plan| (plan.command, plan.reason))
+}
+
+fn preflight_tool_lifecycle(tool: &str, action: ToolLifecycleAction) -> ToolLifecycleSafetyPlan {
+    if tool == "antigravity" {
+        return preflight_agy_lifecycle(action);
+    }
+
+    let config_path = match tool_config_dir(tool) {
+        Ok(path) => path,
+        Err(_) => {
+            return ToolLifecycleSafetyPlan {
+                report: ToolLifecycleSafetyReport {
+                    tool: tool.to_string(),
+                    allows_execution: false,
+                    reason: "unsupported_tool".to_string(),
+                    config_path: String::new(),
+                    config_is_link: false,
+                },
+                command_override: None,
+                link_snapshots: Vec::new(),
+                absent_config_paths: Vec::new(),
+                agy_install_root: None,
+                #[cfg(target_os = "windows")]
+                package_junction_restore: None,
+            }
+        }
+    };
+
+    let snapshot = match snapshot_config_path(&config_path) {
+        Ok(snapshot) => snapshot,
+        Err(reason) => {
+            let reason = reason
+                .split(':')
+                .next()
+                .unwrap_or("inspect_failed")
+                .to_string();
+            return ToolLifecycleSafetyPlan {
+                report: ToolLifecycleSafetyReport {
+                    tool: tool.to_string(),
+                    allows_execution: false,
+                    reason,
+                    config_path: config_path.display().to_string(),
+                    config_is_link: true,
+                },
+                command_override: None,
+                link_snapshots: Vec::new(),
+                absent_config_paths: Vec::new(),
+                agy_install_root: None,
+                #[cfg(target_os = "windows")]
+                package_junction_restore: None,
+            };
+        }
+    };
+
+    let Some(config_snapshot) = snapshot else {
+        let (link_snapshots, absent_config_paths) =
+            match snapshot_missing_config_path_guards(&config_path) {
+                Ok(guards) => guards,
+                Err(reason) => {
+                    return ToolLifecycleSafetyPlan {
+                        report: ToolLifecycleSafetyReport {
+                            tool: tool.to_string(),
+                            allows_execution: false,
+                            reason: reason
+                                .split(':')
+                                .next()
+                                .unwrap_or("inspect_failed")
+                                .to_string(),
+                            config_path: config_path.display().to_string(),
+                            config_is_link: true,
+                        },
+                        command_override: None,
+                        link_snapshots: Vec::new(),
+                        absent_config_paths: Vec::new(),
+                        agy_install_root: None,
+                        #[cfg(target_os = "windows")]
+                        package_junction_restore: None,
+                    };
+                }
+            };
+        let linked_ancestor = link_snapshots.iter().any(|snapshot| snapshot.entry_is_link);
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: !linked_ancestor,
+                reason: if linked_ancestor {
+                    if matches!(action, ToolLifecycleAction::Update) {
+                        "linked_config_no_safe_update_path"
+                    } else {
+                        "linked_config_install_blocked"
+                    }
+                } else {
+                    "normal_directory"
+                }
+                .to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: linked_ancestor,
+            },
+            command_override: None,
+            link_snapshots,
+            absent_config_paths,
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+    };
+
+    if !config_snapshot.entry_is_link {
+        #[cfg(target_os = "windows")]
+        let package_plan = if tool == "codex" && matches!(action, ToolLifecycleAction::Update) {
+            let installs = enumerate_tool_installations(tool);
+            default_install(&installs)
+                .and_then(|install| protected_link_package_manager_plan(tool, &install.path, None))
+                .filter(|plan| plan.package_junction_restore.is_some())
+        } else {
+            None
+        };
+        #[cfg(target_os = "windows")]
+        let (command_override, package_snapshots, package_junction_restore) = match package_plan {
+            Some(plan) => (
+                Some(plan.command),
+                plan.snapshots,
+                plan.package_junction_restore,
+            ),
+            None => (None, Vec::new(), None),
+        };
+        #[cfg(target_os = "windows")]
+        let mut link_snapshots = vec![config_snapshot];
+        #[cfg(target_os = "windows")]
+        link_snapshots.extend(package_snapshots);
+
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: true,
+                reason: "normal_directory".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: false,
+            },
+            #[cfg(target_os = "windows")]
+            command_override,
+            #[cfg(not(target_os = "windows"))]
+            command_override: None,
+            #[cfg(target_os = "windows")]
+            link_snapshots,
+            #[cfg(not(target_os = "windows"))]
+            link_snapshots: vec![config_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore,
+        };
+    }
+
+    let link_snapshot = config_snapshot;
+    if !matches!(action, ToolLifecycleAction::Update) {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: false,
+                reason: "linked_config_install_blocked".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: vec![link_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+    }
+
+    #[cfg(target_os = "windows")]
+    if wsl_distro_for_tool(tool).is_some() {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: false,
+                reason: "wsl_link_unverifiable".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: vec![link_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+    }
+
+    let installs = enumerate_tool_installations(tool);
+    let update = protected_link_update_plan(tool, &installs, &link_snapshot.resolved_target);
+
+    match update {
+        Some(update) => {
+            let mut link_snapshots = vec![link_snapshot];
+            link_snapshots.extend(update.snapshots);
+            ToolLifecycleSafetyPlan {
+                report: ToolLifecycleSafetyReport {
+                    tool: tool.to_string(),
+                    allows_execution: true,
+                    reason: update.reason.to_string(),
+                    config_path: config_path.display().to_string(),
+                    config_is_link: true,
+                },
+                command_override: Some(update.command),
+                link_snapshots,
+                absent_config_paths: Vec::new(),
+                agy_install_root: None,
+                #[cfg(target_os = "windows")]
+                package_junction_restore: update.package_junction_restore,
+            }
+        }
+        None => ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: false,
+                reason: "linked_config_no_safe_update_path".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: vec![link_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        },
+    }
+}
+
+/// The `agy` publisher installer writes its binary below this root, rather than
+/// into an npm package or a documented configuration directory. Inspect every
+/// existing ancestor: a missing leaf beneath a link is still unsafe to create.
+fn snapshot_existing_path_ancestors(path: &Path) -> Result<Vec<ConfigLinkSnapshot>, String> {
+    let mut snapshots = Vec::new();
+    for ancestor in path.ancestors() {
+        match snapshot_config_link(ancestor)? {
+            Some(snapshot) => snapshots.push(snapshot),
+            None => {}
+        }
+    }
+    Ok(snapshots)
+}
+
+fn preflight_agy_lifecycle(action: ToolLifecycleAction) -> ToolLifecycleSafetyPlan {
+    let install_root = match agy_binary_install_root() {
+        Ok(path) => path,
+        Err(reason) => {
+            return ToolLifecycleSafetyPlan {
+                report: ToolLifecycleSafetyReport {
+                    tool: "antigravity".to_string(),
+                    allows_execution: false,
+                    reason,
+                    config_path: String::new(),
+                    config_is_link: false,
+                },
+                command_override: None,
+                link_snapshots: Vec::new(),
+                absent_config_paths: Vec::new(),
+                agy_install_root: None,
+                #[cfg(target_os = "windows")]
+                package_junction_restore: None,
+            };
+        }
+    };
+    preflight_agy_lifecycle_at_root(action, &install_root)
+}
+
+fn preflight_agy_lifecycle_at_root(
+    action: ToolLifecycleAction,
+    install_root: &Path,
+) -> ToolLifecycleSafetyPlan {
+    let root_display = install_root.display().to_string();
+
+    if !supports_foreground_update("antigravity") && matches!(action, ToolLifecycleAction::Update) {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: false,
+                reason: "agy_no_foreground_update".to_string(),
+                config_path: root_display,
+                config_is_link: false,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+    }
+
+    #[cfg(target_os = "windows")]
+    if wsl_distro_for_tool("antigravity").is_some() {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: false,
+                reason: "agy_install_root_unverifiable".to_string(),
+                config_path: root_display,
+                config_is_link: false,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+    }
+
+    match snapshot_existing_path_ancestors(&install_root) {
+        Ok(snapshots) if snapshots.is_empty() => ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: true,
+                reason: "agy_install_root_normal".to_string(),
+                config_path: root_display,
+                config_is_link: false,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: Vec::new(),
+            agy_install_root: Some(install_root.to_path_buf()),
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        },
+        Ok(_) => ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: false,
+                reason: "agy_install_root_linked".to_string(),
+                config_path: root_display,
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        },
+        Err(reason) => ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: false,
+                reason: reason
+                    .split(':')
+                    .next()
+                    .unwrap_or("agy_install_root_unverifiable")
+                    .to_string(),
+                config_path: root_display,
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        },
+    }
+}
+
+fn lifecycle_safety_error(report: &ToolLifecycleSafetyReport) -> String {
+    format!(
+        "tool_lifecycle_safety:{}:{}:{}",
+        report.reason, report.tool, report.config_path
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn verify_package_ownership_probe(probe: &PackageOwnershipProbe) -> bool {
+    match probe {
+        PackageOwnershipProbe::Volta {
+            tool,
+            bin_path,
+            expected_package,
+            manager,
+            package_root,
+            protected_target,
+        } => {
+            prove_volta_package_ownership(tool, bin_path, expected_package, manager).as_deref()
+                == Some(package_root.as_path())
+                && package_root_is_separate_from_protected_target(
+                    package_root,
+                    protected_target.as_deref(),
+                )
+                .is_some()
+        }
+        PackageOwnershipProbe::Pnpm {
+            bin_path,
+            expected_package,
+            manager,
+            package_root,
+            protected_target,
+        } => {
+            prove_pnpm_package_ownership(bin_path, expected_package, manager).as_deref()
+                == Some(package_root.as_path())
+                && package_root_is_separate_from_protected_target(
+                    package_root,
+                    protected_target.as_deref(),
+                )
+                .is_some()
+        }
+        PackageOwnershipProbe::Npm {
+            bin_path,
+            expected_package,
+            manager,
+            global_root,
+            package_root,
+            protected_target,
+        } => {
+            npm_global_package_ownership_for_cli(bin_path, expected_package).as_ref()
+                == Some(&(global_root.clone(), package_root.clone()))
+                && npm_global_root_for_command(manager).as_deref() == Some(global_root.as_path())
+                && package_root_is_separate_from_protected_target(
+                    package_root,
+                    protected_target.as_deref(),
+                )
+                .is_some()
+        }
+    }
+}
+
+fn verify_lifecycle_path_snapshot(snapshot: &ConfigLinkSnapshot) -> Result<(), String> {
+    let Some(after) = snapshot_lifecycle_path(&snapshot.entry_path)? else {
+        return Err("link_changed".to_string());
+    };
+    if after.entry_identity != snapshot.entry_identity
+        || after.entry_is_link != snapshot.entry_is_link
+        || after.resolved_target != snapshot.resolved_target
+        || after.resolved_target_identity != snapshot.resolved_target_identity
+        || after.resolved_file_sha256 != snapshot.resolved_file_sha256
+    {
+        return Err("link_changed".to_string());
+    }
+    Ok(())
+}
+
+fn verify_absent_config_path(path: &Path, post_execution: bool) -> Result<(), String> {
+    match snapshot_config_path(path)? {
+        None => Ok(()),
+        Some(snapshot) if post_execution && !snapshot.entry_is_link => Ok(()),
+        Some(_) => Err("link_changed".to_string()),
+    }
+}
+
+fn verify_config_link_snapshot(snapshot: &ConfigLinkSnapshot) -> Result<(), String> {
+    verify_lifecycle_path_snapshot(snapshot)?;
+    #[cfg(target_os = "windows")]
+    if snapshot
+        .ownership_probe
+        .as_ref()
+        .is_some_and(|probe| !verify_package_ownership_probe(probe))
+    {
+        return Err("link_changed".to_string());
+    }
+    Ok(())
+}
+
+/// Recheck all protected links at an execution boundary. The caller uses this
+/// immediately before process launch and again after it exits. It cannot make a
+/// third-party process incapable of touching its target, but it ensures an
+/// already-changed link prevents launch and that a change during execution is
+/// reported without any automatic repair.
+#[cfg(target_os = "windows")]
+fn verify_package_junction_restore_guards(plans: &[ToolLifecycleSafetyPlan]) -> Result<(), String> {
+    for plan in plans {
+        let Some(restore) = &plan.package_junction_restore else {
+            continue;
+        };
+        for snapshot in [
+            &restore.package_entry_parent_snapshot,
+            &restore.target_parent_snapshot,
+            &restore.target_snapshot,
+        ] {
+            verify_lifecycle_path_snapshot(snapshot).map_err(|_| {
+                format!(
+                    "tool_lifecycle_safety:link_changed:{}:{}",
+                    plan.report.tool, plan.report.config_path
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_protected_link_snapshots(
+    plans: &[ToolLifecycleSafetyPlan],
+    post_execution: bool,
+) -> Result<(), String> {
+    // An initially absent config root must remain absent until launch. After the
+    // installer exits, it may exist only as a normal directory.
+    for plan in plans {
+        for path in &plan.absent_config_paths {
+            verify_absent_config_path(path, post_execution).map_err(|reason| {
+                format!(
+                    "tool_lifecycle_safety:{reason}:{}:{}",
+                    plan.report.tool, plan.report.config_path
+                )
+            })?;
+        }
+    }
+
+    // Validate every retained path identity before invoking any manager ownership
+    // probe. This prevents verification itself from executing a manager whose
+    // entry was already replaced after planning.
+    for plan in plans {
+        for snapshot in &plan.link_snapshots {
+            if post_execution && !snapshot.verify_after_execution {
+                continue;
+            }
+            verify_lifecycle_path_snapshot(snapshot).map_err(|reason| {
+                format!(
+                    "tool_lifecycle_safety:{reason}:{}:{}",
+                    plan.report.tool, plan.report.config_path
+                )
+            })?;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    for plan in plans {
+        for snapshot in &plan.link_snapshots {
+            if post_execution && !snapshot.verify_after_execution {
+                continue;
+            }
+            if snapshot
+                .ownership_probe
+                .as_ref()
+                .is_some_and(|probe| !verify_package_ownership_probe(probe))
+            {
+                return Err(format!(
+                    "tool_lifecycle_safety:link_changed:{}:{}",
+                    plan.report.tool, plan.report.config_path
+                ));
+            }
+        }
+    }
+
+    for plan in plans {
+        if let Some(install_root) = &plan.agy_install_root {
+            let linked = snapshot_existing_path_ancestors(install_root).map_err(|reason| {
+                format!(
+                    "tool_lifecycle_safety:{}:{}:{}",
+                    reason
+                        .split(':')
+                        .next()
+                        .unwrap_or("agy_install_root_unverifiable"),
+                    plan.report.tool,
+                    plan.report.config_path
+                )
+            })?;
+            if !linked.is_empty() {
+                return Err(format!(
+                    "tool_lifecycle_safety:link_changed:{}:{}",
+                    plan.report.tool, plan.report.config_path
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn build_tool_lifecycle_command(
     tools: &[&str],
     action: ToolLifecycleAction,
     wsl_shell_by_tool: Option<&HashMap<String, WslShellPreferenceInput>>,
+    command_overrides: Option<&HashMap<&str, String>>,
 ) -> Result<String, String> {
     let mut lines = Vec::new();
 
@@ -397,16 +1697,32 @@ fn build_tool_lifecycle_command(
         lines.push(format!("echo ========== {label} =========="));
 
         let pref = wsl_shell_by_tool.and_then(|m| m.get(*tool));
-        let line = build_tool_action_line(
-            tool,
-            action,
-            pref.and_then(|p| p.wsl_shell.as_deref()),
-            pref.and_then(|p| p.wsl_shell_flag.as_deref()),
-        )?;
+        let line =
+            if let Some(command) = command_overrides.and_then(|overrides| overrides.get(*tool)) {
+                #[cfg(target_os = "windows")]
+                {
+                    format!("call {command}")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    command.clone()
+                }
+            } else {
+                build_tool_action_line(
+                    tool,
+                    action,
+                    pref.and_then(|p| p.wsl_shell.as_deref()),
+                    pref.and_then(|p| p.wsl_shell_flag.as_deref()),
+                )?
+            };
         lines.push(line);
 
+        // The lifecycle runner executes one direct `cmd.exe /C` command rather
+        // than a batch file. `exit /b` and `%errorlevel%` are batch-oriented;
+        // terminate the direct command processor with a stable nonzero code so
+        // later tool actions cannot run after this one fails.
         #[cfg(target_os = "windows")]
-        lines.push("if errorlevel 1 exit /b %errorlevel%".to_string());
+        lines.push("if errorlevel 1 exit 1".to_string());
 
         #[cfg(not(target_os = "windows"))]
         lines.push(String::new());
@@ -423,7 +1739,8 @@ fn tool_display_name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "gemini" => "Gemini CLI",
+        "antigravity" => "Antigravity CLI (agy)",
+        "grok" => "Grok Build",
         "opencode" => "OpenCode",
         "openclaw" => "OpenClaw",
         "hermes" => "Hermes",
@@ -440,6 +1757,10 @@ const CLAUDE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://claude.ai/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const AGY_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const GROK_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
 /// Hermes 官方安装器会自带/选择合适的 Python 运行时。不要再用
 /// `python3 -m pip ... || python -m pip ...`:Hermes PyPI 包要求 Python >=3.11,
@@ -453,6 +1774,24 @@ const HERMES_UPDATE_UNIX: &str =
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
+#[cfg(target_os = "windows")]
+const GROK_INSTALL_WINDOWS_SCRIPT: &str = "irm https://x.ai/cli/install.ps1 | iex";
+
+#[cfg(target_os = "windows")]
+const AGY_INSTALL_WINDOWS_SCRIPT: &str = r#"
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("agy-install-" + [guid]::NewGuid().ToString() + ".ps1")
+$exitCode = 1
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri "https://antigravity.google/cli/install.ps1" -OutFile $tmp -ErrorAction Stop
+  & $tmp
+  if ($null -eq $LASTEXITCODE) { $exitCode = 0 } else { $exitCode = $LASTEXITCODE }
+} catch {
+  $exitCode = 1
+} finally {
+  Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+}
+exit $exitCode
+"#;
 
 #[cfg(target_os = "windows")]
 fn powershell_encoded_command(script: &str) -> String {
@@ -466,10 +1805,121 @@ fn powershell_encoded_command(script: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
+fn powershell_single_quoted_literal(value: &str) -> Option<String> {
+    (!value.contains(['\r', '\n', '\0'])).then(|| format!("'{}'", value.replace('\'', "''")))
+}
+
+#[cfg(target_os = "windows")]
+fn codex_standalone_home_from_real(real: &Path) -> Option<PathBuf> {
+    if !real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("codex.exe"))
+    {
+        return None;
+    }
+
+    for standalone in real.ancestors() {
+        if !standalone
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("standalone"))
+        {
+            continue;
+        }
+        let packages = standalone.parent()?;
+        if !packages
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("packages"))
+        {
+            continue;
+        }
+
+        let components = real
+            .strip_prefix(standalone)
+            .ok()?
+            .components()
+            .filter_map(|component| component.as_os_str().to_str())
+            .collect::<Vec<_>>();
+        let modern = components.len() == 4
+            && components[0].eq_ignore_ascii_case("releases")
+            && !components[1].is_empty()
+            && components[2].eq_ignore_ascii_case("bin")
+            && components[3].eq_ignore_ascii_case("codex.exe");
+        let legacy = components.len() == 3
+            && components[0].eq_ignore_ascii_case("releases")
+            && !components[1].is_empty()
+            && components[2].eq_ignore_ascii_case("codex.exe");
+        if modern || legacy {
+            return packages.parent().map(Path::to_path_buf);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn codex_standalone_installer_script(home: &Path) -> Option<String> {
+    let home = powershell_single_quoted_literal(&home.to_string_lossy())?;
+    Some(format!(
+        "$ErrorActionPreference = 'Stop'\n\
+$env:CODEX_HOME = {home}\n\
+$installer = Join-Path ([System.IO.Path]::GetTempPath()) ('codex-install-' + [Guid]::NewGuid().ToString('N') + '.ps1')\n\
+try {{\n\
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://chatgpt.com/codex/install.ps1' -OutFile $installer\n\
+    & $installer\n\
+    if (-not $?) {{ exit 1 }}\n\
+}} catch {{\n\
+    exit 1\n\
+}} finally {{\n\
+    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue\n\
+}}"
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn codex_standalone_update_command_for_installation(
+    installation: &ToolInstallation,
+    expected_home: Option<&Path>,
+) -> Option<String> {
+    let home = codex_standalone_home_from_real(&installation.real)?;
+    let canonical_home = std::fs::canonicalize(&home).ok()?;
+    if let Some(expected_home) = expected_home {
+        let expected_home = std::fs::canonicalize(expected_home).ok()?;
+        if canonical_home != expected_home {
+            return None;
+        }
+    }
+    let script = codex_standalone_installer_script(&canonical_home)?;
+    let powershell = windows_powershell_path()?;
+    Some(format!(
+        "{} -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        win_quote_path_for_batch(&powershell.to_string_lossy()),
+        powershell_encoded_command(&script)
+    ))
+}
+
+#[cfg(target_os = "windows")]
 fn hermes_install_windows_command() -> String {
     format!(
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(HERMES_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn agy_install_windows_command() -> String {
+    format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn grok_install_windows_command() -> String {
+    format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(GROK_INSTALL_WINDOWS_SCRIPT)
     )
 }
 
@@ -491,7 +1941,7 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("npm i -g @anthropic-ai/claude-code@latest"),
         "codex" => Some("npm i -g @openai/codex@latest"),
-        "gemini" => Some("npm i -g @google/gemini-cli@latest"),
+        "grok" => Some("npm i -g @xai-official/grok@latest"),
         "opencode" => Some("npm i -g opencode-ai@latest"),
         "openclaw" => Some("npm i -g openclaw@latest"),
         _ => None,
@@ -500,7 +1950,7 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
 
 fn official_update_args(tool: &str) -> Option<&'static str> {
     match tool {
-        "claude" | "codex" | "hermes" => Some("update"),
+        "claude" | "codex" | "grok" | "hermes" => Some("update"),
         "openclaw" => Some("update --yes"),
         "opencode" => Some("upgrade"),
         _ => None,
@@ -532,6 +1982,35 @@ fn tool_action_shell_command_for_shell(
     action: ToolLifecycleAction,
     shell: LifecycleCommandShell,
 ) -> Option<String> {
+    if tool == "antigravity" {
+        return match (action, shell) {
+            (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
+                Some(AGY_INSTALL_UNIX.to_string())
+            }
+            #[cfg(target_os = "windows")]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => {
+                Some(agy_install_windows_command())
+            }
+            #[cfg(not(target_os = "windows"))]
+            (_, LifecycleCommandShell::WindowsBatch) => None,
+            (ToolLifecycleAction::Update, _) => None,
+        };
+    }
+
+    // xAI's primary Windows distribution is the native PowerShell installer.
+    // Keep npm as the network/policy fallback, matching the POSIX installer chain.
+    #[cfg(target_os = "windows")]
+    if tool == "grok"
+        && matches!(action, ToolLifecycleAction::Install)
+        && matches!(shell, LifecycleCommandShell::WindowsBatch)
+    {
+        return Some(chain_update_commands(
+            grok_install_windows_command(),
+            npm_install_command_for(tool)?.to_string(),
+            shell,
+        ));
+    }
+
     if tool == "hermes" {
         return Some(
             match (action, shell) {
@@ -638,7 +2117,7 @@ fn build_tool_action_line(
         // (npm/pnpm)或 .exe(volta),静态命令头部是 `npm`(也是 .cmd)、`py` 等——
         // 全部加 `call ` 前缀,风格统一且语义正确。含空格的头部已被 `win_quote_path_for_batch`
         // 加上双引号,call 对带引号的路径解析正常。
-        return Ok(format!("call {command}"));
+        Ok(format!("call {command}"))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -699,7 +2178,7 @@ fn build_wsl_tool_action_line(
 /// `windows_cmd_double_quote_arg`(给 wsl.exe 传 bash 命令字符串用)与
 /// `win_quote_path_for_batch`(给锚定路径用)都基于它,避免两份 quoter 各自演化、
 /// 未来对同一路径产生不一致引用形态。镜像 POSIX 侧 `shell_single_quote` 与
-/// `quote_path_if_spaced` 的"重量基础 + 轻量条件包装"两层结构。
+/// `quote_path_for_shell` 的"重量基础 + 轻量条件包装"两层结构。
 #[cfg(target_os = "windows")]
 fn win_double_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\\\""))
@@ -729,19 +2208,24 @@ async fn get_single_tool_version_impl(
 
     // 1. 获取本地版本
     let probe = if let Some(distro) = wsl_distro.as_deref() {
-        try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
+        try_get_version_wsl(
+            tool_cli_executable_name(tool),
+            distro,
+            wsl_shell,
+            wsl_shell_flag,
+        )
     } else {
         #[cfg(target_os = "windows")]
         {
-            // Windows 上只执行已经定位到的真实可执行文件，避免 `cmd /C tool`
-            // 误触发 App Execution Alias 或协议处理器。
+            // The Antigravity card tracks the `agy` CLI. Windows only executes
+            // already-discovered CLI candidates; it never invokes Antigravity.exe.
             scan_cli_version(tool)
         }
 
         #[cfg(not(target_os = "windows"))]
         {
             // PATH 第一个命令优先；只有它确实没装(NotFound)才去常见目录兜底扫描。
-            match try_get_version(tool) {
+            match try_get_version(tool_cli_executable_name(tool)) {
                 ShellProbe::NotFound(_) => scan_cli_version(tool),
                 found => found,
             }
@@ -761,7 +2245,10 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@anthropic-ai/claude-code", tool, local).await
         }
         "codex" => fetch_npm_latest_for_tool(&client, "@openai/codex", tool, local).await,
-        "gemini" => fetch_npm_latest_for_tool(&client, "@google/gemini-cli", tool, local).await,
+        // The public release feed is read-only metadata for `agy`; desktop-app
+        // presence is deliberately irrelevant to the CLI card.
+        "antigravity" => fetch_antigravity_latest_version().await,
+        "grok" => fetch_npm_latest_for_tool(&client, "@xai-official/grok", tool, local).await,
         "opencode" => {
             if let Some(version) =
                 fetch_npm_latest_for_tool(&client, "opencode-ai", tool, local).await
@@ -916,6 +2403,146 @@ async fn fetch_npm_latest_for_tool(
     pick_latest_version(&dist_tags, npm_prerelease_tags(tool), local_version)
 }
 
+// This fixed publisher-owned GitHub endpoint is the release feed for the `agy`
+// CLI. It is intentionally distinct from Antigravity IDE desktop release feeds.
+const AGY_CLI_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
+const AGY_CLI_LATEST_RELEASE_WEB_URL: &str =
+    "https://github.com/google-antigravity/antigravity-cli/releases/latest";
+const AGY_CLI_RELEASE_TAG_PATH_PREFIX: &str = "/google-antigravity/antigravity-cli/releases/tag/";
+
+/// Parse the publisher-hosted `agy` CLI release metadata without accepting an
+/// arbitrary display label or malformed version. The endpoint is compile-time
+/// allowlisted below; this parser is pure so malformed/offline responses fail closed.
+fn parse_antigravity_latest_release(json: &serde_json::Value) -> Option<String> {
+    let tag = json.get("tag_name")?.as_str()?.trim();
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    strict_semver_version(version).then(|| version.to_string())
+}
+
+fn parse_antigravity_latest_redirect(location: &str) -> Option<String> {
+    let base = reqwest::Url::parse(AGY_CLI_LATEST_RELEASE_WEB_URL).ok()?;
+    let url = match reqwest::Url::parse(location) {
+        Ok(url) => url,
+        Err(_) => base.join(location).ok()?,
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+
+    let tag = url.path().strip_prefix(AGY_CLI_RELEASE_TAG_PATH_PREFIX)?;
+    if tag.is_empty() || tag.contains('/') || tag.contains('%') {
+        return None;
+    }
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    strict_semver_version(version).then(|| version.to_string())
+}
+
+fn strict_semver_version(version: &str) -> bool {
+    let (core_and_prerelease, build) = match version.split_once('+') {
+        Some((left, right)) if !right.is_empty() && !right.contains('+') => (left, Some(right)),
+        Some(_) => return false,
+        None => (version, None),
+    };
+    let (core, prerelease) = match core_and_prerelease.split_once('-') {
+        Some((left, right)) if !right.is_empty() => (left, Some(right)),
+        Some(_) => return false,
+        None => (core_and_prerelease, None),
+    };
+    let mut core_parts = core.split('.');
+    let core_is_valid = (0..3).all(|_| {
+        core_parts
+            .next()
+            .is_some_and(valid_semver_numeric_identifier)
+    }) && core_parts.next().is_none();
+
+    core_is_valid
+        && prerelease.is_none_or(|value| {
+            value
+                .split('.')
+                .all(|part| valid_semver_identifier(part, false))
+        })
+        && build.is_none_or(|value| {
+            value
+                .split('.')
+                .all(|part| valid_semver_identifier(part, true))
+        })
+}
+
+fn valid_semver_numeric_identifier(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        && (identifier == "0" || !identifier.starts_with('0'))
+}
+
+fn valid_semver_identifier(identifier: &str, allow_numeric_leading_zero: bool) -> bool {
+    !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && (allow_numeric_leading_zero
+            || !identifier
+                .chars()
+                .all(|character| character.is_ascii_digit())
+            || identifier == "0"
+            || !identifier.starts_with('0'))
+}
+
+/// Latest-version detection is deliberately separate from lifecycle handling:
+/// it reads a fixed public release record and never downloads or runs anything.
+async fn fetch_antigravity_latest_version() -> Option<String> {
+    // This is intentionally separate from the shared client: both official
+    // endpoints are inspected without following redirects to another host.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?;
+
+    if let Ok(response) = client
+        .get(AGY_CLI_LATEST_RELEASE_URL)
+        .header("User-Agent", "AIswitch+")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        if response.status().is_success() && response.url().as_str() == AGY_CLI_LATEST_RELEASE_URL {
+            if let Ok(json) = response.json::<serde_json::Value>().await {
+                if let Some(version) = parse_antigravity_latest_release(&json) {
+                    return Some(version);
+                }
+            }
+        }
+    }
+
+    let response = client
+        .get(AGY_CLI_LATEST_RELEASE_WEB_URL)
+        .header("User-Agent", "AIswitch+")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_redirection()
+        || response.url().as_str() != AGY_CLI_LATEST_RELEASE_WEB_URL
+    {
+        return None;
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
+    parse_antigravity_latest_redirect(location)
+}
+
 /// Helper function to fetch latest version from GitHub releases
 async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Option<String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
@@ -961,12 +2588,14 @@ async fn fetch_pypi_latest_version(client: &reqwest::Client, package: &str) -> O
 static VERSION_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\d+\.\d+\.\d+(-[\w.]+)?").expect("Invalid version regex"));
 
-/// 从版本输出中提取纯版本号
+/// Extract a semantic version without returning arbitrary tool-controlled output.
+/// A successful CLI can print warnings, paths, or environment details before/after
+/// its version, so an unrecognized response is represented by a stable placeholder.
 fn extract_version(raw: &str) -> String {
     VERSION_RE
         .find(raw)
         .map(|m| m.as_str().to_string())
-        .unwrap_or_else(|| raw.to_string())
+        .unwrap_or_else(|| "unrecognized version".to_string())
 }
 
 /// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
@@ -982,7 +2611,7 @@ const NOT_INSTALLED: &str = "not installed or not executable";
 enum ShellProbe {
     /// 成功拿到版本号
     Found(String),
-    /// 可执行存在、但 `--version` 非零退出（携带诊断信息，如 stderr 末尾若干行）
+    /// 可执行存在、但 `--version` 非零退出（携带可安全显示的状态摘要）
     FoundButFailed(String),
     /// 没找到该命令（携带描述性消息，供 UI 展示）
     NotFound(String),
@@ -1023,11 +2652,11 @@ fn try_get_version(tool: &str) -> ShellProbe {
             } else {
                 // exit 127 = shell 找不到命令（可放心 fallback 到搜索路径）；其它非零码
                 // = 命令存在但 --version 自身报错退出，须如实上报、不 fallback 掩盖。
-                let err = if stderr.is_empty() { stdout } else { stderr };
-                if out.status.code() == Some(127) || err.is_empty() {
+                let has_diagnostic = !(if stderr.is_empty() { stdout } else { stderr }).is_empty();
+                if out.status.code() == Some(127) || !has_diagnostic {
                     ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
-                    ShellProbe::FoundButFailed(last_lines(err.trim(), 4))
+                    ShellProbe::FoundButFailed(version_check_failure(out.status.code()))
                 }
             }
         }
@@ -1069,6 +2698,8 @@ fn default_flag_for_shell(shell: &str) -> &'static str {
     }
 }
 
+// 以下 shell 解析辅助函数仅被 macOS/Linux 的终端启动逻辑使用；Windows 非 test 编译下为死代码。
+#[cfg_attr(windows, allow(dead_code))]
 fn fallback_user_shell() -> &'static str {
     if cfg!(target_os = "macos") {
         "/bin/zsh"
@@ -1077,6 +2708,7 @@ fn fallback_user_shell() -> &'static str {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn valid_user_shell_path(shell: &str) -> bool {
     if shell.is_empty()
         || !shell.starts_with('/')
@@ -1100,11 +2732,13 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 }
 
 #[cfg(not(unix))]
+#[cfg_attr(windows, allow(dead_code))]
 fn is_executable_file(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
 /// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
+#[cfg_attr(windows, allow(dead_code))]
 fn get_user_shell() -> String {
     std::env::var("SHELL")
         .ok()
@@ -1113,6 +2747,7 @@ fn get_user_shell() -> String {
 }
 
 /// 构建 exec 行：引号保护 shell 路径，交还用户 shell 让其按默认规则加载 rc 配置。
+#[cfg_attr(windows, allow(dead_code))]
 fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
     let quoted_shell = shell_single_quote(shell);
 
@@ -1132,17 +2767,28 @@ fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
 }
 
 /// 构建 provider 命令行：通过用户 shell 的交互模式执行，确保 GUI 启动的终端也加载用户 PATH。
+#[cfg_attr(windows, allow(dead_code))]
 fn build_provider_command_line(shell: &str, config_path: &str, cwd: Option<&Path>) -> String {
-    let claude_command = format!("claude --settings {}", shell_single_quote(config_path));
+    build_terminal_command_line(
+        shell,
+        &format!("claude --settings {}", shell_single_quote(config_path)),
+        cwd,
+    )
+}
+
+fn build_codex_command_line(shell: &str, cwd: Option<&Path>) -> String {
+    build_terminal_command_line(shell, "codex", cwd)
+}
+
+fn build_terminal_command_line(shell: &str, provider_command: &str, cwd: Option<&Path>) -> String {
     let command = cwd
         .map(|dir| {
             format!(
-                "cd {} && {}",
-                shell_single_quote(&dir.to_string_lossy()),
-                claude_command
+                "cd {} && {provider_command}",
+                shell_single_quote(&dir.to_string_lossy())
             )
         })
-        .unwrap_or(claude_command);
+        .unwrap_or_else(|| provider_command.to_string());
 
     format!(
         "{} {} {}",
@@ -1152,6 +2798,7 @@ fn build_provider_command_line(shell: &str, config_path: &str, cwd: Option<&Path
     )
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn provider_command_flag_for_shell(shell: &str) -> &'static str {
     match shell.rsplit('/').next().unwrap_or(shell) {
         "dash" | "sh" => "-c",
@@ -1160,6 +2807,7 @@ fn provider_command_flag_for_shell(shell: &str) -> &'static str {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn build_final_shell_cd_command(shell: &str, cwd: Option<&Path>) -> String {
     if matches!(shell.rsplit('/').next().unwrap_or(shell), "zsh") {
         return String::new();
@@ -1253,12 +2901,14 @@ fn try_get_version_wsl(
                 } else {
                     ShellProbe::FoundButFailed(format!(
                         "[WSL:{distro}] {}",
-                        last_lines(err.trim(), 4)
+                        version_check_failure(out.status.code())
                     ))
                 }
             }
         }
-        Err(e) => ShellProbe::NotFound(format!("[WSL:{distro}] exec failed: {e}")),
+        Err(_) => {
+            ShellProbe::NotFound(format!("[WSL:{distro}] version check could not be started"))
+        }
     }
 }
 
@@ -1442,13 +3092,42 @@ fn opencode_extra_search_paths(
     paths
 }
 
+fn tool_cli_executable_name(tool: &str) -> &str {
+    // `agy` is the documented Antigravity CLI name. Do not probe
+    // Antigravity.exe with `--version`: it is a desktop application and may
+    // launch or mutate user state instead of behaving like a CLI.
+    if tool == "antigravity" {
+        "agy"
+    } else {
+        tool
+    }
+}
+
+/// Grok's official installer writes the launcher to `$GROK_BIN_DIR` or, by
+/// default, `~/.grok/bin`. Keep these ahead of generic npm/Node locations so
+/// version probing and anchored updates can see the native distribution even
+/// when the GUI process inherited a stale PATH.
+fn grok_extra_search_paths(
+    home: &Path,
+    grok_bin_dir: Option<std::ffi::OsString>,
+) -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    push_env_single_dir(&mut paths, grok_bin_dir);
+    if !home.as_os_str().is_empty() {
+        push_unique_path(&mut paths, home.join(".grok").join("bin"));
+    }
+    paths
+}
+
 fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    let name = tool_cli_executable_name(tool);
+
     #[cfg(target_os = "windows")]
     {
-        let extensionless = dir.join(tool);
+        let extensionless = dir.join(name);
         let mut candidates = vec![
-            dir.join(format!("{tool}.cmd")),
-            dir.join(format!("{tool}.exe")),
+            dir.join(format!("{name}.cmd")),
+            dir.join(format!("{name}.exe")),
         ];
         if windows_runnable_sibling_for_extensionless_tool(&extensionless).is_none() {
             candidates.push(extensionless);
@@ -1458,7 +3137,7 @@ fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf>
 
     #[cfg(not(target_os = "windows"))]
     {
-        vec![dir.join(tool)]
+        vec![dir.join(name)]
     }
 }
 
@@ -1491,6 +3170,12 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
 
     // 常见的安装路径（原生安装优先）
     let mut search_paths: Vec<std::path::PathBuf> = Vec::new();
+    if tool == "grok" {
+        let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
+        for path in extra_paths {
+            push_unique_path(&mut search_paths, path);
+        }
+    }
     if !home.as_os_str().is_empty() {
         push_unique_path(&mut search_paths, home.join(".local/bin"));
         push_unique_path(&mut search_paths, home.join(".npm-global/bin"));
@@ -1549,6 +3234,27 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                         }
                     }
                 }
+            }
+        }
+        if tool == "codex" {
+            if let Some(local_data) = dirs::data_local_dir() {
+                // Official Codex standalone installer exposes this bin directory
+                // as a Junction to CODEX_HOME\packages\standalone\current\bin.
+                push_unique_path(
+                    &mut search_paths,
+                    local_data
+                        .join("Programs")
+                        .join("OpenAI")
+                        .join("Codex")
+                        .join("bin"),
+                );
+            }
+        }
+        if tool == "antigravity" {
+            if let Some(local_data) = dirs::data_local_dir() {
+                // This is the documented `agy` CLI installation root. Desktop
+                // application paths are intentionally not searched.
+                push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
         }
         if tool == "hermes" {
@@ -1671,9 +3377,8 @@ fn scan_cli_version(tool: &str) -> ShellProbe {
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    // 记录"可执行文件存在、但 `--version` 非零退出"时的首个诊断信息。
-    // 典型场景：工具已安装但当前环境跑不起来（如 openclaw 要求 Node v22.19+）。
-    // 这类信息比笼统的 "not installed" 有用得多，循环结束未探到版本时回传。
+    // Record the first nonzero `--version` status. It distinguishes an installed
+    // but unrunnable tool from "not installed" without exposing tool-controlled output.
     let mut exec_diagnostic: Option<String> = None;
 
     for path in &search_paths {
@@ -1708,11 +3413,7 @@ fn scan_cli_version(tool: &str) -> ShellProbe {
                         return ShellProbe::Found(extract_version(raw));
                     }
                 } else if exec_diagnostic.is_none() {
-                    let detail = if stderr.is_empty() { stdout } else { stderr };
-                    let detail = detail.trim();
-                    if !detail.is_empty() {
-                        exec_diagnostic = Some(last_lines(detail, 4));
-                    }
+                    exec_diagnostic = Some(version_check_failure(out.status.code()));
                 }
             }
         }
@@ -1735,7 +3436,7 @@ pub struct ToolInstallation {
     version: Option<String>,
     /// `--version` 是否 exit 0（装了且能在当前环境跑起来）。
     runnable: bool,
-    /// 跑不起来时的诊断信息末尾若干行。
+    /// A stable, redacted version-check failure summary safe to render in the UI.
     error: Option<String>,
     /// 由路径前缀推断的安装来源（nvm/homebrew/...），驱动 UI 徽章。
     source: String,
@@ -1891,19 +3592,22 @@ fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
                     let raw = if stdout.is_empty() { stderr } else { stdout };
                     (Some(extract_version(&raw)), true, None)
                 }
-                Ok(out) => {
-                    let stderr = decode_command_output(&out.stderr).trim().to_string();
-                    let stdout = decode_command_output(&out.stdout).trim().to_string();
-                    let detail = if stderr.is_empty() { stdout } else { stderr };
-                    let detail = detail.trim();
-                    let error = if detail.is_empty() {
-                        None
-                    } else {
-                        Some(last_lines(detail, 4))
-                    };
-                    (None, false, error)
-                }
-                Err(e) => (None, false, Some(e.to_string())),
+                Ok(out) => (
+                    None,
+                    false,
+                    Some(format!(
+                        "Version check failed (exit code: {})",
+                        out.status
+                            .code()
+                            .map(|code| code.to_string())
+                            .unwrap_or_else(|| "terminated".to_string())
+                    )),
+                ),
+                Err(_) => (
+                    None,
+                    false,
+                    Some("Version check could not be started".to_string()),
+                ),
             };
 
             let is_path_default = path_default.as_ref() == Some(&real);
@@ -1935,7 +3639,7 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("@anthropic-ai/claude-code"),
         "codex" => Some("@openai/codex"),
-        "gemini" => Some("@google/gemini-cli"),
+        "grok" => Some("@xai-official/grok"),
         "opencode" => Some("opencode-ai"),
         "openclaw" => Some("openclaw"),
         _ => None,
@@ -1974,18 +3678,51 @@ fn brew_formula_from_path(real: &str) -> Option<String> {
     None
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
-///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
+/// xAI's native installer uses `~/.grok/bin` for its launchers and
+/// `~/.grok/downloads/grok-<platform>` for the downloaded binary. The launcher
+/// directory also covers the default Windows layout, where the executable is
+/// copied instead of symlinked. Checking the real target additionally supports
+/// a custom `$GROK_BIN_DIR` on POSIX, whose launcher still points into the
+/// standard downloads directory.
+fn is_grok_native_install(bin_path: &str, real_target: &str) -> bool {
+    [bin_path, real_target].iter().any(|path| {
+        let normalized = path.replace('\\', "/").to_ascii_lowercase();
+        normalized.contains("/.grok/bin/") || normalized.contains("/.grok/downloads/grok-")
+    })
+}
+
+/// Quote an executable path whenever it has characters with shell meaning.
+/// Absolute, ordinary paths stay readable in the confirmation UI; whitespace,
+/// control characters, backslashes, quotes, expansions, and POSIX operators are
+/// single-quoted before they are embedded in `bash -c` input.
 #[cfg(not(target_os = "windows"))]
-fn quote_path_if_spaced(p: &str) -> String {
-    if p.contains(' ') {
+fn quote_path_for_shell(p: &str) -> String {
+    let needs_quote = p.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(
+                c,
+                '\\' | '\''
+                    | '"'
+                    | '$'
+                    | '`'
+                    | '!'
+                    | '#'
+                    | '~'
+                    | '*'
+                    | '?'
+                    | '['
+                    | ']'
+                    | ';'
+                    | '&'
+                    | '|'
+                    | '('
+                    | ')'
+                    | '<'
+                    | '>'
+            )
+    });
+    if needs_quote {
         shell_single_quote(p)
     } else {
         p.to_string()
@@ -2011,7 +3748,7 @@ fn quote_path_if_spaced(p: &str) -> String {
 /// `!`(delayed expansion)只在 `setlocal enabledelayedexpansion` 下生效——我们
 /// .bat 头只有 `@echo off`、没开,所以不需要处理。`'` 在 cmd 中无特殊意义。
 ///
-/// 镜像 POSIX `quote_path_if_spaced` 的"轻量条件包装"语义:不含任何特殊字符就保持
+/// 镜像 POSIX `quote_path_for_shell` 的"轻量条件包装"语义:不含任何特殊字符就保持
 /// 裸路径(命令展示更干净),否则用 `win_double_quote` 包并做必要转义。
 #[cfg(target_os = "windows")]
 fn win_quote_path_for_batch(p: &str) -> String {
@@ -2099,9 +3836,31 @@ fn sibling_bin(bin_path: &str, exe: &str) -> Option<String> {
     }
 }
 
+/// Build an npm command anchored to the same Node installation as `bin_path`.
+///
+/// npm's POSIX launcher is normally a JavaScript file with an
+/// `#!/usr/bin/env node` shebang. Calling npm by absolute path therefore does
+/// not make it independent of PATH: `env` still needs to find `node`. GUI apps
+/// commonly inherit only the system PATH, while nvm/fnm/mise keep Node in a
+/// user directory. Prefixing npm's sibling directory makes both npm and its
+/// transitive Node interpreter resolve to the installation we selected.
+#[cfg(not(target_os = "windows"))]
+fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
+    let dir = parent_dir(bin_path);
+    if dir.is_empty() {
+        return None;
+    }
+    let npm = sibling_bin(bin_path, "npm")?;
+    Some(format!(
+        "PATH={}:\"$PATH\" {} {args}",
+        shell_single_quote(&dir),
+        quote_path_for_shell(&npm)
+    ))
+}
+
 #[cfg(not(target_os = "windows"))]
 fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String> {
-    official_update_args(tool).map(|args| format!("{} {args}", quote_path_if_spaced(bin_path)))
+    official_update_args(tool).map(|args| format!("{} {args}", quote_path_for_shell(bin_path)))
 }
 
 #[cfg(target_os = "windows")]
@@ -2145,9 +3904,10 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
 /// 二进制。唯一实测可靠的修复是先 `uninstall` 清掉残骸、再 `install` 装回完整的主包 + 平台二进制
 /// （实测输出 `added 2 packages`）。
 ///
-/// 锚定到与 codex 入口同目录的 npm（与升级路径一致，不依赖 GUI 非登录进程的 PATH）。`|| true`
-/// 让 uninstall 失败（如 nvm 上对半损坏包静默返回非 0）不触发外层 `set -e` 中止，但随后的
-/// install 若失败仍会被 `set -e` 捕获并上报给前端 toast。
+/// 锚定到与 codex 入口同目录的 npm，并把该目录放到每条 npm 命令的 PATH 首位，使 npm
+/// 的 `#!/usr/bin/env node` 能找到同一安装下的 node，不依赖 GUI 非登录进程的 PATH。
+/// `|| true` 让 uninstall 失败（如 nvm 上对半损坏包静默返回非 0）不触发外层 `set -e`
+/// 中止，但随后的 install 若失败仍会被 `set -e` 捕获并上报给前端 toast。
 ///
 /// **仅对会锚定到 sibling npm 的 node 管理器来源（nvm/fnm/mise/homebrew npm）生效**：
 /// `runnable=false` 是宽信号（权限 / node 版本 / 任意 `--version` 失败皆可触发），非 npm
@@ -2174,12 +3934,10 @@ fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
     ) {
         return None;
     }
-    let npm = sibling_bin(bin_path, "npm")?;
-    let npm = quote_path_if_spaced(&npm);
     let pkg = "@openai/codex";
-    Some(format!(
-        "{npm} uninstall -g {pkg} || true; {npm} i -g {pkg}@latest"
-    ))
+    let uninstall = anchored_npm_command(bin_path, &format!("uninstall -g {pkg}"))?;
+    let install = anchored_npm_command(bin_path, &format!("i -g {pkg}@latest"))?;
+    Some(format!("{uninstall} || true; {install}"))
 }
 
 /// Windows 暂不做平台分发自愈：Windows 上 codex 的破坏模式不同（EPERM 文件锁 / 版本 bump
@@ -2198,19 +3956,19 @@ fn package_manager_anchored_command_from_paths(
 ) -> Option<String> {
     if let Some(formula) = brew_formula_from_path(real_target) {
         let brew = sibling_bin(bin_path, "brew")?;
-        return Some(format!("{} upgrade {formula}", quote_path_if_spaced(&brew)));
+        return Some(format!("{} upgrade {formula}", quote_path_for_shell(&brew)));
     }
     let pkg = npm_package_for(tool)?;
     match infer_install_source(Path::new(bin_path)) {
         "volta" => {
             let volta = sibling_bin(bin_path, "volta")?;
-            return Some(format!("{} install {pkg}", quote_path_if_spaced(&volta)));
+            return Some(format!("{} install {pkg}", quote_path_for_shell(&volta)));
         }
         "bun" => {
             let bun = sibling_bin(bin_path, "bun")?;
             return Some(format!(
                 "{} add -g {pkg}@latest",
-                quote_path_if_spaced(&bun)
+                quote_path_for_shell(&bun)
             ));
         }
         // 自带同级 npm 的 node 管理器：落到下面锚定到那处的 npm。
@@ -2219,8 +3977,140 @@ fn package_manager_anchored_command_from_paths(
         // self-update，上层会直接锚到 CLI 自身；否则返回 None 走静态兜底。
         _ => return None,
     }
-    let npm = sibling_bin(bin_path, "npm")?;
-    Some(format!("{} i -g {pkg}@latest", quote_path_if_spaced(&npm)))
+    anchored_npm_command(bin_path, &format!("i -g {pkg}@latest"))
+}
+
+/// Protected POSIX routes prove that the selected executable and absolute
+/// manager belong to the same global package installation. Unlike the ordinary
+/// lifecycle resolver above, no source heuristic or tool-owned updater is enough.
+#[cfg(not(target_os = "windows"))]
+fn protected_posix_package_manager_command(tool: &str, bin_path: &str) -> Option<String> {
+    let package = npm_package_for(tool)?;
+
+    match infer_install_source(Path::new(bin_path)) {
+        "volta" => {
+            let volta = sibling_bin(bin_path, "volta")?;
+            prove_posix_volta_package_ownership(tool, bin_path, package, Path::new(&volta))?;
+            Some(format!(
+                "{} install {package}",
+                quote_path_for_shell(&volta)
+            ))
+        }
+        "pnpm" => {
+            let pnpm = sibling_bin(bin_path, "pnpm")?;
+            prove_posix_pnpm_package_ownership(bin_path, package, Path::new(&pnpm))?;
+            Some(format!(
+                "{} add -g {package}@latest",
+                quote_path_for_shell(&pnpm)
+            ))
+        }
+        "nvm" | "fnm" | "mise" | "homebrew" => {
+            let npm = sibling_bin(bin_path, "npm")?;
+            prove_posix_npm_package_ownership(bin_path, package, Path::new(&npm))?;
+            Some(format!(
+                "{} i -g {package}@latest",
+                quote_path_for_shell(&npm)
+            ))
+        }
+        // Bun and unrecognized layouts do not provide enough fixed, local
+        // ownership evidence for a protected link. Leave the update manual.
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn posix_manager_output(manager: &Path, args: &[&str]) -> Option<String> {
+    use std::process::Command;
+
+    if !manager.is_absolute() || !manager.is_file() {
+        return None;
+    }
+    let output = Command::new(manager).args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    decode_command_output(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn posix_canonical_package_root(root: &Path, expected_package: &str) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let manifest = root.join("package.json");
+    let contents = std::fs::read_to_string(manifest).ok()?;
+    let package: serde_json::Value = serde_json::from_str(&contents).ok()?;
+    (package.get("name").and_then(serde_json::Value::as_str) == Some(expected_package))
+        .then_some(root)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn posix_selected_and_manager_share_bin(bin_path: &str, manager: &Path) -> Option<PathBuf> {
+    // npm-style CLI entries are commonly symlinks into the package tree. Prove
+    // the directory containing that entry rather than following the entry and
+    // losing its global-bin relationship.
+    let selected_bin = std::fs::canonicalize(Path::new(bin_path).parent()?).ok()?;
+    let manager_bin = std::fs::canonicalize(manager.parent()?).ok()?;
+    (selected_bin == manager_bin).then_some(selected_bin)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn prove_posix_npm_package_ownership(
+    bin_path: &str,
+    expected_package: &str,
+    npm: &Path,
+) -> Option<PathBuf> {
+    posix_selected_and_manager_share_bin(bin_path, npm)?;
+    let reported_root = posix_manager_output(npm, &["root", "-g", "--ignore-scripts"])?;
+    let reported_root = std::fs::canonicalize(reported_root).ok()?;
+    posix_canonical_package_root(&reported_root.join(expected_package), expected_package)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn prove_posix_pnpm_package_ownership(
+    bin_path: &str,
+    expected_package: &str,
+    pnpm: &Path,
+) -> Option<PathBuf> {
+    let selected = posix_selected_and_manager_share_bin(bin_path, pnpm)?;
+    let reported_bin = posix_manager_output(pnpm, &["bin", "-g"])?;
+    let reported_bin = std::fs::canonicalize(reported_bin).ok()?;
+    (selected.parent()? == reported_bin).then_some(())?;
+
+    let reported_root = posix_manager_output(pnpm, &["root", "-g"])?;
+    let reported_root = std::fs::canonicalize(reported_root).ok()?;
+    posix_canonical_package_root(&reported_root.join(expected_package), expected_package)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn prove_posix_volta_package_ownership(
+    tool: &str,
+    bin_path: &str,
+    expected_package: &str,
+    volta: &Path,
+) -> Option<PathBuf> {
+    posix_selected_and_manager_share_bin(bin_path, volta)?;
+    let resolved = posix_manager_output(volta, &["which", tool_cli_executable_name(tool)])?;
+    posix_package_root_containing_executable(Path::new(&resolved), expected_package)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn posix_package_root_containing_executable(
+    executable: &Path,
+    expected_package: &str,
+) -> Option<PathBuf> {
+    let executable = std::fs::canonicalize(executable).ok()?;
+    let mut ancestor = executable.parent();
+    while let Some(dir) = ancestor {
+        if let Some(root) = posix_canonical_package_root(dir, expected_package) {
+            return Some(root);
+        }
+        ancestor = dir.parent();
+    }
+    None
 }
 
 /// 给定工具、原始 bin 路径（命令行命中的入口）、canonicalize 后的真身路径，
@@ -2229,7 +4119,8 @@ fn package_manager_anchored_command_from_paths(
 /// 便于单测覆盖各包管理器分支。Windows 版同名函数因 sibling 扩展名歧义必须读 fs,
 /// 是刻意保留的平台差异(详见 Windows 版本 doc)。
 ///
-/// **关键不变量：返回的命令必须用绝对路径调用执行体，不依赖 PATH**。
+/// **关键不变量：返回的命令必须用绝对路径调用执行体；若执行体通过
+/// `#!/usr/bin/env` 查找解释器，还必须把其同级 bin 目录显式放到 PATH 首位**。
 /// 这条命令最终在 `run_tool_lifecycle_silently` 的非登录 `bash -c` 里执行——
 /// GUI App 启动的进程 PATH 由 launchd / Windows Service / systemd 给,通常**不含**
 /// `~/.local/bin` / `/opt/homebrew/bin` / `~/.volta/bin` 等用户级 bin 目录;而探测
@@ -2241,14 +4132,15 @@ fn package_manager_anchored_command_from_paths(
 /// 判定顺序（命中即返回）：
 /// ① Hermes → `<bin_path 绝对> update`;Hermes CLI 自己知道安装环境,避免 cc-switch
 ///    猜系统 `python3`/`python` 时撞上 Python 版本或 pyenv shim 问题。
-/// ② Claude 原生安装器（`~/.local/share/claude/versions/`）→ `<bin_path 绝对> update`；
+/// ② Claude / Grok 原生安装器 → `<bin_path 绝对> update`；
 ///    bin_path 指向 launcher,launcher 内部 dispatch update 子命令。它不归 npm 管,
 ///    且在 PATH 里比 nvm/homebrew 更靠前,用 npm 升级会装到别处且被原生那份遮蔽。
 /// ③ Homebrew formula（真身在 `Cellar/<formula>/`）→ `<bin_path 同目录>/brew upgrade <formula>`;
 ///    formula 由 Homebrew 拥有,避免 self-update 尝试改动包管理器管理的安装。
 /// ④ 其余支持官方自升级的工具 → `<bin_path 绝对> update/upgrade || <原锚定包管理器命令>`；
 ///    Codex 的 self-update 只在部分 release 可用,所以保留 npm/brew/bun/volta fallback。
-/// ⑤ 不支持官方自升级的 npm 全局包(例如 Gemini CLI) → 锚定到"那处 bin 目录的 npm"。
+/// ⑤ 不支持官方自升级的 npm 全局包（例如非原生安装的 Grok Build）→ 锚定到
+///    "那处 bin 目录的 npm"。
 #[cfg(not(target_os = "windows"))]
 fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
     let real_lower = real_target.to_ascii_lowercase();
@@ -2260,6 +4152,9 @@ fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) ->
         && (real_lower.contains("/.local/share/claude/")
             || real_lower.contains("/claude/versions/"))
     {
+        return anchored_official_update_command(tool, bin_path);
+    }
+    if tool == "grok" && is_grok_native_install(bin_path, real_target) {
         return anchored_official_update_command(tool, bin_path);
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path, real_target);
@@ -2295,8 +4190,9 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
                 win_quote_path_for_batch(&pnpm)
             ))
         }
-        // 兜底 = npm 类:Scoop / Chocolatey / winget / nvm-windows / MS Store nodejs /
-        // system / 任何识别不到专属来源的 → sibling npm.cmd。
+        // 普通目录的既有升级规划保留 sibling npm 兜底。受保护链接根不能
+        // 调用这个分支，而是经 `protected_link_package_manager_command` 复核 npm
+        // 的全局包根，避免把恰好同目录的 npm 误当成 OpenCode 的所有者。
         _ => {
             let npm = sibling_bin_with_ext(bin_path, "npm", &["cmd", "exe"])?;
             Some(format!(
@@ -2307,9 +4203,1097 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     }
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PackageManifestIdentity {
+    name: String,
+    version: String,
+}
+
+#[cfg(target_os = "windows")]
+fn package_manifest_identity(
+    root: &Path,
+    expected_package: &str,
+) -> Result<PackageManifestIdentity, String> {
+    let root_metadata = fs::symlink_metadata(root)
+        .map_err(|_| "package_junction_restore_failed:source".to_string())?;
+    if lifecycle_metadata_is_link(&root_metadata) || !root_metadata.is_dir() {
+        return Err("package_junction_restore_failed:source".to_string());
+    }
+
+    let manifest = root.join("package.json");
+    let manifest_metadata = fs::symlink_metadata(&manifest)
+        .map_err(|_| "package_junction_restore_failed:manifest".to_string())?;
+    if lifecycle_metadata_is_link(&manifest_metadata) || !manifest_metadata.is_file() {
+        return Err("package_junction_restore_failed:manifest".to_string());
+    }
+    let contents = fs::read_to_string(manifest)
+        .map_err(|_| "package_junction_restore_failed:manifest".to_string())?;
+    let package: serde_json::Value = serde_json::from_str(&contents)
+        .map_err(|_| "package_junction_restore_failed:manifest".to_string())?;
+    let name = package
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .filter(|name| *name == expected_package)
+        .ok_or_else(|| "package_junction_restore_failed:package".to_string())?;
+    let version = package
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .filter(|version| !version.trim().is_empty())
+        .ok_or_else(|| "package_junction_restore_failed:version".to_string())?;
+    Ok(PackageManifestIdentity {
+        name: name.to_string(),
+        version: version.to_string(),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn package_junction_restore_plan(
+    tool: &str,
+    package_entry: &Path,
+    package_snapshot: &ConfigLinkSnapshot,
+    expected_package: &str,
+) -> Option<PackageJunctionRestorePlan> {
+    if tool != "codex"
+        || !package_snapshot.entry_is_link
+        || !junction::exists(package_entry).ok()?
+    {
+        return None;
+    }
+
+    let package_entry_parent_snapshot = snapshot_config_path(package_entry.parent()?).ok()??;
+    let junction_target = junction::get_target(package_entry).ok()?;
+    let target = fs::canonicalize(junction_target).ok()?;
+    if !windows_paths_equal(&target, &package_snapshot.resolved_target) {
+        return None;
+    }
+    let target_parent_snapshot = snapshot_config_path(target.parent()?).ok()??;
+    let target_snapshot = snapshot_config_path(&target).ok()??;
+    if package_entry_parent_snapshot.entry_is_link
+        || target_parent_snapshot.entry_is_link
+        || target_snapshot.entry_is_link
+        || target_snapshot.resolved_target != target
+        || canonical_package_root(&target, expected_package).as_deref() != Some(target.as_path())
+    {
+        return None;
+    }
+
+    Some(PackageJunctionRestorePlan {
+        tool: tool.to_string(),
+        package_entry: package_entry.to_path_buf(),
+        target,
+        expected_package: expected_package.to_string(),
+        package_entry_parent_snapshot,
+        target_parent_snapshot,
+        target_snapshot,
+    })
+}
+
+/// 受保护配置链接的 Windows 更新路由比普通目录更严格：Volta/pnpm 的目录布局
+/// 本身可确认包管理器所有权；npm 则必须证明该 npm 的 `root -g` 正是 CLI shim
+/// 对应的全局包根。npm 允许把最终包目录做成 Junction，但该目标不能与受保护配置
+/// 目标重叠。绝不因一个同目录 npm.cmd 或无关 Junction 就授权更新。
+#[cfg(target_os = "windows")]
+struct ProtectedPackageManagerPlan {
+    command: String,
+    snapshots: Vec<ConfigLinkSnapshot>,
+    package_junction_restore: Option<PackageJunctionRestorePlan>,
+}
+
+#[cfg(target_os = "windows")]
+fn lifecycle_component_is_separate_from_protected_target(
+    component: &Path,
+    protected_config_target: Option<&Path>,
+) -> Option<()> {
+    let component = std::fs::canonicalize(component).ok()?;
+    package_root_is_separate_from_protected_target(&component, protected_config_target)
+}
+
+#[cfg(target_os = "windows")]
+fn protected_package_manager_snapshots(
+    package_path: &Path,
+    manager: &Path,
+    bin_path: &Path,
+    ownership_probe: PackageOwnershipProbe,
+) -> Option<Vec<ConfigLinkSnapshot>> {
+    let mut package_snapshot = snapshot_lifecycle_path(package_path).ok()??;
+    package_snapshot.ownership_probe = Some(ownership_probe);
+    let mut manager_snapshot = snapshot_lifecycle_path(manager).ok()??;
+    let mut bin_snapshot = snapshot_lifecycle_path(bin_path).ok()??;
+    // These paths authorize launch, but a successful global update may replace
+    // the package root and CLI shim. Only the protected config link is invariant
+    // across execution, so route evidence is intentionally pre-launch-only.
+    package_snapshot.verify_after_execution = false;
+    manager_snapshot.verify_after_execution = false;
+    bin_snapshot.verify_after_execution = false;
+    let snapshots = vec![package_snapshot, manager_snapshot, bin_snapshot];
+    snapshots
+        .iter()
+        .all(|snapshot| verify_config_link_snapshot(snapshot).is_ok())
+        .then_some(snapshots)
+}
+
+#[cfg(target_os = "windows")]
+fn protected_link_package_manager_plan(
+    tool: &str,
+    bin_path: &str,
+    protected_config_target: Option<&Path>,
+) -> Option<ProtectedPackageManagerPlan> {
+    protected_link_package_manager_plan_from_candidates(
+        tool,
+        bin_path,
+        windows_npm_command_candidates(bin_path),
+        protected_config_target,
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn protected_link_package_manager_command(
+    tool: &str,
+    bin_path: &str,
+    protected_config_target: Option<&Path>,
+) -> Option<String> {
+    protected_link_package_manager_plan(tool, bin_path, protected_config_target)
+        .map(|plan| plan.command)
+}
+
+#[cfg(target_os = "windows")]
+fn protected_link_package_manager_command_from_candidates(
+    tool: &str,
+    bin_path: &str,
+    npm_candidates: Vec<PathBuf>,
+    protected_config_target: Option<&Path>,
+) -> Option<String> {
+    protected_link_package_manager_plan_from_candidates(
+        tool,
+        bin_path,
+        npm_candidates,
+        protected_config_target,
+    )
+    .map(|plan| plan.command)
+}
+
+#[cfg(target_os = "windows")]
+fn protected_link_package_manager_plan_from_candidates(
+    tool: &str,
+    bin_path: &str,
+    npm_candidates: Vec<PathBuf>,
+    protected_config_target: Option<&Path>,
+) -> Option<ProtectedPackageManagerPlan> {
+    let pkg = npm_package_for(tool)?;
+    let source = infer_install_source(Path::new(bin_path));
+    let protected_target = protected_config_target.map(Path::to_path_buf);
+
+    match source {
+        "volta" => {
+            let volta = sibling_bin_with_ext(bin_path, "volta", &["exe", "cmd"])?;
+            let package_root =
+                prove_volta_package_ownership(tool, bin_path, pkg, Path::new(&volta))?;
+            package_root_is_separate_from_protected_target(&package_root, protected_config_target)?;
+            lifecycle_component_is_separate_from_protected_target(
+                Path::new(&volta),
+                protected_config_target,
+            )?;
+            lifecycle_component_is_separate_from_protected_target(
+                Path::new(bin_path),
+                protected_config_target,
+            )?;
+            let snapshots = protected_package_manager_snapshots(
+                &package_root,
+                Path::new(&volta),
+                Path::new(bin_path),
+                PackageOwnershipProbe::Volta {
+                    tool: tool.to_string(),
+                    bin_path: bin_path.to_string(),
+                    expected_package: pkg.to_string(),
+                    manager: PathBuf::from(&volta),
+                    package_root: package_root.clone(),
+                    protected_target: protected_target.clone(),
+                },
+            )?;
+            return Some(ProtectedPackageManagerPlan {
+                command: format!("{} install {pkg}", win_quote_path_for_batch(&volta)),
+                snapshots,
+                package_junction_restore: None,
+            });
+        }
+        "pnpm" => {
+            let pnpm = sibling_bin_with_ext(bin_path, "pnpm", &["cmd", "exe"])?;
+            let package_root = prove_pnpm_package_ownership(bin_path, pkg, Path::new(&pnpm))?;
+            package_root_is_separate_from_protected_target(&package_root, protected_config_target)?;
+            lifecycle_component_is_separate_from_protected_target(
+                Path::new(&pnpm),
+                protected_config_target,
+            )?;
+            lifecycle_component_is_separate_from_protected_target(
+                Path::new(bin_path),
+                protected_config_target,
+            )?;
+            let snapshots = protected_package_manager_snapshots(
+                &package_root,
+                Path::new(&pnpm),
+                Path::new(bin_path),
+                PackageOwnershipProbe::Pnpm {
+                    bin_path: bin_path.to_string(),
+                    expected_package: pkg.to_string(),
+                    manager: PathBuf::from(&pnpm),
+                    package_root: package_root.clone(),
+                    protected_target: protected_target.clone(),
+                },
+            )?;
+            return Some(ProtectedPackageManagerPlan {
+                command: format!("{} add -g {pkg}@latest", win_quote_path_for_batch(&pnpm)),
+                snapshots,
+                package_junction_restore: None,
+            });
+        }
+        _ => {}
+    }
+
+    let (global_root, package_root) = npm_global_package_ownership_for_cli(bin_path, pkg)?;
+    package_root_is_separate_from_protected_target(&package_root, protected_config_target)?;
+    package_root_is_separate_from_protected_target(&global_root, protected_config_target)?;
+    lifecycle_component_is_separate_from_protected_target(
+        Path::new(bin_path),
+        protected_config_target,
+    )?;
+    let npm = npm_candidates.into_iter().find(|candidate| {
+        candidate.is_absolute()
+            && npm_global_root_for_command(candidate).as_deref() == Some(global_root.as_path())
+    })?;
+    lifecycle_component_is_separate_from_protected_target(&npm, protected_config_target)?;
+    let package_entry = Path::new(bin_path).parent()?.join("node_modules").join(pkg);
+    let snapshots = protected_package_manager_snapshots(
+        &package_entry,
+        &npm,
+        Path::new(bin_path),
+        PackageOwnershipProbe::Npm {
+            bin_path: bin_path.to_string(),
+            expected_package: pkg.to_string(),
+            manager: npm.clone(),
+            global_root,
+            package_root,
+            protected_target,
+        },
+    )?;
+    let package_junction_restore =
+        package_junction_restore_plan(tool, &package_entry, snapshots.first()?, pkg);
+    Some(ProtectedPackageManagerPlan {
+        command: format!(
+            "{} i -g {pkg}@latest",
+            win_quote_path_for_batch(&npm.to_string_lossy())
+        ),
+        snapshots,
+        package_junction_restore,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn package_root_is_separate_from_protected_target(
+    package_root: &Path,
+    protected_config_target: Option<&Path>,
+) -> Option<()> {
+    let Some(protected_target) = protected_config_target else {
+        return Some(());
+    };
+    let protected_target = std::fs::canonicalize(protected_target).ok()?;
+    (!path_is_within(package_root, &protected_target)
+        && !path_is_within(&protected_target, package_root))
+    .then_some(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_paths_equal(left: &Path, right: &Path) -> bool {
+    left.to_string_lossy().to_ascii_lowercase() == right.to_string_lossy().to_ascii_lowercase()
+}
+
+#[cfg(target_os = "windows")]
+fn open_package_path_guard(path: &Path, reason: &str) -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| format!("package_junction_restore_failed:{reason}"))
+}
+
+#[cfg(target_os = "windows")]
+fn copy_package_tree_no_follow(
+    source: &Path,
+    destination: &Path,
+) -> Result<ConfigLinkEntryIdentity, String> {
+    use std::io;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    fn copy_directory(
+        source: &Path,
+        destination: &Path,
+        source_guard: fs::File,
+        destination_guard: fs::File,
+    ) -> Result<(), String> {
+        let source_metadata = source_guard
+            .metadata()
+            .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+        let destination_metadata = destination_guard
+            .metadata()
+            .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+        if lifecycle_metadata_is_link(&source_metadata)
+            || lifecycle_metadata_is_link(&destination_metadata)
+            || !source_metadata.is_dir()
+            || !destination_metadata.is_dir()
+        {
+            return Err("package_junction_restore_failed:reparse".to_string());
+        }
+
+        for entry in
+            fs::read_dir(source).map_err(|_| "package_junction_restore_failed:copy".to_string())?
+        {
+            let entry = entry.map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+            let source_path = entry.path();
+            let destination_path = destination.join(entry.file_name());
+            let child_guard = open_package_path_guard(&source_path, "copy")?;
+            let metadata = child_guard
+                .metadata()
+                .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+            if lifecycle_metadata_is_link(&metadata) {
+                return Err("package_junction_restore_failed:reparse".to_string());
+            }
+            if metadata.is_dir() {
+                fs::create_dir(&destination_path)
+                    .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+                let destination_child_guard = open_package_path_guard(&destination_path, "copy")?;
+                copy_directory(
+                    &source_path,
+                    &destination_path,
+                    child_guard,
+                    destination_child_guard,
+                )?;
+            } else if metadata.is_file() {
+                let mut source_file = fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(&source_path)
+                    .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+                let opened_metadata = source_file
+                    .metadata()
+                    .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+                if lifecycle_metadata_is_link(&opened_metadata) || !opened_metadata.is_file() {
+                    return Err("package_junction_restore_failed:reparse".to_string());
+                }
+                let mut destination_file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(&destination_path)
+                    .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+                io::copy(&mut source_file, &mut destination_file)
+                    .map_err(|_| "package_junction_restore_failed:copy".to_string())?;
+            } else {
+                return Err("package_junction_restore_failed:entry".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    let source_guard = open_package_path_guard(source, "source")?;
+    let source_metadata = source_guard
+        .metadata()
+        .map_err(|_| "package_junction_restore_failed:source".to_string())?;
+    if lifecycle_metadata_is_link(&source_metadata) || !source_metadata.is_dir() {
+        return Err("package_junction_restore_failed:source".to_string());
+    }
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err("package_junction_restore_failed:staging".to_string());
+    }
+    fs::create_dir(destination)
+        .map_err(|_| "package_junction_restore_failed:staging".to_string())?;
+    let destination_guard = open_package_path_guard(destination, "staging")?;
+    let destination_metadata = destination_guard
+        .metadata()
+        .map_err(|_| "package_junction_restore_failed:staging".to_string())?;
+    let destination_identity = config_link_entry_identity(destination, &destination_metadata)?;
+    copy_directory(source, destination, source_guard, destination_guard)?;
+    Ok(destination_identity)
+}
+
+#[cfg(target_os = "windows")]
+fn verify_normal_path_identity(
+    path: &Path,
+    expected_identity: &ConfigLinkEntryIdentity,
+    reason: &str,
+) -> Result<(), String> {
+    let guard = open_package_path_guard(path, reason)?;
+    let metadata = guard
+        .metadata()
+        .map_err(|_| format!("package_junction_restore_failed:{reason}"))?;
+    if lifecycle_metadata_is_link(&metadata)
+        || !metadata.is_dir()
+        || &config_link_entry_identity(path, &metadata)? != expected_identity
+    {
+        return Err(format!("package_junction_restore_failed:{reason}"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn open_package_delete_guard(path: &Path) -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    fs::OpenOptions::new()
+        .access_mode(DELETE_ACCESS | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| "package_junction_restore_failed:cleanup".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn delete_package_path_by_handle(file: fs::File) -> Result<(), String> {
+    use std::mem::size_of;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+    };
+
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let deleted = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            &disposition as *const FILE_DISPOSITION_INFO as *const std::ffi::c_void,
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if deleted == 0 {
+        return Err("package_junction_restore_failed:cleanup".to_string());
+    }
+    drop(file);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn remove_verified_normal_tree(
+    path: &Path,
+    expected_identity: &ConfigLinkEntryIdentity,
+) -> Result<(), String> {
+    fn remove_children(path: &Path, directory_guard: &fs::File) -> Result<(), String> {
+        let metadata = directory_guard
+            .metadata()
+            .map_err(|_| "package_junction_restore_failed:cleanup".to_string())?;
+        if lifecycle_metadata_is_link(&metadata) || !metadata.is_dir() {
+            return Err("package_junction_restore_failed:cleanup_reparse".to_string());
+        }
+
+        for entry in
+            fs::read_dir(path).map_err(|_| "package_junction_restore_failed:cleanup".to_string())?
+        {
+            let entry = entry.map_err(|_| "package_junction_restore_failed:cleanup".to_string())?;
+            let child = entry.path();
+            let child_guard = open_package_delete_guard(&child)?;
+            let child_metadata = child_guard
+                .metadata()
+                .map_err(|_| "package_junction_restore_failed:cleanup".to_string())?;
+            if lifecycle_metadata_is_link(&child_metadata) {
+                return Err("package_junction_restore_failed:cleanup_reparse".to_string());
+            }
+            if child_metadata.is_dir() {
+                remove_children(&child, &child_guard)?;
+            } else if !child_metadata.is_file() {
+                return Err("package_junction_restore_failed:cleanup_entry".to_string());
+            }
+            delete_package_path_by_handle(child_guard)?;
+        }
+        Ok(())
+    }
+
+    let root_guard = open_package_delete_guard(path)?;
+    let metadata = root_guard
+        .metadata()
+        .map_err(|_| "package_junction_restore_failed:cleanup".to_string())?;
+    if lifecycle_metadata_is_link(&metadata)
+        || !metadata.is_dir()
+        || &config_link_entry_identity(path, &metadata)? != expected_identity
+    {
+        return Err("package_junction_restore_failed:cleanup_identity".to_string());
+    }
+    remove_children(path, &root_guard)?;
+    delete_package_path_by_handle(root_guard)
+}
+
+#[cfg(target_os = "windows")]
+fn delete_verified_junction(
+    path: &Path,
+    expected_identity: &ConfigLinkEntryIdentity,
+) -> Result<(), String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("package_junction_restore_failed:rollback".to_string()),
+    };
+    if !lifecycle_metadata_is_link(&metadata)
+        || &config_link_entry_identity(path, &metadata)? != expected_identity
+        || !junction::exists(path)
+            .map_err(|_| "package_junction_restore_failed:rollback".to_string())?
+    {
+        return Err("package_junction_restore_failed:rollback".to_string());
+    }
+    junction::delete(path).map_err(|_| "package_junction_restore_failed:rollback".to_string())?;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(metadata)
+            if !lifecycle_metadata_is_link(&metadata)
+                && metadata.is_dir()
+                && config_link_entry_identity(path, &metadata)? == *expected_identity =>
+        {
+            fs::remove_dir(path).map_err(|_| "package_junction_restore_failed:rollback".to_string())
+        }
+        _ => Err("package_junction_restore_failed:rollback".to_string()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn verify_package_junction(
+    package_entry: &Path,
+    target: &Path,
+    expected_package: &str,
+    expected_manifest: &PackageManifestIdentity,
+) -> Result<(), String> {
+    let entry_metadata = fs::symlink_metadata(package_entry)
+        .map_err(|_| "package_junction_restore_failed:verify".to_string())?;
+    if !lifecycle_metadata_is_link(&entry_metadata)
+        || !junction::exists(package_entry)
+            .map_err(|_| "package_junction_restore_failed:verify".to_string())?
+    {
+        return Err("package_junction_restore_failed:verify".to_string());
+    }
+    let resolved = fs::canonicalize(package_entry)
+        .map_err(|_| "package_junction_restore_failed:verify".to_string())?;
+    if !windows_paths_equal(&resolved, target)
+        || package_manifest_identity(target, expected_package)? != *expected_manifest
+    {
+        return Err("package_junction_restore_failed:verify".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn verify_restored_package_junctions(plans: &[ToolLifecycleSafetyPlan]) -> Result<(), String> {
+    for restore in plans
+        .iter()
+        .filter_map(|plan| plan.package_junction_restore.as_ref())
+    {
+        let manifest = package_manifest_identity(&restore.target, &restore.expected_package)
+            .map_err(|_| {
+                format!(
+                    "tool_lifecycle_safety:package_junction_restore_failed:{}:{}",
+                    restore.tool,
+                    restore.package_entry.display()
+                )
+            })?;
+        verify_package_junction(
+            &restore.package_entry,
+            &restore.target,
+            &restore.expected_package,
+            &manifest,
+        )
+        .map_err(|_| {
+            format!(
+                "tool_lifecycle_safety:package_junction_restore_failed:{}:{}",
+                restore.tool,
+                restore.package_entry.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn unique_restore_path(parent: &Path, label: &str) -> PathBuf {
+    parent.join(format!(".ai-switch-{label}-{}", uuid::Uuid::new_v4()))
+}
+
+#[cfg(target_os = "windows")]
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackageJunctionRestoreFailpoint {
+    AfterStaging,
+    AfterTemporaryJunction,
+    AfterTargetActivation,
+    AfterSourceBackup,
+    BeforeJunctionActivation,
+}
+
+#[cfg(target_os = "windows")]
+fn restore_package_junction(
+    plan: &PackageJunctionRestorePlan,
+) -> Result<PackageJunctionRestoreReport, String> {
+    restore_package_junction_with_failpoint(plan, None)
+}
+
+#[cfg(target_os = "windows")]
+fn restore_package_junction_with_failpoint(
+    plan: &PackageJunctionRestorePlan,
+    failpoint: Option<PackageJunctionRestoreFailpoint>,
+) -> Result<PackageJunctionRestoreReport, String> {
+    for snapshot in [
+        &plan.package_entry_parent_snapshot,
+        &plan.target_parent_snapshot,
+        &plan.target_snapshot,
+    ] {
+        verify_lifecycle_path_snapshot(snapshot)
+            .map_err(|_| "package_junction_restore_failed:guard".to_string())?;
+    }
+
+    let entry_metadata = fs::symlink_metadata(&plan.package_entry)
+        .map_err(|_| "package_junction_restore_failed:source".to_string())?;
+    if lifecycle_metadata_is_link(&entry_metadata) {
+        let manifest = package_manifest_identity(&plan.target, &plan.expected_package)?;
+        verify_package_junction(
+            &plan.package_entry,
+            &plan.target,
+            &plan.expected_package,
+            &manifest,
+        )?;
+        return Ok(PackageJunctionRestoreReport {
+            tool: plan.tool.clone(),
+            package_entry: plan.package_entry.display().to_string(),
+            target: plan.target.display().to_string(),
+        });
+    }
+    if !entry_metadata.is_dir() {
+        return Err("package_junction_restore_failed:source".to_string());
+    }
+
+    let source_identity = config_link_entry_identity(&plan.package_entry, &entry_metadata)?;
+    let source_manifest = package_manifest_identity(&plan.package_entry, &plan.expected_package)?;
+    let package_parent = plan
+        .package_entry
+        .parent()
+        .ok_or_else(|| "package_junction_restore_failed:guard".to_string())?;
+    let target_parent = plan
+        .target
+        .parent()
+        .ok_or_else(|| "package_junction_restore_failed:guard".to_string())?;
+    let staging = unique_restore_path(target_parent, "codex-stage");
+    let target_backup = unique_restore_path(target_parent, "codex-target-backup");
+    let source_backup = unique_restore_path(package_parent, "codex-source-backup");
+    let temporary_junction = unique_restore_path(package_parent, "codex-junction");
+
+    let cleanup_staging = |identity: &ConfigLinkEntryIdentity| {
+        if let Err(cleanup_error) = remove_verified_normal_tree(&staging, identity) {
+            log::warn!(
+                "Codex package restoration could not clean staging {}: {cleanup_error}",
+                staging.display()
+            );
+        }
+    };
+
+    let staging_identity = match copy_package_tree_no_follow(&plan.package_entry, &staging) {
+        Ok(identity) => identity,
+        Err(error) => {
+            if let Ok(metadata) = fs::symlink_metadata(&staging) {
+                if !lifecycle_metadata_is_link(&metadata) && metadata.is_dir() {
+                    if let Ok(identity) = config_link_entry_identity(&staging, &metadata) {
+                        cleanup_staging(&identity);
+                    }
+                }
+            }
+            return Err(error);
+        }
+    };
+    let staged_manifest = match package_manifest_identity(&staging, &plan.expected_package) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            cleanup_staging(&staging_identity);
+            return Err(error);
+        }
+    };
+    if staged_manifest != source_manifest {
+        cleanup_staging(&staging_identity);
+        return Err("package_junction_restore_failed:copy_verify".to_string());
+    }
+    if failpoint == Some(PackageJunctionRestoreFailpoint::AfterStaging) {
+        cleanup_staging(&staging_identity);
+        return Err("package_junction_restore_failed:test_staging".to_string());
+    }
+
+    if junction::create(&plan.target, &temporary_junction).is_err() {
+        cleanup_staging(&staging_identity);
+        return Err("package_junction_restore_failed:junction".to_string());
+    }
+    let temporary_metadata = match fs::symlink_metadata(&temporary_junction) {
+        Ok(metadata) => metadata,
+        Err(_) => {
+            cleanup_staging(&staging_identity);
+            return Err("package_junction_restore_failed:junction".to_string());
+        }
+    };
+    let temporary_identity =
+        match config_link_entry_identity(&temporary_junction, &temporary_metadata) {
+            Ok(identity) => identity,
+            Err(error) => {
+                cleanup_staging(&staging_identity);
+                return Err(error);
+            }
+        };
+    let temporary_is_expected = lifecycle_metadata_is_link(&temporary_metadata)
+        && junction::exists(&temporary_junction).unwrap_or(false)
+        && fs::canonicalize(&temporary_junction)
+            .map(|resolved| windows_paths_equal(&resolved, &plan.target))
+            .unwrap_or(false);
+    if !temporary_is_expected {
+        if let Err(cleanup_error) =
+            delete_verified_junction(&temporary_junction, &temporary_identity)
+        {
+            log::warn!(
+                "Codex package restoration could not clean temporary Junction {}: {cleanup_error}",
+                temporary_junction.display()
+            );
+        }
+        cleanup_staging(&staging_identity);
+        return Err("package_junction_restore_failed:junction".to_string());
+    }
+    if failpoint == Some(PackageJunctionRestoreFailpoint::AfterTemporaryJunction) {
+        if let Err(cleanup_error) =
+            delete_verified_junction(&temporary_junction, &temporary_identity)
+        {
+            log::warn!(
+                "Codex package restoration could not clean temporary Junction {}: {cleanup_error}",
+                temporary_junction.display()
+            );
+        }
+        cleanup_staging(&staging_identity);
+        return Err("package_junction_restore_failed:test_junction_prepare".to_string());
+    }
+
+    let mut target_moved = false;
+    let mut target_activated = false;
+    let mut source_moved = false;
+    let mut junction_activated = false;
+    let transaction = (|| -> Result<(), String> {
+        verify_normal_path_identity(
+            &plan.target,
+            &plan.target_snapshot.entry_identity,
+            "target_guard",
+        )?;
+        verify_normal_path_identity(&plan.package_entry, &source_identity, "source_guard")?;
+        verify_normal_path_identity(&staging, &staging_identity, "staging_guard")?;
+        fs::rename(&plan.target, &target_backup)
+            .map_err(|_| "package_junction_restore_failed:target_backup".to_string())?;
+        target_moved = true;
+        verify_normal_path_identity(
+            &target_backup,
+            &plan.target_snapshot.entry_identity,
+            "target_backup",
+        )?;
+        fs::rename(&staging, &plan.target)
+            .map_err(|_| "package_junction_restore_failed:target_activate".to_string())?;
+        target_activated = true;
+        verify_normal_path_identity(&plan.target, &staging_identity, "target_activate")?;
+        if failpoint == Some(PackageJunctionRestoreFailpoint::AfterTargetActivation) {
+            return Err("package_junction_restore_failed:test_target".to_string());
+        }
+        verify_normal_path_identity(&plan.package_entry, &source_identity, "source_guard")?;
+        fs::rename(&plan.package_entry, &source_backup)
+            .map_err(|_| "package_junction_restore_failed:source_backup".to_string())?;
+        source_moved = true;
+        verify_normal_path_identity(&source_backup, &source_identity, "source_backup")?;
+        if failpoint == Some(PackageJunctionRestoreFailpoint::AfterSourceBackup) {
+            return Err("package_junction_restore_failed:test_source".to_string());
+        }
+        if failpoint == Some(PackageJunctionRestoreFailpoint::BeforeJunctionActivation) {
+            return Err("package_junction_restore_failed:test_junction".to_string());
+        }
+        let temporary_metadata = fs::symlink_metadata(&temporary_junction)
+            .map_err(|_| "package_junction_restore_failed:junction_activate".to_string())?;
+        if !lifecycle_metadata_is_link(&temporary_metadata)
+            || config_link_entry_identity(&temporary_junction, &temporary_metadata)?
+                != temporary_identity
+            || !junction::exists(&temporary_junction).unwrap_or(false)
+        {
+            return Err("package_junction_restore_failed:junction_activate".to_string());
+        }
+        fs::rename(&temporary_junction, &plan.package_entry)
+            .map_err(|_| "package_junction_restore_failed:junction_activate".to_string())?;
+        junction_activated = true;
+        verify_package_junction(
+            &plan.package_entry,
+            &plan.target,
+            &plan.expected_package,
+            &source_manifest,
+        )
+    })();
+
+    if let Err(error) = transaction {
+        let mut rollback_failed = false;
+        let junction_path = if junction_activated {
+            &plan.package_entry
+        } else {
+            &temporary_junction
+        };
+        if let Err(rollback_error) = delete_verified_junction(junction_path, &temporary_identity) {
+            rollback_failed = true;
+            log::error!(
+                "Codex package rollback could not remove Junction {}: {rollback_error}",
+                junction_path.display()
+            );
+        }
+        if source_moved {
+            if verify_normal_path_identity(&source_backup, &source_identity, "rollback").is_err()
+                || fs::rename(&source_backup, &plan.package_entry).is_err()
+            {
+                rollback_failed = true;
+            }
+        }
+        if target_activated
+            && (verify_normal_path_identity(&plan.target, &staging_identity, "rollback").is_err()
+                || fs::rename(&plan.target, &staging).is_err())
+        {
+            rollback_failed = true;
+        }
+        if target_moved
+            && (verify_normal_path_identity(
+                &target_backup,
+                &plan.target_snapshot.entry_identity,
+                "rollback",
+            )
+            .is_err()
+                || fs::rename(&target_backup, &plan.target).is_err())
+        {
+            rollback_failed = true;
+        }
+        if rollback_failed {
+            return Err("package_junction_restore_failed:rollback".to_string());
+        }
+        if fs::symlink_metadata(&staging).is_ok() {
+            cleanup_staging(&staging_identity);
+        }
+        return Err(error);
+    }
+
+    if let Err(error) = remove_verified_normal_tree(&source_backup, &source_identity) {
+        log::warn!("Codex package Junction restored, but source backup cleanup failed: {error}");
+    }
+    if let Err(error) =
+        remove_verified_normal_tree(&target_backup, &plan.target_snapshot.entry_identity)
+    {
+        log::warn!("Codex package Junction restored, but target backup cleanup failed: {error}");
+    }
+
+    Ok(PackageJunctionRestoreReport {
+        tool: plan.tool.clone(),
+        package_entry: plan.package_entry.display().to_string(),
+        target: plan.target.display().to_string(),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn canonical_package_root(root: &Path, expected_package: &str) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let manifest = root.join("package.json");
+    let contents = std::fs::read_to_string(manifest).ok()?;
+    let package: serde_json::Value = serde_json::from_str(&contents).ok()?;
+    (package.get("name").and_then(serde_json::Value::as_str) == Some(expected_package))
+        .then_some(root)
+}
+
+#[cfg(target_os = "windows")]
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    // Windows filesystem paths are case-insensitive, while `Path::strip_prefix`
+    // compares components byte-for-byte. Normalize only for this containment
+    // comparison after both inputs have already been canonicalized.
+    let path = path.to_string_lossy().to_ascii_lowercase();
+    let root = root.to_string_lossy().to_ascii_lowercase();
+    let path = Path::new(&path);
+    let root = Path::new(&root);
+    path == root || path.strip_prefix(root).is_ok()
+}
+
+/// Run a fixed read-only package-manager query through the system command
+/// processor. Callers pass compile-time manager subcommands only; user-provided
+/// values never reach this command string.
+#[cfg(target_os = "windows")]
+fn windows_manager_output(manager: &Path, args: &[&str]) -> Option<String> {
+    use std::process::Command;
+
+    if !manager.is_absolute() || !manager.is_file() {
+        return None;
+    }
+    let command = format!(
+        "call {} {}",
+        win_quote_path_for_batch(&manager.to_string_lossy()),
+        args.join(" ")
+    );
+    let output = Command::new(windows_cmd_path().ok()?)
+        .args(["/D", "/S", "/C"])
+        .raw_arg(&command)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    decode_command_output(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(target_os = "windows")]
+fn canonical_package_root_containing_executable(
+    executable: &Path,
+    expected_package: &str,
+) -> Option<PathBuf> {
+    let executable = std::fs::canonicalize(executable).ok()?;
+    let mut ancestor = executable.parent();
+    while let Some(dir) = ancestor {
+        if let Some(root) = canonical_package_root(dir, expected_package) {
+            return Some(root);
+        }
+        ancestor = dir.parent();
+    }
+    None
+}
+
+/// Volta's public shim lives outside package directories, so it must identify its
+/// selected executable itself. The returned executable is then tied to an exact
+/// package manifest before the update route is allowed.
+#[cfg(target_os = "windows")]
+fn prove_volta_package_ownership(
+    tool: &str,
+    bin_path: &str,
+    expected_package: &str,
+    volta: &Path,
+) -> Option<PathBuf> {
+    let selected = std::fs::canonicalize(bin_path).ok()?;
+    let manager_parent = std::fs::canonicalize(volta.parent()?).ok()?;
+    (selected.parent()? == manager_parent).then_some(())?;
+    let resolved = windows_manager_output(volta, &["which", tool_cli_executable_name(tool)])?;
+    canonical_package_root_containing_executable(Path::new(&resolved), expected_package)
+}
+
+/// pnpm exposes both global roots needed to establish ownership. Its reported
+/// global bin directory must contain the selected shim, while its reported global
+/// package root must contain the exact expected package manifest.
+#[cfg(target_os = "windows")]
+fn prove_pnpm_package_ownership(
+    bin_path: &str,
+    expected_package: &str,
+    pnpm: &Path,
+) -> Option<PathBuf> {
+    let selected = std::fs::canonicalize(bin_path).ok()?;
+    let manager_parent = std::fs::canonicalize(pnpm.parent()?).ok()?;
+    (selected.parent()? == manager_parent).then_some(())?;
+
+    let reported_bin = windows_manager_output(pnpm, &["bin", "-g"])?;
+    let reported_bin = std::fs::canonicalize(reported_bin).ok()?;
+    (selected.parent()? == reported_bin).then_some(())?;
+
+    let reported_root = windows_manager_output(pnpm, &["root", "-g"])?;
+    let reported_root = std::fs::canonicalize(reported_root).ok()?;
+    canonical_package_root(&reported_root.join(expected_package), expected_package)
+}
+
+#[cfg(target_os = "windows")]
+fn npm_global_package_ownership_for_cli(bin_path: &str, pkg: &str) -> Option<(PathBuf, PathBuf)> {
+    let bin_dir = Path::new(bin_path).parent()?;
+    let global_entry = bin_dir.join("node_modules");
+    let global_root = std::fs::canonicalize(&global_entry).ok()?;
+    let package_entry = global_entry.join(pkg);
+
+    // npm permits the final package entry to be a Junction (for example when a user
+    // moves a large package to another drive). Prove that the entry's parent is still
+    // owned by this exact global root, then validate the manifest through the entry.
+    // Canonicalizing the package itself first and requiring its target to remain under
+    // node_modules would incorrectly reject that supported layout.
+    let package_parent = std::fs::canonicalize(package_entry.parent()?).ok()?;
+    path_is_within(&package_parent, &global_root).then_some(())?;
+    let package_root = canonical_package_root(&package_entry, pkg)?;
+    Some((global_root, package_root))
+}
+
+/// Candidate npm launchers are always absolute filesystem paths. A candidate is
+/// not trusted until `npm_global_root_for_command` proves it owns the selected
+/// CLI's package directory.
+#[cfg(target_os = "windows")]
+fn windows_npm_command_candidates(bin_path: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut add_from_dir = |dir: &Path| {
+        for name in ["npm.cmd", "npm.exe"] {
+            let candidate = dir.join(name);
+            // `canonicalize` on Windows adds the `\\?\\` extended-path prefix,
+            // which cmd.exe cannot reliably execute. Validate existence without
+            // rewriting the command path; relative PATH entries are rejected by
+            // the absolute-path check below.
+            if candidate.is_absolute() && candidate.is_file() && !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+    };
+
+    if let Some(dir) = Path::new(bin_path).parent() {
+        add_from_dir(dir);
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            add_from_dir(&dir);
+        }
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        add_from_dir(&PathBuf::from(program_files).join("nodejs"));
+    }
+    candidates
+}
+
+#[cfg(target_os = "windows")]
+fn npm_global_root_for_command(npm: &Path) -> Option<PathBuf> {
+    use std::process::Command;
+
+    let npm = npm.to_string_lossy();
+    let command = format!(
+        "call {} root -g --ignore-scripts",
+        win_quote_path_for_batch(&npm)
+    );
+    let output = Command::new(windows_cmd_path().ok()?)
+        .args(["/D", "/S", "/C"])
+        .raw_arg(&command)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let raw = decode_command_output(&output.stdout);
+    let root = raw
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())?;
+    std::fs::canonicalize(root).ok()
+}
+
 /// Windows 版锚定命令生成。对平台确认可静默运行的工具优先使用官方 CLI 自升级；
 /// 对 npm/Volta/pnpm 这类可确认写回位置的安装，再接一个包管理器 fallback。不存在 brew/bun/claude-native
-/// (Windows 没 Homebrew、Bun for Windows 仍 preview、claude.ai/install.sh 是 bash 脚本)。
+/// (Windows 没 Homebrew、Bun for Windows 仍 preview；Grok native 使用 PowerShell installer)。
 /// Scoop/Chocolatey/winget/nvm-windows/MS Store node 都归 npm 类——它们都只是"如何装
 /// node"的不同入口,全局包真正的 idiom 仍是 sibling `npm.cmd`。
 ///
@@ -2318,16 +5302,15 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
 /// 装 `.cmd`、Volta 装 `.exe`,纯字符串拼接无法消歧。这一平台差异**被刻意保留**:
 /// 测试用 tempdir 隔离 fs,生产侧 TOCTOU 是 by design(见 `sibling_bin_with_ext` doc)。
 ///
-/// `_real_target` 占位维持与 POSIX 版的签名对称——Windows 上未观测到需要真身路径
-/// 区分的等价类(无 Cellar、无 claude-native installer)。若未来加 Scoop persist 锚定
-/// (scoop 装的工具真身在 `<scoop_root>/persist/<app>/...`),从这里启用 `_real_target`。
+/// `real_target` 维持与 POSIX 版的签名对称，并辅助识别 Grok native。若未来加 Scoop
+/// persist 锚定(scoop 装的工具真身在 `<scoop_root>/persist/<app>/...`),也从这里取真身。
 ///
 /// **关键不变量同 POSIX 版:返回的命令必须用绝对路径,不依赖 PATH**。Windows GUI
 /// 进程 PATH 由 Service Control Manager / explorer.exe 给,通常不含用户 `%LOCALAPPDATA%`
 /// 下的 Volta/pnpm 路径;`$SHELL -lic` 的探测时 PATH 与执行时 PATH 不对称。
 ///
 /// 判定顺序(命中即返回):
-/// ① hermes → `<bin_path> update`;Hermes CLI 自己处理安装环境。
+/// ① hermes / Grok native → `<bin_path> update`;CLI 自己处理安装环境。
 /// ② 支持官方自升级且 Windows 可安全静默执行的工具 → `<bin_path> update/upgrade || call <包管理器 fallback>`。
 /// ③ 其余 npm 工具 → sibling `npm.cmd`/`.exe` i -g <pkg>@latest。
 ///
@@ -2335,8 +5318,11 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
 /// 扩展名存在时,支持官方自升级的工具仍返回 `<bin_path> update/upgrade`,其余工具
 /// 才返 None 让上游兜回静态命令、`anchored=false`。
 #[cfg(target_os = "windows")]
-fn anchored_command_from_paths(tool: &str, bin_path: &str, _real_target: &str) -> Option<String> {
+fn anchored_command_from_paths(tool: &str, bin_path: &str, real_target: &str) -> Option<String> {
     if tool == "hermes" {
+        return anchored_official_update_command(tool, bin_path);
+    }
+    if tool == "grok" && is_grok_native_install(bin_path, real_target) {
         return anchored_official_update_command(tool, bin_path);
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path);
@@ -2376,6 +5362,13 @@ fn default_install(installs: &[ToolInstallation]) -> Option<&ToolInstallation> {
 /// Windows 三分支),这里只负责取默认那处 + 转发。
 fn installs_anchored_command(tool: &str, installs: &[ToolInstallation]) -> Option<String> {
     let inst = default_install(installs)?;
+    #[cfg(target_os = "windows")]
+    if tool == "codex" {
+        if let Some(command) = codex_standalone_update_command_for_installation(inst, None) {
+            return Some(command);
+        }
+    }
+
     let real = inst.real.to_string_lossy();
     // Codex 平台分发包损坏自愈：主包在但平台二进制缺失时 codex 跑不起来
     // （runnable=false），此时正常锚定的 `npm i -g @latest` 是 no-op 修不好——改用
@@ -2409,17 +5402,17 @@ fn static_fallback_command(tool: &str) -> String {
 ///
 /// 设计理由:
 /// - install 没有锚点可言(从无到有),但**有"上游推荐方式"这一事实** ——
-///   Anthropic 和 SST(OpenCode)都已将自家 native installer 列为首推、把 npm 列为传统方式。
+///   Anthropic、xAI 和 SST(OpenCode)都已将自家 native installer 列为首推、把 npm 列为替代方式。
 ///   把这层认知补进来,让 install 表与 update 端的锚定决策树共用同一份"上游事实"。
 /// - Hermes 使用官方 installer,避免用系统 Python/pip 安装时踩 Python >=3.11 与 pyenv
 ///   `python` shim 问题;更新路径若能锚定已安装 CLI,则走 `<hermes> update`。
 ///   **Hermes 没有 npm 包,install 端不享受 `||` 降级**——上游 installer 不可达就只能等。
-/// - 对**有 npm 包**的工具(claude/opencode),短路链(POSIX `||`)保证官方脚本不可达/
+/// - 对**有 npm 包**的工具(claude/grok/opencode),短路链(POSIX `||`)保证官方脚本不可达/
 ///   防火墙拦截时仍能装上,降级到裸 `npm i -g`。官方脚本本身不用 pipe,
 ///   所以这条路径在 WSL 的 `sh -c` 子 shell 中也不依赖外层 `pipefail`。
-/// - Windows 原生不启用:claude.ai/install.sh、opencode.ai/install 都是 bash 脚本,
-///   Windows 原生继续走 `tool_action_shell_command` 的 npm/PowerShell 命令;WSL 作为
-///   Linux 环境复用这套 POSIX 安装优先级。
+/// - Windows 上 Claude/OpenCode 原生不启用（对应 installer 都是 bash 脚本）；Grok
+///   使用官方 PowerShell installer，并同样保留 npm fallback。WSL 作为 Linux 环境
+///   复用这套 POSIX 安装优先级。
 fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
     match npm_install_command_for(tool) {
         Some(npm) => chain_update_commands(
@@ -2434,7 +5427,9 @@ fn installer_with_npm_fallback(installer: &str, tool: &str) -> String {
 fn posix_install_command_for(tool: &str) -> String {
     match tool {
         "claude" => installer_with_npm_fallback(CLAUDE_INSTALL_UNIX, tool),
+        "grok" => installer_with_npm_fallback(GROK_INSTALL_UNIX, tool),
         "opencode" => installer_with_npm_fallback(OPENCODE_INSTALL_UNIX, tool),
+        "antigravity" => AGY_INSTALL_UNIX.to_string(),
         "hermes" => HERMES_INSTALL_UNIX.to_string(),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
@@ -2459,6 +5454,10 @@ fn install_command_for(tool: &str) -> String {
 ///   None(无默认 / sibling 不存在等)→ 静态兜底、`anchored=false`,
 ///   前端据此给"默认入口无法确定"诚实文案。
 fn plan_command_for(tool: &str, installs: &[ToolInstallation]) -> (String, bool, bool) {
+    if !supports_managed_lifecycle(tool) || !supports_foreground_update(tool) {
+        return (String::new(), false, false);
+    }
+
     #[cfg(target_os = "windows")]
     {
         if wsl_distro_for_tool(tool).is_some() {
@@ -2543,7 +5542,7 @@ fn wsl_distro_for_tool(tool: &str) -> Option<String> {
     let override_dir = match tool {
         "claude" => crate::settings::get_claude_override_dir(),
         "codex" => crate::settings::get_codex_override_dir(),
-        "gemini" => crate::settings::get_gemini_override_dir(),
+        "grok" => crate::settings::get_grok_override_dir(),
         "opencode" => crate::settings::get_opencode_override_dir(),
         "openclaw" => crate::settings::get_openclaw_override_dir(),
         "hermes" => crate::settings::get_hermes_override_dir(),
@@ -2601,15 +5600,31 @@ pub async fn open_provider_terminal(
         .get(&providerId)
         .ok_or_else(|| format!("提供商 {providerId} 不存在"))?;
 
-    // 从提供商配置中提取环境变量
     let config = &provider.settings_config;
-    let env_vars = extract_env_vars_from_config(config, &app_type);
 
-    // 根据平台启动终端，传入提供商ID用于生成唯一的配置文件名
-    launch_terminal_with_env(env_vars, &providerId, launch_cwd.as_deref())
-        .map_err(|e| format!("启动终端失败: {e}"))?;
+    // Codex may use either a provider API key or OAuth material in auth.json.
+    // Only provider-key launches receive OPENAI_API_KEY; OAuth launches explicitly
+    // remove a stale inherited value from the new terminal process.
+    if app_type == AppType::Codex {
+        let api_key = extract_codex_terminal_api_key(config);
+        launch_codex_terminal(api_key.as_deref(), launch_cwd.as_deref())
+            .map_err(|e| format!("启动 Codex 终端失败: {e}"))?;
+    } else {
+        // Claude and Gemini retain their existing provider-settings launch flow.
+        let env_vars = extract_env_vars_from_config(config, &app_type);
+        launch_terminal_with_env(env_vars, &providerId, launch_cwd.as_deref())
+            .map_err(|e| format!("启动终端失败: {e}"))?;
+    }
 
     Ok(true)
+}
+
+fn extract_codex_terminal_api_key(config: &serde_json::Value) -> Option<String> {
+    let obj = config.as_object()?;
+    crate::codex_config::extract_codex_api_key(
+        obj.get("auth"),
+        obj.get("config").and_then(serde_json::Value::as_str),
+    )
 }
 
 /// 从提供商配置中提取环境变量
@@ -2645,10 +5660,13 @@ fn extract_env_vars_from_config(
         }
     }
 
-    // Codex 使用 auth 字段转换为 OPENAI_API_KEY
+    // Codex stores credentials as { auth: { OPENAI_API_KEY }, config }.
     if *app_type == AppType::Codex {
-        if let Some(auth) = obj.get("auth").and_then(|v| v.as_str()) {
-            env_vars.push(("OPENAI_API_KEY".to_string(), auth.to_string()));
+        if let Some(api_key) = obj
+            .get("auth")
+            .and_then(crate::codex_config::extract_codex_auth_api_key)
+        {
+            env_vars.push(("OPENAI_API_KEY".to_string(), api_key));
         }
     }
 
@@ -2731,11 +5749,130 @@ fn launch_terminal_with_env(
     #[cfg(target_os = "windows")]
     {
         launch_windows_terminal(&temp_dir, &config_file, cwd)?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     Err("不支持的操作系统".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn build_windows_codex_terminal_command(
+    api_key: Option<&str>,
+    cwd: Option<&Path>,
+) -> Result<std::process::Command, String> {
+    let mut command = std::process::Command::new(windows_cmd_path()?);
+    command
+        .arg("/D")
+        .arg("/K")
+        .arg("codex")
+        .creation_flags(CREATE_NEW_CONSOLE);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    if let Some(api_key) = api_key {
+        command.env("OPENAI_API_KEY", api_key);
+    } else {
+        // OAuth providers must not inherit a stale key from AIswitch+ itself.
+        command.env_remove("OPENAI_API_KEY");
+    }
+    Ok(command)
+}
+
+#[cfg(target_os = "windows")]
+fn launch_codex_terminal(api_key: Option<&str>, cwd: Option<&Path>) -> Result<(), String> {
+    build_windows_codex_terminal_command(api_key, cwd)?
+        .spawn()
+        .map_err(|error| format!("启动 cmd 失败: {error}"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_codex_terminal(_api_key: Option<&str>, _cwd: Option<&Path>) -> Result<(), String> {
+    Err("Codex 提供商终端当前仅支持 Windows".to_string())
+}
+
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+fn launch_codex_terminal_macos_disabled(api_key: &str, cwd: Option<&Path>) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = std::env::temp_dir();
+    let env_file = temp_dir.join(format!("cc_switch_codex_env_{}.sh", std::process::id()));
+    let script_file = temp_dir.join(format!("cc_switch_codex_{}.sh", std::process::id()));
+    let cleanup_files = || {
+        let _ = std::fs::remove_file(&env_file);
+        let _ = std::fs::remove_file(&script_file);
+    };
+    let env_content = format!("export OPENAI_API_KEY={}\n", shell_single_quote(api_key));
+    if let Err(error) = std::fs::write(&env_file, env_content) {
+        cleanup_files();
+        return Err(format!("写入 Codex 环境文件失败: {error}"));
+    }
+    if let Err(error) = std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o600))
+    {
+        cleanup_files();
+        return Err(format!("设置 Codex 环境文件权限失败: {error}"));
+    }
+
+    let shell = get_user_shell();
+    let exec_line = build_exec_line(&shell, cwd);
+    let final_cd_command = build_final_shell_cd_command(&shell, cwd);
+    let provider_command = build_codex_command_line(&shell, cwd);
+    let script_content = format!(
+        r#"#!/usr/bin/env sh
+trap 'rm -f "{env_file}" "{script_file}"' EXIT
+. {quoted_env_file}
+{provider_command}
+{final_cd_command}
+{exec_line}
+"#,
+        env_file = env_file.display(),
+        script_file = script_file.display(),
+        quoted_env_file = shell_single_quote(&env_file.to_string_lossy()),
+        provider_command = provider_command,
+        final_cd_command = final_cd_command,
+        exec_line = exec_line,
+    );
+    if let Err(error) = std::fs::write(&script_file, script_content) {
+        cleanup_files();
+        return Err(format!("写入 Codex 启动脚本失败: {error}"));
+    }
+    if let Err(error) =
+        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
+    {
+        cleanup_files();
+        return Err(format!("设置 Codex 启动脚本权限失败: {error}"));
+    }
+
+    let preferred = crate::settings::get_preferred_terminal();
+    let terminal = preferred.as_deref().unwrap_or("terminal");
+    let result = match terminal {
+        "iterm2" => launch_macos_iterm2(&script_file),
+        "warp" => launch_macos_warp(&script_file),
+        "alacritty" => launch_macos_open_app("Alacritty", &script_file, true),
+        "kitty" => launch_macos_open_app("kitty", &script_file, false),
+        "ghostty" => launch_macos_ghostty(&script_file),
+        "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
+        "kaku" => launch_macos_open_app("Kaku", &script_file, true),
+        _ => launch_macos_terminal_app(&script_file),
+    };
+    let result = if result.is_err() && terminal != "terminal" {
+        log::warn!(
+            "首选终端 {} 启动失败，回退到 Terminal.app: {:?}",
+            terminal,
+            result.as_ref().err()
+        );
+        launch_macos_terminal_app(&script_file)
+    } else {
+        result
+    };
+
+    if result.is_err() {
+        cleanup_files();
+    }
+
+    result
 }
 
 /// 写入 claude 配置文件
@@ -3252,6 +6389,7 @@ del \"%~f0\" >nul 2>&1
     result
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
@@ -3291,9 +6429,21 @@ fn escape_windows_batch_value(value: &str) -> String {
         .replace('(', "^(")
         .replace(')', "^)")
 }
-/// Windows: Run a start command with common error handling
+/// Windows: Run a start command with common error handling.
 #[cfg(target_os = "windows")]
 fn run_windows_start_command(args: &[&str], terminal_name: &str) -> Result<(), String> {
+    run_windows_start_command_with_env(args, terminal_name, &[])
+}
+
+/// Start the terminal with environment variables inherited by the launched
+/// terminal process. Values are not interpolated into batch files or command
+/// arguments.
+#[cfg(target_os = "windows")]
+fn run_windows_start_command_with_env(
+    args: &[&str],
+    terminal_name: &str,
+    env_vars: &[(&str, &str)],
+) -> Result<(), String> {
     use std::process::Command;
 
     let mut full_args = vec!["/C", "start"];
@@ -3301,6 +6451,7 @@ fn run_windows_start_command(args: &[&str], terminal_name: &str) -> Result<(), S
 
     let output = Command::new("cmd")
         .args(&full_args)
+        .envs(env_vars.iter().copied())
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("启动 {} 失败: {e}", terminal_name))?;
@@ -3523,6 +6674,1101 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
+    #[test]
+    fn cc_switch_upstream_release_accepts_the_fixed_release_shape() {
+        let release = parse_cc_switch_upstream_release(&serde_json::json!({
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v3.19.0",
+            "html_url": "https://github.com/farion1231/cc-switch/releases/tag/v3.19.0",
+            "published_at": "2026-07-23T00:00:00Z"
+        }))
+        .expect("the fixed upstream release should parse");
+
+        assert_eq!(release.tracked_version, "3.18.0");
+        assert_eq!(release.latest_version, "3.19.0");
+        assert_eq!(
+            release.release_url,
+            "https://github.com/farion1231/cc-switch/releases/tag/v3.19.0"
+        );
+    }
+
+    #[test]
+    fn cc_switch_upstream_release_rejects_prerelease_and_untrusted_urls() {
+        let prerelease = serde_json::json!({
+            "draft": false,
+            "prerelease": true,
+            "tag_name": "v3.19.0-rc.1",
+            "html_url": "https://github.com/farion1231/cc-switch/releases/tag/v3.19.0-rc.1"
+        });
+        assert!(parse_cc_switch_upstream_release(&prerelease).is_none());
+
+        let untrusted_url = serde_json::json!({
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v3.19.0",
+            "html_url": "https://example.com/releases/tag/v3.19.0"
+        });
+        assert!(parse_cc_switch_upstream_release(&untrusted_url).is_none());
+    }
+
+    #[test]
+    fn cc_switch_upstream_release_accepts_the_fixed_latest_redirect() {
+        let release =
+            parse_cc_switch_upstream_release_redirect("/farion1231/cc-switch/releases/tag/v3.19.0")
+                .expect("the upstream latest redirect should parse");
+
+        assert_eq!(release.latest_version, "3.19.0");
+        assert_eq!(
+            release.release_url,
+            "https://github.com/farion1231/cc-switch/releases/tag/v3.19.0"
+        );
+        assert!(parse_cc_switch_upstream_release_redirect(
+            "https://example.com/farion1231/cc-switch/releases/tag/v3.19.0"
+        )
+        .is_none());
+    }
+
+    fn lifecycle_fixture_dir() -> tempfile::TempDir {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("project root")
+            .join(".tmp");
+        match std::fs::symlink_metadata(&root) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => panic!("project-local .tmp fixture root must be an ordinary directory"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&root).expect("create project-local temporary root");
+            }
+            Err(error) => panic!("inspect project-local .tmp fixture root: {error}"),
+        }
+        tempfile::Builder::new()
+            .prefix("tool-lifecycle-safety-")
+            .tempdir_in(root)
+            .expect("create project-local lifecycle fixture")
+    }
+
+    #[test]
+    fn antigravity_is_an_installable_agy_cli_without_a_foreground_updater() {
+        assert_eq!(tool_cli_executable_name("antigravity"), "agy");
+        assert!(supports_managed_lifecycle("antigravity"));
+        assert!(!supports_foreground_update("antigravity"));
+        assert!(
+            tool_config_dir("antigravity").is_err(),
+            "agy must not resolve through Gemini or a desktop configuration root"
+        );
+
+        let fixture = lifecycle_fixture_dir();
+        let install_root = fixture.path().join("agy").join("bin");
+        let install_preflight =
+            preflight_agy_lifecycle_at_root(ToolLifecycleAction::Install, &install_root);
+        assert!(install_preflight.report.allows_execution);
+        assert_eq!(install_preflight.report.reason, "agy_install_root_normal");
+        assert!(
+            !install_root.exists(),
+            "preflight must not create the install root"
+        );
+
+        let update_preflight =
+            preflight_agy_lifecycle_at_root(ToolLifecycleAction::Update, &install_root);
+        assert!(!update_preflight.report.allows_execution);
+        assert_eq!(update_preflight.report.reason, "agy_no_foreground_update");
+
+        let install = tool_action_shell_command("antigravity", ToolLifecycleAction::Install)
+            .expect("agy has an official install command");
+        #[cfg(target_os = "windows")]
+        {
+            assert!(install.starts_with("powershell -NoProfile -ExecutionPolicy Bypass"));
+            assert!(
+                AGY_INSTALL_WINDOWS_SCRIPT.contains("https://antigravity.google/cli/install.ps1")
+            );
+            assert!(!AGY_INSTALL_WINDOWS_SCRIPT.contains("Antigravity.exe"));
+            assert!(!AGY_INSTALL_WINDOWS_SCRIPT.contains("agy update"));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert!(install.contains("https://antigravity.google/cli/install.sh"));
+            assert!(!install.contains("Antigravity.exe"));
+            assert!(!install.contains("agy update"));
+            assert!(!install.contains("npm "));
+        }
+        assert_eq!(
+            tool_action_shell_command("antigravity", ToolLifecycleAction::Update),
+            None,
+            "the installer is not an update substitute"
+        );
+        assert_eq!(
+            plan_command_for("antigravity", &[]),
+            (String::new(), false, false),
+            "update diagnostics must not emit an agy command"
+        );
+    }
+
+    #[test]
+    fn agy_install_blocks_a_linked_binary_root_or_ancestor() {
+        let fixture = lifecycle_fixture_dir();
+        let target = fixture.path().join("target");
+        let linked = fixture.path().join("linked");
+        std::fs::create_dir(&target).expect("create synthetic target");
+
+        #[cfg(target_os = "windows")]
+        {
+            let output = std::process::Command::new("cmd")
+                .args(["/D", "/S", "/C", "mklink /J"])
+                .arg(&linked)
+                .arg(&target)
+                .output()
+                .expect("create synthetic Junction");
+            assert!(output.status.success(), "mklink /J must succeed");
+        }
+        #[cfg(not(target_os = "windows"))]
+        std::os::unix::fs::symlink(&target, &linked).expect("create synthetic directory symlink");
+
+        let install_root = linked.join("agy").join("bin");
+        let preflight =
+            preflight_agy_lifecycle_at_root(ToolLifecycleAction::Install, &install_root);
+        assert!(!preflight.report.allows_execution);
+        assert_eq!(preflight.report.reason, "agy_install_root_linked");
+        assert!(
+            !install_root.exists(),
+            "blocked preflight must not create a directory through the link"
+        );
+        verify_config_link_snapshot(
+            &snapshot_config_link(&linked)
+                .expect("inspect synthetic link")
+                .expect("linked fixture must be snapshotted"),
+        )
+        .expect("blocked preflight must preserve the linked entry");
+    }
+
+    #[test]
+    fn agy_install_revalidates_a_root_that_becomes_linked_after_preflight() {
+        let fixture = lifecycle_fixture_dir();
+        let future_parent = fixture.path().join("future-agy-root");
+        let install_root = future_parent.join("bin");
+        let plan = preflight_agy_lifecycle_at_root(ToolLifecycleAction::Install, &install_root);
+        assert!(plan.report.allows_execution);
+
+        let target = fixture.path().join("target");
+        std::fs::create_dir(&target).expect("create synthetic target");
+        #[cfg(target_os = "windows")]
+        {
+            let output = std::process::Command::new("cmd")
+                .args(["/D", "/S", "/C", "mklink /J"])
+                .arg(&future_parent)
+                .arg(&target)
+                .output()
+                .expect("create synthetic Junction");
+            assert!(output.status.success(), "mklink /J must succeed");
+        }
+        #[cfg(not(target_os = "windows"))]
+        std::os::unix::fs::symlink(&target, &future_parent)
+            .expect("create synthetic directory symlink");
+
+        let error = verify_protected_link_snapshots(&[plan], false)
+            .expect_err("a newly linked install root must block process launch");
+        assert!(error.contains("link_changed"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn antigravity_cli_candidates_exclude_the_desktop_executable() {
+        let candidates = tool_executable_candidates("antigravity", Path::new("C:\\tools"));
+        assert!(candidates.iter().any(|path| path.ends_with("agy.cmd")));
+        assert!(candidates.iter().any(|path| path.ends_with("agy.exe")));
+        assert!(
+            !candidates
+                .iter()
+                .any(|path| path.ends_with("Antigravity.exe")),
+            "the desktop executable must never be invoked with --version"
+        );
+    }
+
+    #[test]
+    fn lifecycle_link_inspection_is_read_only_for_missing_and_normal_directories() {
+        let fixture = lifecycle_fixture_dir();
+        let missing = fixture.path().join("missing-config");
+        assert!(snapshot_config_link(&missing)
+            .expect("inspect missing config path")
+            .is_none());
+        assert!(!missing.exists(), "inspection must not create a directory");
+
+        let directory = fixture.path().join("normal-config");
+        std::fs::create_dir(&directory).expect("create synthetic normal directory");
+        assert!(snapshot_config_link(&directory)
+            .expect("inspect normal config path")
+            .is_none());
+        let normal_snapshot = snapshot_config_path(&directory)
+            .expect("inspect normal config baseline")
+            .expect("normal directory must retain a baseline");
+        assert!(!normal_snapshot.entry_is_link);
+        assert!(directory.is_dir());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn normal_config_snapshot_rejects_a_prelaunch_junction_swap() {
+        let fixture = lifecycle_fixture_dir();
+        let config = fixture.path().join("normal-config");
+        let target = fixture.path().join("replacement-target");
+        std::fs::create_dir(&config).expect("create normal config root");
+        std::fs::create_dir(&target).expect("create replacement target");
+        let snapshot = snapshot_config_path(&config)
+            .expect("snapshot normal config root")
+            .expect("normal config root must exist");
+        assert!(!snapshot.entry_is_link);
+
+        std::fs::remove_dir(&config).expect("remove normal config root");
+        let status = std::process::Command::new(
+            windows_cmd_path().expect("locate Windows command processor"),
+        )
+        .args(["/C", "mklink", "/J"])
+        .arg(&config)
+        .arg(&target)
+        .status()
+        .expect("replace normal config root with Junction");
+        assert!(status.success());
+        assert_eq!(
+            verify_lifecycle_path_snapshot(&snapshot),
+            Err("link_changed".to_string())
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn missing_config_path_rejects_a_prelaunch_junction_creation() {
+        let fixture = lifecycle_fixture_dir();
+        let config = fixture.path().join("missing-config");
+        let target = fixture.path().join("replacement-target");
+        std::fs::create_dir(&target).expect("create replacement target");
+
+        let plan = ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "codex".to_string(),
+                allows_execution: true,
+                reason: "normal_directory".to_string(),
+                config_path: config.display().to_string(),
+                config_is_link: false,
+            },
+            command_override: None,
+            link_snapshots: Vec::new(),
+            absent_config_paths: vec![config.clone()],
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+        verify_protected_link_snapshots(std::slice::from_ref(&plan), false)
+            .expect("an absent config root should pass before it is created");
+
+        let status = std::process::Command::new(
+            windows_cmd_path().expect("locate Windows command processor"),
+        )
+        .args(["/C", "mklink", "/J"])
+        .arg(&config)
+        .arg(&target)
+        .status()
+        .expect("create Junction at the missing config root");
+        assert!(status.success());
+        let junction = snapshot_config_path(&config)
+            .expect("inspect new config Junction")
+            .expect("new config Junction must exist");
+        assert!(
+            junction.entry_is_link,
+            "a Windows Junction is a protected link"
+        );
+
+        let error = verify_protected_link_snapshots(&[plan], false)
+            .expect_err("a newly linked config root must block process launch");
+        assert!(error.contains("link_changed"));
+    }
+
+    #[test]
+    fn missing_config_path_allows_a_normal_directory_created_by_the_installer() {
+        let fixture = lifecycle_fixture_dir();
+        let config = fixture.path().join("missing-config");
+        verify_absent_config_path(&config, false).expect("config root starts absent");
+
+        std::fs::create_dir(&config).expect("installer creates a normal config root");
+        verify_absent_config_path(&config, true)
+            .expect("post-execution verification permits a newly created normal directory");
+        assert_eq!(
+            verify_absent_config_path(&config, false),
+            Err("link_changed".to_string())
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn missing_config_guard_rejects_a_prelaunch_ancestor_junction_swap() {
+        let fixture = lifecycle_fixture_dir();
+        let parent = fixture.path().join("config-parent");
+        let config = parent.join("missing-config");
+        let target = fixture.path().join("replacement-parent");
+        std::fs::create_dir(&parent).expect("create initial normal parent");
+        std::fs::create_dir(&target).expect("create replacement parent");
+
+        let (link_snapshots, absent_config_paths) =
+            snapshot_missing_config_path_guards(&config).expect("snapshot missing config guards");
+        assert!(link_snapshots
+            .iter()
+            .all(|snapshot| !snapshot.entry_is_link));
+        assert!(absent_config_paths.contains(&config));
+        let plan = ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "codex".to_string(),
+                allows_execution: true,
+                reason: "normal_directory".to_string(),
+                config_path: config.display().to_string(),
+                config_is_link: false,
+            },
+            command_override: None,
+            link_snapshots,
+            absent_config_paths,
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+
+        std::fs::remove_dir(&parent).expect("remove initial normal parent");
+        let status = std::process::Command::new(
+            windows_cmd_path().expect("locate Windows command processor"),
+        )
+        .args(["/C", "mklink", "/J"])
+        .arg(&parent)
+        .arg(&target)
+        .status()
+        .expect("replace config parent with Junction");
+        assert!(status.success());
+        let junction = snapshot_config_path(&parent)
+            .expect("inspect replacement Junction")
+            .expect("replacement Junction must exist");
+        assert!(
+            junction.entry_is_link,
+            "a Windows Junction is a protected link"
+        );
+
+        let error = verify_protected_link_snapshots(&[plan], false)
+            .expect_err("a replaced config ancestor must block process launch");
+        assert!(error.contains("link_changed"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_update_uses_verified_npm_global_owner_not_self_updater() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("npm-global");
+        let package = bin
+            .join("node_modules")
+            .join("@anthropic-ai")
+            .join("claude-code");
+        std::fs::create_dir_all(&package).expect("create synthetic npm package directory");
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code"}"#,
+        )
+        .expect("create synthetic npm package metadata");
+        let cli = bin.join("claude.cmd");
+        let npm = bin.join("npm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create synthetic cli");
+        std::fs::write(&npm, "@echo off\r\necho %~dp0node_modules\r\n")
+            .expect("create synthetic npm root probe");
+
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        let command = package_manager_update_command_for_installation("claude", &[install])
+            .expect("verified npm global owner should provide an inspectable update route");
+        assert!(command.contains("npm.cmd"));
+        assert!(command.contains("@anthropic-ai/claude-code@latest"));
+        assert!(!command.contains("claude update"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_opencode_route_preserves_synthetic_junction_target() {
+        use std::process::Command;
+
+        let fixture = lifecycle_fixture_dir();
+        let target = fixture.path().join("target");
+        let junction = fixture.path().join("linked-opencode-config");
+        let bin = fixture.path().join("npm-global");
+        let package = bin.join("node_modules").join("opencode-ai");
+        std::fs::create_dir_all(&package).expect("create synthetic npm package");
+        std::fs::create_dir(&target).expect("create synthetic junction target");
+        std::fs::write(target.join("sentinel.txt"), "synthetic user data")
+            .expect("seed synthetic target data");
+        std::fs::write(package.join("package.json"), r#"{"name":"opencode-ai"}"#)
+            .expect("create synthetic package metadata");
+        let cli = bin.join("opencode.cmd");
+        let npm = bin.join("npm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create synthetic cli");
+        std::fs::write(&npm, "@echo off\r\necho %~dp0node_modules\r\n")
+            .expect("create synthetic npm root probe");
+        let status = Command::new(windows_cmd_path().expect("locate Windows command processor"))
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("create project-local synthetic Junction");
+        assert!(status.success());
+
+        let snapshot = snapshot_config_link(&junction)
+            .expect("inspect synthetic OpenCode Junction")
+            .expect("Junction must be protected");
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        let command = package_manager_update_command_for_installation("opencode", &[install])
+            .expect("verified npm OpenCode installation should permit a protected-link route");
+        assert!(command.contains("opencode-ai@latest"));
+        assert!(!command.contains("opencode upgrade"));
+        verify_config_link_snapshot(&snapshot).expect("route planning must not alter Junction");
+        assert_eq!(
+            std::fs::read_to_string(target.join("sentinel.txt"))
+                .expect("read synthetic target sentinel"),
+            "synthetic user data"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_update_rejects_coincidental_sibling_npm() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("native-opencode");
+        std::fs::create_dir(&bin).expect("create synthetic native directory");
+        let cli = bin.join("opencode.cmd");
+        let npm = bin.join("npm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create synthetic cli");
+        std::fs::write(&npm, "@echo off\r\necho %~dp0node_modules\r\n")
+            .expect("create coincidental synthetic npm");
+
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        assert_eq!(
+            package_manager_update_command_for_installation("opencode", &[install]),
+            None,
+            "a sibling npm without the selected package's global metadata is not ownership proof"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_npm_routes_all_mapped_cli_packages() {
+        for (tool, command_name, package_name) in [
+            ("claude", "claude", "@anthropic-ai/claude-code"),
+            ("codex", "codex", "@openai/codex"),
+            ("opencode", "opencode", "opencode-ai"),
+            ("openclaw", "openclaw", "openclaw"),
+        ] {
+            let fixture = lifecycle_fixture_dir();
+            let bin = fixture.path().join(command_name);
+            let package = bin.join("node_modules").join(package_name);
+            std::fs::create_dir_all(&package).expect("create synthetic npm package");
+            std::fs::write(
+                package.join("package.json"),
+                format!(r#"{{"name":"{package_name}"}}"#),
+            )
+            .expect("write package metadata");
+            let cli = bin.join(format!("{command_name}.cmd"));
+            std::fs::write(&cli, "@echo off\r\n").expect("create cli");
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo off\r\necho %~dp0node_modules\r\n",
+            )
+            .expect("create npm root probe");
+
+            let install = ToolInstallation {
+                path: cli.display().to_string(),
+                version: Some("1.0.0".to_string()),
+                runnable: true,
+                error: None,
+                source: "system".to_string(),
+                is_path_default: true,
+                real: cli,
+            };
+            let command = package_manager_update_command_for_installation(tool, &[install])
+                .expect("a proven global package must allow its manager route");
+            assert!(command.contains("npm.cmd"), "{tool}: {command}");
+            assert!(
+                command.contains(&format!("{package_name}@latest")),
+                "{tool}: {command}"
+            );
+            assert!(
+                !command.contains(&format!("{command_name} update"))
+                    && !command.contains(&format!("{command_name} upgrade")),
+                "protected route must not use the tool updater: {tool}: {command}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_never_routes_hermes_or_an_absent_openclaw() {
+        let hermes = ToolInstallation {
+            path: "C:\\synthetic\\hermes.cmd".to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: PathBuf::from("C:\\synthetic\\hermes.cmd"),
+        };
+        assert_eq!(
+            package_manager_update_command_for_installation("hermes", &[hermes]),
+            None,
+            "Hermes has no verified package-manager ownership route"
+        );
+        assert_eq!(
+            package_manager_update_command_for_installation("openclaw", &[]),
+            None,
+            "an absent OpenClaw installation cannot produce an update command"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_npm_rejects_manifest_name_mismatch() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("npm-mismatch");
+        let package = bin.join("node_modules").join("opencode-ai");
+        std::fs::create_dir_all(&package).expect("create package directory");
+        std::fs::write(package.join("package.json"), r#"{"name":"other-package"}"#)
+            .expect("write mismatched manifest");
+        let cli = bin.join("opencode.cmd");
+        let npm = bin.join("npm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create cli");
+        std::fs::write(&npm, "@echo off\r\necho %~dp0node_modules\r\n").expect("create npm");
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        assert!(package_manager_update_command_for_installation("opencode", &[install]).is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_volta_path_without_package_proof_is_blocked() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("Volta").join("bin");
+        std::fs::create_dir_all(&bin).expect("create Volta bin directory");
+        let cli = bin.join("codex.cmd");
+        let volta = bin.join("volta.exe");
+        std::fs::write(&cli, "@echo off\r\n").expect("create cli");
+        std::fs::write(&volta, "synthetic").expect("create volta");
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "volta".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        assert!(package_manager_update_command_for_installation("codex", &[install]).is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_pnpm_path_without_package_proof_is_blocked() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("pnpm");
+        std::fs::create_dir_all(&bin).expect("create pnpm bin directory");
+        let cli = bin.join("codex.cmd");
+        let pnpm = bin.join("pnpm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create cli");
+        std::fs::write(&pnpm, "@echo off\r\n").expect("create pnpm");
+        let install = ToolInstallation {
+            path: cli.display().to_string(),
+            version: Some("1.0.0".to_string()),
+            runnable: true,
+            error: None,
+            source: "pnpm".to_string(),
+            is_path_default: true,
+            real: cli,
+        };
+        assert!(package_manager_update_command_for_installation("codex", &[install]).is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_pnpm_requires_manager_reported_bin_and_root() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("pnpm").join("bin");
+        let package = bin
+            .join("global")
+            .join("node_modules")
+            .join("@openai")
+            .join("codex");
+        std::fs::create_dir_all(&package).expect("create pnpm package");
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+            .expect("write pnpm package metadata");
+        let cli = bin.join("codex.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create pnpm cli shim");
+        let pnpm = bin.join("pnpm.cmd");
+        let pnpm_probe = "@echo off\r\nif /I \"%~1\"==\"bin\" (echo %~dp0 & exit /b 0)\r\nif /I \"%~1\"==\"root\" (echo %~dp0global\\node_modules & exit /b 0)\r\nexit /b 1\r\n";
+        std::fs::write(&pnpm, pnpm_probe).expect("create pnpm probe");
+        let plan = protected_link_package_manager_plan("codex", &cli.to_string_lossy(), None)
+            .expect("pnpm must prove its selected bin and global package root");
+        let package_snapshot = plan
+            .snapshots
+            .into_iter()
+            .find(|snapshot| snapshot.ownership_probe.is_some())
+            .expect("retain pnpm package ownership evidence");
+        assert!(plan
+            .command
+            .contains("pnpm.cmd add -g @openai/codex@latest"));
+
+        let package_child = package.join("protected-child");
+        std::fs::create_dir_all(&package_child).expect("create protected child");
+        for protected_target in [
+            package.as_path(),
+            package.parent().expect("package parent"),
+            package_child.as_path(),
+        ] {
+            assert_eq!(
+                protected_link_package_manager_command(
+                    "codex",
+                    &cli.to_string_lossy(),
+                    Some(protected_target),
+                ),
+                None,
+                "pnpm package roots must not equal, contain, or be contained by the protected target"
+            );
+        }
+
+        let alternate_package = bin
+            .join("alternate-global")
+            .join("node_modules")
+            .join("@openai")
+            .join("codex");
+        std::fs::create_dir_all(&alternate_package).expect("create alternate pnpm package");
+        std::fs::write(
+            alternate_package.join("package.json"),
+            r#"{"name":"@openai/codex"}"#,
+        )
+        .expect("write alternate pnpm package metadata");
+        std::fs::write(
+            &pnpm,
+            format!(
+                "@echo off\r\nif /I \"%~1\"==\"bin\" (echo %~dp0 & exit /b 0)\r\nif /I \"%~1\"==\"root\" (echo {} & exit /b 0)\r\nexit /b 1\r\n",
+                bin.join("alternate-global").join("node_modules").display()
+            ),
+        )
+        .expect("change pnpm package-root report");
+        assert_eq!(
+            verify_config_link_snapshot(&package_snapshot),
+            Err("link_changed".to_string()),
+            "a changed pnpm package-root report after planning must be rejected"
+        );
+        std::fs::write(&pnpm, pnpm_probe).expect("restore pnpm package-root report");
+        verify_config_link_snapshot(&package_snapshot)
+            .expect("restoring the planned pnpm owner should verify");
+
+        std::fs::remove_dir_all(&package).expect("replace synthetic pnpm package root");
+        std::fs::create_dir_all(&package).expect("recreate pnpm package root");
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+            .expect("rewrite pnpm package metadata");
+        assert_eq!(
+            verify_config_link_snapshot(&package_snapshot),
+            Err("link_changed".to_string()),
+            "a pnpm package-root replacement after preflight must be rejected"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_verifies_manager_identity_before_running_ownership_probe() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("pnpm").join("bin");
+        let package = bin
+            .join("global")
+            .join("node_modules")
+            .join("@openai")
+            .join("codex");
+        std::fs::create_dir_all(&package).expect("create pnpm package");
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+            .expect("write pnpm package metadata");
+        let cli = bin.join("codex.cmd");
+        let pnpm = bin.join("pnpm.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create pnpm cli shim");
+        std::fs::write(
+            &pnpm,
+            "@echo off\r\nif /I \"%~1\"==\"bin\" (echo %~dp0 & exit /b 0)\r\nif /I \"%~1\"==\"root\" (echo %~dp0global\\node_modules & exit /b 0)\r\nexit /b 1\r\n",
+        )
+        .expect("create pnpm probe");
+        let plan = protected_link_package_manager_plan("codex", &cli.to_string_lossy(), None)
+            .expect("create protected pnpm plan");
+
+        let marker = fixture.path().join("unexpected-probe.txt");
+        std::fs::write(
+            &pnpm,
+            format!(
+                "@echo off\r\necho invoked>\"{}\"\r\nif /I \"%~1\"==\"bin\" (echo %~dp0 & exit /b 0)\r\nif /I \"%~1\"==\"root\" (echo %~dp0global\\node_modules & exit /b 0)\r\nexit /b 1\r\n",
+                marker.display()
+            ),
+        )
+        .expect("replace pnpm manager after planning");
+        let safety_plan = ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "codex".to_string(),
+                allows_execution: true,
+                reason: "linked_config_package_manager_only".to_string(),
+                config_path: fixture.path().display().to_string(),
+                config_is_link: true,
+            },
+            command_override: Some(plan.command),
+            link_snapshots: plan.snapshots,
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        };
+
+        assert!(
+            verify_protected_link_snapshots(std::slice::from_ref(&safety_plan), false).is_err()
+        );
+        assert!(
+            !marker.exists(),
+            "a manager that already changed must not run during ownership verification"
+        );
+        verify_protected_link_snapshots(std::slice::from_ref(&safety_plan), true).expect(
+            "post-execution checks must ignore package-manager paths the update may replace",
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn protected_link_volta_requires_manager_resolved_package() {
+        let fixture = lifecycle_fixture_dir();
+        let bin = fixture.path().join("Volta").join("bin");
+        let package = fixture
+            .path()
+            .join("Volta")
+            .join("tools")
+            .join("image")
+            .join("packages")
+            .join("@openai")
+            .join("codex")
+            .join("1.0.0");
+        let actual_cli = package.join("bin").join("codex.cmd");
+        std::fs::create_dir_all(actual_cli.parent().expect("actual CLI parent"))
+            .expect("create Volta package");
+        std::fs::create_dir_all(&bin).expect("create Volta shims");
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+            .expect("write Volta package metadata");
+        std::fs::write(&actual_cli, "@echo off\r\n").expect("create managed Volta cli");
+        let cli = bin.join("codex.cmd");
+        std::fs::write(&cli, "@echo off\r\n").expect("create Volta cli shim");
+        let volta = bin.join("volta.cmd");
+        let volta_probe = format!(
+            "@echo off\r\nif /I \"%~1\"==\"which\" (echo {} & exit /b 0)\r\nexit /b 1\r\n",
+            actual_cli.display()
+        );
+        std::fs::write(&volta, &volta_probe).expect("create Volta probe");
+        let plan = protected_link_package_manager_plan("codex", &cli.to_string_lossy(), None)
+            .expect("Volta must prove its resolved package executable");
+        let package_snapshot = plan
+            .snapshots
+            .into_iter()
+            .find(|snapshot| snapshot.ownership_probe.is_some())
+            .expect("retain Volta package ownership evidence");
+        assert!(plan.command.contains("volta.cmd install @openai/codex"));
+
+        let package_child = package.join("protected-child");
+        std::fs::create_dir_all(&package_child).expect("create protected child");
+        for protected_target in [
+            package.as_path(),
+            package.parent().expect("package parent"),
+            package_child.as_path(),
+        ] {
+            assert_eq!(
+                protected_link_package_manager_command(
+                    "codex",
+                    &cli.to_string_lossy(),
+                    Some(protected_target),
+                ),
+                None,
+                "Volta package roots must not equal, contain, or be contained by the protected target"
+            );
+        }
+
+        let alternate_package = fixture
+            .path()
+            .join("Volta")
+            .join("tools")
+            .join("image")
+            .join("packages")
+            .join("@openai")
+            .join("codex")
+            .join("2.0.0");
+        let alternate_cli = alternate_package.join("bin").join("codex.cmd");
+        std::fs::create_dir_all(alternate_cli.parent().expect("alternate CLI parent"))
+            .expect("create alternate Volta package");
+        std::fs::write(
+            alternate_package.join("package.json"),
+            r#"{"name":"@openai/codex"}"#,
+        )
+        .expect("write alternate Volta package metadata");
+        std::fs::write(&alternate_cli, "@echo off\r\n").expect("create alternate Volta cli");
+        std::fs::write(
+            &volta,
+            format!(
+                "@echo off\r\nif /I \"%~1\"==\"which\" (echo {} & exit /b 0)\r\nexit /b 1\r\n",
+                alternate_cli.display()
+            ),
+        )
+        .expect("change Volta package resolution");
+        assert_eq!(
+            verify_config_link_snapshot(&package_snapshot),
+            Err("link_changed".to_string()),
+            "a changed Volta package resolution after planning must be rejected"
+        );
+        std::fs::write(&volta, &volta_probe).expect("restore Volta package resolution");
+        verify_config_link_snapshot(&package_snapshot)
+            .expect("restoring the planned Volta owner should verify");
+
+        std::fs::remove_dir_all(&package).expect("replace synthetic Volta package root");
+        std::fs::create_dir_all(&package).expect("recreate Volta package root");
+        std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+            .expect("rewrite Volta package metadata");
+        assert_eq!(
+            verify_config_link_snapshot(&package_snapshot),
+            Err("link_changed".to_string()),
+            "a Volta package-root replacement after preflight must be rejected"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_runner_uses_the_system_command_processor() {
+        let cmd = windows_cmd_path().expect("locate Windows command processor");
+        assert!(cmd.is_file());
+        assert!(
+            cmd.parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("System32"))
+                && cmd
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe")),
+            "lifecycle execution must not resolve a bare cmd executable through PATH"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_runner_preserves_quoted_paths() {
+        let fixture = lifecycle_fixture_dir();
+        let tool_dir = fixture.path().join("tool with spaces");
+        let result = fixture.path().join("result with spaces.txt");
+        std::fs::create_dir(&tool_dir).expect("create synthetic tool directory");
+        let script = tool_dir.join("write result.cmd");
+        std::fs::write(
+            &script,
+            "@echo off\r\n> \"%~1\" echo command runner works\r\n",
+        )
+        .expect("create synthetic command script");
+
+        let command = format!(
+            "@echo off\r\ncall {} {}\r\nif errorlevel 1 exit 1",
+            win_quote_path_for_batch(&script.display().to_string()),
+            win_quote_path_for_batch(&result.display().to_string())
+        );
+        run_tool_lifecycle_silently(&command, "quoted_path_test")
+            .expect("run command through the Windows command processor");
+        assert_eq!(
+            std::fs::read_to_string(&result)
+                .expect("read synthetic command result")
+                .trim(),
+            "command runner works"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_runner_stops_after_a_failed_command() {
+        let fixture = lifecycle_fixture_dir();
+        let failing = fixture.path().join("failing.cmd");
+        let later = fixture.path().join("later.cmd");
+        let result = fixture.path().join("must-not-exist.txt");
+        std::fs::write(&failing, "@echo off\r\nexit /b 7\r\n")
+            .expect("create synthetic failing command");
+        std::fs::write(&later, "@echo off\r\n> \"%~1\" echo should not run\r\n")
+            .expect("create synthetic later command");
+
+        let mut overrides = HashMap::new();
+        overrides.insert(
+            "claude",
+            win_quote_path_for_batch(&failing.display().to_string()),
+        );
+        overrides.insert(
+            "codex",
+            format!(
+                "{} {}",
+                win_quote_path_for_batch(&later.display().to_string()),
+                win_quote_path_for_batch(&result.display().to_string())
+            ),
+        );
+        let command = build_tool_lifecycle_command(
+            &["claude", "codex"],
+            ToolLifecycleAction::Update,
+            None,
+            Some(&overrides),
+        )
+        .expect("build synthetic lifecycle command");
+        assert_eq!(
+            command.matches("if errorlevel 1 exit 1").count(),
+            2,
+            "the builder must guard every lifecycle command"
+        );
+        assert_eq!(
+            run_tool_lifecycle_silently(&command, "failure_stops_batch_test")
+                .expect_err("a failing lifecycle command must stop the sequence"),
+            "tool_lifecycle_failed:1"
+        );
+        assert!(
+            !result.exists(),
+            "commands after a lifecycle failure must not run"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_runner_rejects_percent_escaped_paths() {
+        let fixture = lifecycle_fixture_dir();
+        let tool_dir = fixture.path().join("tool %PATH% with spaces");
+        let result = fixture.path().join("result %PATH% with spaces.txt");
+        std::fs::create_dir(&tool_dir).expect("create synthetic tool directory");
+        let script = tool_dir.join("write result.cmd");
+        std::fs::write(
+            &script,
+            "@echo off\r\n> \"%~1\" echo command runner works\r\n",
+        )
+        .expect("create synthetic command script");
+
+        let command = format!(
+            "@echo off\r\ncall {} {}\r\nif errorlevel 1 exit 1",
+            win_quote_path_for_batch(&script.display().to_string()),
+            win_quote_path_for_batch(&result.display().to_string())
+        );
+        assert_eq!(
+            run_tool_lifecycle_silently(&command, "percent_path_test")
+                .expect_err("unsafe literal percent path must be blocked"),
+            "tool_lifecycle_failed:prepare"
+        );
+        assert!(
+            !result.exists(),
+            "a blocked lifecycle command must not run the synthetic script"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_link_snapshot_preserves_synthetic_junction_identity() {
+        use std::process::Command;
+
+        let fixture = lifecycle_fixture_dir();
+        let target = fixture.path().join("target");
+        let junction = fixture.path().join("linked-config");
+        std::fs::create_dir(&target).expect("create synthetic junction target");
+        std::fs::write(target.join("sentinel.txt"), "synthetic user data")
+            .expect("seed synthetic target data");
+        let status = Command::new(windows_cmd_path().expect("locate Windows command processor"))
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("create synthetic Junction");
+        assert!(status.success(), "synthetic Junction creation must succeed");
+
+        let snapshot = snapshot_config_link(&junction)
+            .expect("inspect synthetic Junction")
+            .expect("Junction should be classified as a protected link");
+        verify_config_link_snapshot(&snapshot).expect("unchanged Junction should verify");
+        assert!(std::fs::symlink_metadata(&junction)
+            .expect("inspect junction entry")
+            .file_type()
+            .is_symlink());
+
+        // A replacement Junction with the same target is still a changed entry and
+        // must never pass as the user-owned link captured before the update.
+        std::fs::remove_dir(&junction).expect("remove synthetic Junction entry");
+        let status = Command::new(windows_cmd_path().expect("locate Windows command processor"))
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("recreate synthetic Junction");
+        assert!(
+            status.success(),
+            "synthetic Junction recreation must succeed"
+        );
+        assert_eq!(
+            verify_config_link_snapshot(&snapshot).expect_err("replacement must be detected"),
+            "link_changed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("sentinel.txt")).expect("read target data"),
+            "synthetic user data"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lifecycle_link_snapshot_detects_replaced_target_directory() {
+        use std::process::Command;
+
+        let fixture = lifecycle_fixture_dir();
+        let target = fixture.path().join("target");
+        let old_target = fixture.path().join("old-target");
+        let junction = fixture.path().join("linked-config");
+        std::fs::create_dir(&target).expect("create synthetic target");
+        let status = Command::new(windows_cmd_path().expect("locate Windows command processor"))
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("create synthetic Junction");
+        assert!(status.success(), "synthetic Junction creation must succeed");
+
+        let snapshot = snapshot_config_link(&junction)
+            .expect("inspect synthetic Junction")
+            .expect("Junction should be classified as a protected link");
+        std::fs::rename(&target, &old_target).expect("move original target directory");
+        std::fs::create_dir(&target).expect("replace target directory at the same path");
+
+        assert_eq!(
+            verify_config_link_snapshot(&snapshot)
+                .expect_err("target replacement must be detected"),
+            "link_changed"
+        );
+    }
+
     #[cfg(unix)]
     fn set_test_executable(path: &Path, executable: bool) {
         use std::os::unix::fs::PermissionsExt;
@@ -3572,6 +7818,99 @@ mod tests {
                 Some(Path::new("/tmp/project O'Brien"))
             ),
             r#"'/bin/sh' -c 'cd '"'"'/tmp/project O'"'"'"'"'"'"'"'"'Brien'"'"' && claude --settings '"'"'/tmp/claude config.json'"'"''"#
+        );
+    }
+
+    #[test]
+    fn codex_terminal_uses_nested_api_key_without_leaking_it_into_the_command() {
+        let config = serde_json::json!({
+            "auth": { "OPENAI_API_KEY": "sk-test-codex-secret" },
+            "config": "model_provider = \"custom\""
+        });
+
+        assert_eq!(
+            extract_codex_terminal_api_key(&config).as_deref(),
+            Some("sk-test-codex-secret")
+        );
+
+        let command = build_codex_command_line("/bin/bash", Some(Path::new("/tmp/project")));
+        assert!(command.contains("codex"));
+        assert!(!command.contains("claude"));
+        assert!(!command.contains("--settings"));
+        assert!(!command.contains("sk-test-codex-secret"));
+    }
+
+    #[test]
+    fn codex_terminal_supports_live_bearer_token_and_oauth_without_a_key() {
+        let bearer = serde_json::json!({
+            "auth": {},
+            "config": r#"model_provider = "vendor"
+[model_providers.vendor]
+experimental_bearer_token = "sk-live-bearer"
+"#
+        });
+        assert_eq!(
+            extract_codex_terminal_api_key(&bearer).as_deref(),
+            Some("sk-live-bearer")
+        );
+
+        for config in [
+            serde_json::json!({}),
+            serde_json::json!({ "auth": {} }),
+            serde_json::json!({ "auth": { "OPENAI_API_KEY": "   " } }),
+            serde_json::json!({ "auth": { "tokens": { "access_token": "oauth" } } }),
+            serde_json::json!({ "auth": "legacy-string" }),
+        ] {
+            assert_eq!(extract_codex_terminal_api_key(&config), None);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_codex_terminal_uses_only_child_environment_and_no_temp_script() {
+        let cwd = Path::new(r"C:\synthetic project\workspace");
+        let secret = "sk-test-terminal-only";
+        let command = build_windows_codex_terminal_command(Some(secret), Some(cwd)).unwrap();
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(args, ["/D", "/K", "codex"]);
+        assert_eq!(command.get_current_dir(), Some(cwd));
+        assert!(args.iter().all(|arg| !arg.contains(secret)));
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(key, _)| *key == "OPENAI_API_KEY")
+                .and_then(|(_, value)| value),
+            Some(std::ffi::OsStr::new(secret))
+        );
+
+        let oauth_command = build_windows_codex_terminal_command(None, Some(cwd)).unwrap();
+        assert_eq!(oauth_command.get_current_dir(), Some(cwd));
+        assert!(matches!(
+            oauth_command
+                .get_envs()
+                .find(|(key, _)| *key == "OPENAI_API_KEY"),
+            Some((_, None))
+        ));
+    }
+
+    #[test]
+    fn codex_nested_auth_key_takes_precedence_over_env_key() {
+        let config = serde_json::json!({
+            "env": { "OPENAI_API_KEY": "stale-env-key" },
+            "auth": { "OPENAI_API_KEY": "selected-auth-key" }
+        });
+        let env_vars = extract_env_vars_from_config(&config, &AppType::Codex);
+
+        assert_eq!(
+            env_vars
+                .iter()
+                .rfind(|(key, _)| key == "OPENAI_API_KEY")
+                .map(|(_, value)| value.as_str()),
+            Some("selected-auth-key")
         );
     }
 
@@ -3647,7 +7986,47 @@ mod tests {
     fn test_extract_version() {
         assert_eq!(extract_version("claude 1.0.20"), "1.0.20");
         assert_eq!(extract_version("v2.3.4-beta.1"), "2.3.4-beta.1");
-        assert_eq!(extract_version("no version here"), "no version here");
+        assert_eq!(
+            extract_version("sensitive tool-controlled output without a version"),
+            "unrecognized version"
+        );
+    }
+
+    #[test]
+    fn grok_lifecycle_metadata_is_consistent() {
+        let requested = vec!["unsupported".to_string(), "grok".to_string()];
+        assert_eq!(normalize_requested_tools(&requested), vec!["grok"]);
+        assert_eq!(tool_display_name("grok"), "Grok Build");
+        assert_eq!(
+            tool_config_dir("grok").expect("Grok config directory"),
+            crate::grok_config::get_grok_config_dir()
+        );
+        assert_eq!(npm_package_for("grok"), Some("@xai-official/grok"));
+        assert_eq!(
+            npm_install_command_for("grok"),
+            Some("npm i -g @xai-official/grok@latest")
+        );
+        assert_eq!(official_update_args("grok"), Some("update"));
+
+        for action in [ToolLifecycleAction::Install, ToolLifecycleAction::Update] {
+            assert_eq!(
+                tool_action_shell_command_for_shell("grok", action, LifecycleCommandShell::Posix)
+                    .as_deref(),
+                Some("npm i -g @xai-official/grok@latest")
+            );
+        }
+
+        // Static update remains package-manager based. Only a path positively
+        // identified as xAI's native install may run `grok update`.
+        assert_eq!(
+            tool_action_shell_command_for_shell(
+                "grok",
+                ToolLifecycleAction::Update,
+                LifecycleCommandShell::WindowsBatch,
+            )
+            .as_deref(),
+            Some("npm i -g @xai-official/grok@latest")
+        );
     }
 
     #[test]
@@ -3676,6 +8055,68 @@ mod tests {
         );
         // 无法解析返回 None（gemini 的 `false` 脏 tag）
         assert_eq!(compare_semver("false", "1.0.0"), None);
+    }
+
+    #[test]
+    fn antigravity_latest_release_requires_a_strict_agy_tag_name() {
+        use serde_json::json;
+
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"tag_name": "v1.1.2"})),
+            Some("1.1.2".to_string())
+        );
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"tag_name": "1.1.2-rc.1"})),
+            Some("1.1.2-rc.1".to_string())
+        );
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"tag_name": "1.1.2+invalid!"})),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"tag_name": "01.1.2"})),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"tag_name": "latest"})),
+            None
+        );
+        assert_eq!(
+            parse_antigravity_latest_release(&json!({"name": "1.1.2"})),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravity_latest_web_redirect_requires_the_official_release_path() {
+        assert_eq!(
+            parse_antigravity_latest_redirect(
+                "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2"
+            ),
+            Some("1.1.2".to_string())
+        );
+        assert_eq!(
+            parse_antigravity_latest_redirect(
+                "/google-antigravity/antigravity-cli/releases/tag/1.2.0-rc.1"
+            ),
+            Some("1.2.0-rc.1".to_string())
+        );
+        for location in [
+            "https://example.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2",
+            "http://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2",
+            "https://github.com/google-antigravity/other/releases/tag/v1.1.2",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/latest",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v01.1.2",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2/extra",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2?x=1",
+            "//example.com/google-antigravity/antigravity-cli/releases/tag/v1.1.2",
+        ] {
+            assert_eq!(
+                parse_antigravity_latest_redirect(location),
+                None,
+                "redirect should be rejected: {location}"
+            );
+        }
     }
 
     #[test]
@@ -3838,12 +8279,193 @@ mod tests {
             let (_dir, sub, bin_path) = setup_sibling("Volta", "codex.cmd", &["volta.exe"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let volta_full = format!("{}\\volta.exe", sub.to_string_lossy());
-            let expected = format!(
-                "{} update || call {} install @openai/codex",
-                expect_quoted_path(&bin_path),
-                expect_quoted_path(&volta_full)
-            );
+            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
+            let expected = format!("{} install @openai/codex", expect_quoted_path(&volta_full));
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
+        }
+
+        #[test]
+        fn codex_standalone_uses_official_installer_for_its_verified_home() {
+            let dir = super::lifecycle_fixture_dir();
+            let home = dir.path().join("codex-home");
+            let release_bin = home
+                .join("packages")
+                .join("standalone")
+                .join("releases")
+                .join("rust-v0.144.4")
+                .join("bin");
+            std::fs::create_dir_all(&release_bin).unwrap();
+            let executable = release_bin.join("codex.exe");
+            std::fs::write(&executable, "synthetic").unwrap();
+            let real = std::fs::canonicalize(&executable).unwrap();
+            let installation = ToolInstallation {
+                path: executable.display().to_string(),
+                version: Some("0.144.4".to_string()),
+                runnable: true,
+                error: None,
+                source: "system".to_string(),
+                is_path_default: true,
+                real,
+            };
+
+            let canonical_home = std::fs::canonicalize(&home).unwrap();
+            assert_eq!(
+                codex_standalone_home_from_real(&installation.real).as_deref(),
+                Some(canonical_home.as_path())
+            );
+            let script = codex_standalone_installer_script(&canonical_home).unwrap();
+            assert!(script.contains("$env:CODEX_HOME"));
+            assert!(script.contains("https://chatgpt.com/codex/install.ps1"));
+            assert!(script.contains("Invoke-WebRequest"));
+            assert!(script.contains("Remove-Item"));
+            assert!(!script.contains("Invoke-Expression"));
+
+            let command =
+                codex_standalone_update_command_for_installation(&installation, Some(&home))
+                    .expect("verified standalone install should use the official installer");
+            let powershell = windows_powershell_path().unwrap();
+            assert!(command.starts_with(&win_quote_path_for_batch(&powershell.to_string_lossy())));
+            assert!(!command.starts_with("powershell "));
+
+            let other_home = dir.path().join("other-home");
+            std::fs::create_dir(&other_home).unwrap();
+            assert_eq!(
+                codex_standalone_update_command_for_installation(&installation, Some(&other_home)),
+                None,
+                "a linked config target must match the standalone home exactly"
+            );
+        }
+
+        #[test]
+        fn linked_codex_prefers_the_standalone_install_owned_by_the_link_target() {
+            let dir = super::lifecycle_fixture_dir();
+            let home = dir.path().join("codex-home");
+            let release_bin = home
+                .join("packages")
+                .join("standalone")
+                .join("releases")
+                .join("rust-v0.144.4")
+                .join("bin");
+            std::fs::create_dir_all(&release_bin).unwrap();
+            let executable = release_bin.join("codex.exe");
+            std::fs::write(&executable, "synthetic").unwrap();
+            let standalone = ToolInstallation {
+                path: executable.display().to_string(),
+                version: Some("0.144.4".to_string()),
+                runnable: true,
+                error: None,
+                source: "system".to_string(),
+                is_path_default: false,
+                real: std::fs::canonicalize(&executable).unwrap(),
+            };
+            let unrelated_default = ToolInstallation {
+                path: r"C:\unrelated\npm\codex.cmd".to_string(),
+                version: Some("0.145.0".to_string()),
+                runnable: true,
+                error: None,
+                source: "npm".to_string(),
+                is_path_default: true,
+                real: PathBuf::from(r"C:\unrelated\npm\codex.cmd"),
+            };
+            let expected =
+                codex_standalone_update_command_for_installation(&standalone, Some(home.as_path()))
+                    .unwrap();
+            let installs = vec![unrelated_default, standalone];
+
+            let update = protected_link_update_plan("codex", &installs, home.as_path())
+                .expect("select standalone route owned by the linked target");
+            assert_eq!(update.command, expected);
+            assert_eq!(update.reason, "linked_config_verified_cli_update");
+            assert_eq!(update.snapshots.len(), 1);
+            assert_eq!(
+                update.snapshots[0].entry_path,
+                std::fs::canonicalize(&executable).unwrap()
+            );
+
+            let other_home = dir.path().join("other-home");
+            std::fs::create_dir(&other_home).unwrap();
+            assert_eq!(
+                protected_link_update_command("codex", &installs, other_home.as_path()),
+                None,
+                "a discovered standalone install must not fall back to an unrelated default"
+            );
+        }
+
+        #[test]
+        fn unrelated_standalone_does_not_suppress_verified_package_route() {
+            let dir = super::lifecycle_fixture_dir();
+            let npm_global = dir.path().join("npm-global");
+            let package = npm_global
+                .join("node_modules")
+                .join("@openai")
+                .join("codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+            let codex = npm_global.join("codex.cmd");
+            let npm = npm_global.join("npm.cmd");
+            std::fs::write(&codex, "@echo off\r\n").unwrap();
+            std::fs::write(&npm, "@echo off\r\necho %~dp0node_modules\r\n").unwrap();
+
+            let other_home = dir.path().join("other-codex-home");
+            let standalone_executable = other_home
+                .join("packages")
+                .join("standalone")
+                .join("releases")
+                .join("rust-v0.144.4")
+                .join("bin")
+                .join("codex.exe");
+            std::fs::create_dir_all(standalone_executable.parent().unwrap()).unwrap();
+            std::fs::write(&standalone_executable, "synthetic").unwrap();
+            let protected_target = dir.path().join("linked-codex-home");
+            std::fs::create_dir(&protected_target).unwrap();
+            let installs = vec![
+                ToolInstallation {
+                    path: codex.display().to_string(),
+                    version: Some("0.145.0".to_string()),
+                    runnable: true,
+                    error: None,
+                    source: "npm".to_string(),
+                    is_path_default: true,
+                    real: std::fs::canonicalize(&codex).unwrap(),
+                },
+                ToolInstallation {
+                    path: standalone_executable.display().to_string(),
+                    version: Some("0.144.4".to_string()),
+                    runnable: true,
+                    error: None,
+                    source: "system".to_string(),
+                    is_path_default: false,
+                    real: std::fs::canonicalize(&standalone_executable).unwrap(),
+                },
+            ];
+
+            let plan = protected_link_update_plan("codex", &installs, &protected_target)
+                .expect("unrelated standalone must not suppress the verified npm route");
+            assert_eq!(plan.reason, "linked_config_package_manager_only");
+            assert!(plan.command.contains("npm.cmd i -g @openai/codex@latest"));
+            assert!(plan
+                .snapshots
+                .iter()
+                .any(|snapshot| snapshot.ownership_probe.is_some()));
+        }
+
+        #[test]
+        fn codex_standalone_rejects_lookalike_release_paths() {
+            for path in [
+                PathBuf::from(r"C:\home\packages\standalone\current\bin\codex.exe"),
+                PathBuf::from(r"C:\home\packages\standalone\releases\v1\other\codex.exe"),
+                PathBuf::from(r"C:\home\packages\other\releases\v1\bin\codex.exe"),
+                PathBuf::from(r"C:\home\packages\standalone\releases\v1\bin\other.exe"),
+            ] {
+                assert_eq!(codex_standalone_home_from_real(&path), None, "{path:?}");
+            }
+            assert_eq!(
+                codex_standalone_home_from_real(Path::new(
+                    r"C:\home\packages\standalone\releases\v1\codex.exe"
+                )),
+                Some(PathBuf::from(r"C:\home")),
+                "the legacy standalone layout remains supported"
+            );
         }
 
         #[test]
@@ -3854,9 +8476,9 @@ mod tests {
             let (_dir, sub, bin_path) = setup_sibling("pnpm", "codex.cmd", &["pnpm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let pnpm_full = format!("{}\\pnpm.cmd", sub.to_string_lossy());
+            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
             let expected = format!(
-                "{} update || call {} add -g @openai/codex@latest",
-                expect_quoted_path(&bin_path),
+                "{} add -g @openai/codex@latest",
                 expect_quoted_path(&pnpm_full)
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
@@ -3882,26 +8504,599 @@ mod tests {
         }
 
         #[test]
+        fn protected_link_opencode_requires_verified_npm_global_root() {
+            let dir = tempfile::tempdir().unwrap();
+            let npm_global = dir.path().join("npm-global");
+            let node = dir.path().join("nodejs");
+            std::fs::create_dir_all(npm_global.join("node_modules").join("opencode-ai")).unwrap();
+            std::fs::create_dir_all(&node).unwrap();
+            let opencode = npm_global.join("opencode.cmd");
+            let npm = node.join("npm.cmd");
+            std::fs::write(&opencode, "@echo off\r\n").unwrap();
+            std::fs::write(
+                npm_global
+                    .join("node_modules")
+                    .join("opencode-ai")
+                    .join("package.json"),
+                r#"{"name":"opencode-ai"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\necho {}\r\n",
+                    npm_global.join("node_modules").display()
+                ),
+            )
+            .unwrap();
+
+            let command = protected_link_package_manager_command_from_candidates(
+                "opencode",
+                &opencode.to_string_lossy(),
+                vec![npm],
+                None,
+            )
+            .expect("matching npm global root should authorize protected-link update");
+            assert!(command.contains("opencode-ai@latest"));
+            assert!(!command.contains("opencode upgrade"));
+        }
+
+        #[test]
+        fn protected_link_codex_accepts_verified_external_package_junction() {
+            let fixture = super::lifecycle_fixture_dir();
+            let npm_global = fixture.path().join("npm-global");
+            let package_scope = npm_global.join("node_modules").join("@openai");
+            let package_target = fixture.path().join("external-codex-package");
+            let package_entry = package_scope.join("codex");
+            let node = fixture.path().join("nodejs");
+            let protected_config_target = fixture.path().join("codex-home");
+            std::fs::create_dir_all(&package_scope).unwrap();
+            std::fs::create_dir_all(&package_target).unwrap();
+            std::fs::create_dir_all(&node).unwrap();
+            std::fs::create_dir_all(&protected_config_target).unwrap();
+            std::fs::write(
+                package_target.join("package.json"),
+                r#"{"name":"@openai/codex"}"#,
+            )
+            .unwrap();
+            let status = std::process::Command::new(
+                windows_cmd_path().expect("locate Windows command processor"),
+            )
+            .args(["/C", "mklink", "/J"])
+            .arg(&package_entry)
+            .arg(&package_target)
+            .status()
+            .expect("create synthetic package Junction");
+            assert!(status.success());
+
+            let codex = npm_global.join("codex.cmd");
+            let npm = node.join("npm.cmd");
+            std::fs::write(&codex, "@echo off\r\n").unwrap();
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\necho {}\r\n",
+                    npm_global.join("node_modules").display()
+                ),
+            )
+            .unwrap();
+
+            let plan = protected_link_package_manager_plan_from_candidates(
+                "codex",
+                &codex.to_string_lossy(),
+                vec![npm.clone()],
+                Some(&protected_config_target),
+            )
+            .expect("a verified npm-owned package Junction should allow Codex update");
+            assert!(
+                plan.package_junction_restore.is_some(),
+                "verified Codex package Junction must retain a restoration plan"
+            );
+            let package_snapshot = plan
+                .snapshots
+                .into_iter()
+                .find(|snapshot| snapshot.ownership_probe.is_some())
+                .expect("retain npm package ownership evidence");
+            verify_config_link_snapshot(&package_snapshot)
+                .expect("unchanged package Junction must verify");
+            assert!(plan.command.contains("@openai/codex@latest"));
+            assert!(plan.command.contains("nodejs"));
+
+            let alternate_global = fixture.path().join("alternate-npm-global");
+            let alternate_package = alternate_global
+                .join("node_modules")
+                .join("@openai")
+                .join("codex");
+            std::fs::create_dir_all(&alternate_package).unwrap();
+            std::fs::write(
+                alternate_package.join("package.json"),
+                r#"{"name":"@openai/codex"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\necho {}\r\n",
+                    alternate_global.join("node_modules").display()
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                verify_config_link_snapshot(&package_snapshot),
+                Err("link_changed".to_string()),
+                "a changed npm global-root report after planning must be rejected"
+            );
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\necho {}\r\n",
+                    npm_global.join("node_modules").display()
+                ),
+            )
+            .unwrap();
+            verify_config_link_snapshot(&package_snapshot)
+                .expect("restoring the planned npm owner should verify");
+
+            let package_child = package_target.join("protected-child");
+            std::fs::create_dir_all(&package_child).unwrap();
+            for protected_target in [
+                package_target.as_path(),
+                package_target.parent().expect("package target parent"),
+                package_child.as_path(),
+            ] {
+                assert_eq!(
+                    protected_link_package_manager_command_from_candidates(
+                        "codex",
+                        &codex.to_string_lossy(),
+                        vec![node.join("npm.cmd")],
+                        Some(protected_target),
+                    ),
+                    None,
+                    "npm package roots must not equal, contain, or be contained by the protected target"
+                );
+            }
+
+            std::fs::remove_dir(&package_entry).expect("remove synthetic package Junction");
+            let replacement_target = fixture.path().join("replacement-codex-package");
+            std::fs::create_dir_all(&replacement_target).unwrap();
+            std::fs::write(
+                replacement_target.join("package.json"),
+                r#"{"name":"@openai/codex"}"#,
+            )
+            .unwrap();
+            let status = std::process::Command::new(
+                windows_cmd_path().expect("locate Windows command processor"),
+            )
+            .args(["/C", "mklink", "/J"])
+            .arg(&package_entry)
+            .arg(&replacement_target)
+            .status()
+            .expect("replace synthetic package Junction");
+            assert!(status.success());
+            assert_eq!(
+                verify_config_link_snapshot(&package_snapshot),
+                Err("link_changed".to_string()),
+                "a package Junction swap after preflight must be rejected"
+            );
+        }
+
+        fn write_codex_manifest(path: &Path, version: &str) {
+            std::fs::write(
+                path.join("package.json"),
+                format!(r#"{{"name":"@openai/codex","version":"{version}"}}"#),
+            )
+            .unwrap();
+        }
+
+        fn codex_restore_fixture() -> (
+            tempfile::TempDir,
+            PackageJunctionRestorePlan,
+            PathBuf,
+            ConfigLinkSnapshot,
+        ) {
+            let fixture = super::lifecycle_fixture_dir();
+            let npm_global = fixture.path().join("npm-global");
+            let package_scope = npm_global.join("node_modules").join("@openai");
+            let package_target = fixture.path().join("external-codex-package");
+            let package_entry = package_scope.join("codex");
+            let node = fixture.path().join("nodejs");
+            let config_target = fixture.path().join("codex-home");
+            let config_entry = fixture.path().join(".codex");
+            std::fs::create_dir_all(&package_scope).unwrap();
+            std::fs::create_dir_all(&package_target).unwrap();
+            std::fs::create_dir_all(&node).unwrap();
+            std::fs::create_dir_all(&config_target).unwrap();
+            write_codex_manifest(&package_target, "1.0.0");
+            std::fs::write(package_target.join("old.txt"), "old").unwrap();
+            junction::create(&package_target, &package_entry).unwrap();
+            junction::create(&config_target, &config_entry).unwrap();
+            let config_snapshot = snapshot_config_path(&config_entry).unwrap().unwrap();
+
+            let codex = npm_global.join("codex.cmd");
+            let npm = node.join("npm.cmd");
+            std::fs::write(&codex, "@echo off\r\n").unwrap();
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\necho {}\r\n",
+                    npm_global.join("node_modules").display()
+                ),
+            )
+            .unwrap();
+            let package_plan = protected_link_package_manager_plan_from_candidates(
+                "codex",
+                &codex.to_string_lossy(),
+                vec![npm],
+                Some(&config_target),
+            )
+            .expect("verified npm Codex Junction should produce an update plan");
+            let restore = package_plan
+                .package_junction_restore
+                .expect("verified npm Codex Junction should retain its target");
+            (fixture, restore, config_entry, config_snapshot)
+        }
+
+        fn simulate_npm_replacing_package_junction(
+            plan: &PackageJunctionRestorePlan,
+            package_name: &str,
+        ) {
+            let metadata = std::fs::symlink_metadata(&plan.package_entry).unwrap();
+            let identity = config_link_entry_identity(&plan.package_entry, &metadata).unwrap();
+            delete_verified_junction(&plan.package_entry, &identity).unwrap();
+            std::fs::create_dir(&plan.package_entry).unwrap();
+            std::fs::write(
+                plan.package_entry.join("package.json"),
+                format!(r#"{{"name":"{package_name}","version":"2.0.0"}}"#),
+            )
+            .unwrap();
+            std::fs::write(plan.package_entry.join("new.txt"), "new").unwrap();
+        }
+
+        fn assert_no_restore_artifacts(plan: &PackageJunctionRestorePlan) {
+            for parent in [
+                plan.package_entry.parent().unwrap(),
+                plan.target.parent().unwrap(),
+            ] {
+                let artifacts = std::fs::read_dir(parent)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .filter(|name| name.starts_with(".ai-switch-codex-"))
+                    .collect::<Vec<_>>();
+                assert!(
+                    artifacts.is_empty(),
+                    "temporary restoration artifacts remained in {}: {artifacts:?}",
+                    parent.display()
+                );
+            }
+        }
+
+        #[test]
+        fn codex_restore_planner_requires_an_actual_codex_junction() {
+            let fixture = super::lifecycle_fixture_dir();
+            let package_parent = fixture.path().join("npm-global/node_modules/@openai");
+            let package_entry = package_parent.join("codex");
+            let target = fixture.path().join("codex-target");
+            std::fs::create_dir_all(&package_entry).unwrap();
+            std::fs::create_dir_all(&target).unwrap();
+            write_codex_manifest(&package_entry, "1.0.0");
+            write_codex_manifest(&target, "1.0.0");
+
+            let normal_snapshot = snapshot_config_path(&package_entry).unwrap().unwrap();
+            assert!(package_junction_restore_plan(
+                "codex",
+                &package_entry,
+                &normal_snapshot,
+                "@openai/codex"
+            )
+            .is_none());
+
+            std::fs::remove_dir_all(&package_entry).unwrap();
+            junction::create(&target, &package_entry).unwrap();
+            let junction_snapshot = snapshot_config_path(&package_entry).unwrap().unwrap();
+            assert!(package_junction_restore_plan(
+                "codex",
+                &package_entry,
+                &junction_snapshot,
+                "@openai/codex"
+            )
+            .is_some());
+            assert!(package_junction_restore_plan(
+                "opencode",
+                &package_entry,
+                &junction_snapshot,
+                "@openai/codex"
+            )
+            .is_none());
+        }
+
+        #[test]
+        fn codex_package_cleanup_rejects_child_junction_without_following_it() {
+            let fixture = super::lifecycle_fixture_dir();
+            let cleanup_root = fixture.path().join("cleanup-root");
+            let external_target = fixture.path().join("external-target");
+            let child_junction = cleanup_root.join("linked-child");
+            std::fs::create_dir_all(&cleanup_root).unwrap();
+            std::fs::create_dir_all(&external_target).unwrap();
+            let sentinel = external_target.join("keep.txt");
+            std::fs::write(&sentinel, "keep").unwrap();
+            junction::create(&external_target, &child_junction).unwrap();
+            let metadata = std::fs::symlink_metadata(&cleanup_root).unwrap();
+            let identity = config_link_entry_identity(&cleanup_root, &metadata).unwrap();
+
+            assert_eq!(
+                remove_verified_normal_tree(&cleanup_root, &identity),
+                Err("package_junction_restore_failed:cleanup_reparse".to_string())
+            );
+            assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
+            assert!(junction::exists(&child_junction).unwrap());
+
+            let junction_metadata = std::fs::symlink_metadata(&child_junction).unwrap();
+            let junction_identity =
+                config_link_entry_identity(&child_junction, &junction_metadata).unwrap();
+            delete_verified_junction(&child_junction, &junction_identity).unwrap();
+            std::fs::remove_dir(&cleanup_root).unwrap();
+        }
+
+        #[test]
+        fn codex_package_junction_preparation_failures_clean_artifacts() {
+            for failpoint in [
+                PackageJunctionRestoreFailpoint::AfterStaging,
+                PackageJunctionRestoreFailpoint::AfterTemporaryJunction,
+            ] {
+                let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+                simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+
+                assert!(restore_package_junction_with_failpoint(&plan, Some(failpoint)).is_err());
+                assert_eq!(
+                    package_manifest_identity(&plan.package_entry, "@openai/codex")
+                        .unwrap()
+                        .version,
+                    "2.0.0"
+                );
+                assert_eq!(
+                    package_manifest_identity(&plan.target, "@openai/codex")
+                        .unwrap()
+                        .version,
+                    "1.0.0"
+                );
+                assert_no_restore_artifacts(&plan);
+                verify_config_link_snapshot(&config_snapshot)
+                    .expect("configuration Junction must remain unchanged");
+            }
+        }
+
+        #[test]
+        fn codex_package_junction_restore_moves_updated_package_to_original_target() {
+            let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+            simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+
+            let report = restore_package_junction(&plan).expect("restore package Junction");
+            assert_eq!(report.tool, "codex");
+            assert!(junction::exists(&plan.package_entry).unwrap());
+            assert!(windows_paths_equal(
+                &std::fs::canonicalize(&plan.package_entry).unwrap(),
+                &plan.target
+            ));
+            assert_eq!(
+                package_manifest_identity(&plan.target, "@openai/codex")
+                    .unwrap()
+                    .version,
+                "2.0.0"
+            );
+            assert_eq!(
+                std::fs::read_to_string(plan.target.join("new.txt")).unwrap(),
+                "new"
+            );
+            assert!(!plan.target.join("old.txt").exists());
+            assert_no_restore_artifacts(&plan);
+            verify_config_link_snapshot(&config_snapshot)
+                .expect("configuration Junction must remain unchanged");
+        }
+
+        #[test]
+        fn codex_package_junction_restore_is_noop_when_npm_preserves_it() {
+            let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+
+            restore_package_junction(&plan).expect("preserved Junction should be accepted");
+            assert!(junction::exists(&plan.package_entry).unwrap());
+            assert_eq!(
+                package_manifest_identity(&plan.target, "@openai/codex")
+                    .unwrap()
+                    .version,
+                "1.0.0"
+            );
+            verify_config_link_snapshot(&config_snapshot)
+                .expect("configuration Junction must remain unchanged");
+        }
+
+        #[test]
+        fn codex_package_junction_restore_rejects_wrong_package_before_mutation() {
+            let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+            simulate_npm_replacing_package_junction(&plan, "not-codex");
+
+            assert!(restore_package_junction(&plan).is_err());
+            assert!(!lifecycle_metadata_is_link(
+                &std::fs::symlink_metadata(&plan.package_entry).unwrap()
+            ));
+            assert_eq!(
+                package_manifest_identity(&plan.target, "@openai/codex")
+                    .unwrap()
+                    .version,
+                "1.0.0"
+            );
+            verify_config_link_snapshot(&config_snapshot)
+                .expect("configuration Junction must remain unchanged");
+        }
+
+        #[test]
+        fn codex_package_junction_restore_rejects_target_and_parent_swaps() {
+            {
+                let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+                simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+                let displaced_target = plan.target.with_extension("displaced");
+                std::fs::rename(&plan.target, &displaced_target).unwrap();
+                std::fs::create_dir(&plan.target).unwrap();
+                write_codex_manifest(&plan.target, "1.0.0");
+
+                assert!(restore_package_junction(&plan).is_err());
+                assert!(!lifecycle_metadata_is_link(
+                    &std::fs::symlink_metadata(&plan.package_entry).unwrap()
+                ));
+                verify_config_link_snapshot(&config_snapshot)
+                    .expect("configuration Junction must remain unchanged");
+            }
+
+            {
+                let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+                simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+                let package_parent = plan.package_entry.parent().unwrap();
+                let displaced_parent = package_parent.with_extension("displaced");
+                std::fs::rename(package_parent, &displaced_parent).unwrap();
+                std::fs::create_dir(package_parent).unwrap();
+                std::fs::create_dir(&plan.package_entry).unwrap();
+                write_codex_manifest(&plan.package_entry, "2.0.0");
+
+                assert!(restore_package_junction(&plan).is_err());
+                assert!(!lifecycle_metadata_is_link(
+                    &std::fs::symlink_metadata(&plan.package_entry).unwrap()
+                ));
+                verify_config_link_snapshot(&config_snapshot)
+                    .expect("configuration Junction must remain unchanged");
+            }
+        }
+
+        #[test]
+        fn codex_package_junction_restore_rejects_source_reparse_point() {
+            let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+            simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+            let child_target = plan.package_entry.parent().unwrap().join("child-target");
+            std::fs::create_dir(&child_target).unwrap();
+            junction::create(&child_target, plan.package_entry.join("linked-child")).unwrap();
+
+            let error = restore_package_junction(&plan).unwrap_err();
+            assert!(error.contains("reparse"));
+            assert!(!lifecycle_metadata_is_link(
+                &std::fs::symlink_metadata(&plan.package_entry).unwrap()
+            ));
+            assert_eq!(
+                package_manifest_identity(&plan.target, "@openai/codex")
+                    .unwrap()
+                    .version,
+                "1.0.0"
+            );
+            assert_no_restore_artifacts(&plan);
+            verify_config_link_snapshot(&config_snapshot)
+                .expect("configuration Junction must remain unchanged");
+        }
+
+        #[test]
+        fn codex_package_junction_restore_rolls_back_each_activation_boundary() {
+            for failpoint in [
+                PackageJunctionRestoreFailpoint::AfterTargetActivation,
+                PackageJunctionRestoreFailpoint::AfterSourceBackup,
+                PackageJunctionRestoreFailpoint::BeforeJunctionActivation,
+            ] {
+                let (_fixture, plan, _config_entry, config_snapshot) = codex_restore_fixture();
+                simulate_npm_replacing_package_junction(&plan, "@openai/codex");
+
+                assert!(restore_package_junction_with_failpoint(&plan, Some(failpoint)).is_err());
+                assert!(!lifecycle_metadata_is_link(
+                    &std::fs::symlink_metadata(&plan.package_entry).unwrap()
+                ));
+                assert_eq!(
+                    package_manifest_identity(&plan.package_entry, "@openai/codex")
+                        .unwrap()
+                        .version,
+                    "2.0.0"
+                );
+                assert_eq!(
+                    package_manifest_identity(&plan.target, "@openai/codex")
+                        .unwrap()
+                        .version,
+                    "1.0.0"
+                );
+                assert_no_restore_artifacts(&plan);
+                verify_config_link_snapshot(&config_snapshot)
+                    .expect("configuration Junction must remain unchanged");
+            }
+        }
+
+        #[test]
         fn npm_windows_default_branch() {
             // 任意 system 类路径(不命中 volta/pnpm)→ 兜底 sibling npm.cmd 锚定。
             // 模拟 nvm-windows 的实际形态:`<NVM_HOME>\v22.0.0\codex.cmd`。
             let (_dir, sub, bin_path) = setup_sibling("v22.0.0", "codex.cmd", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
+            // codex 自 5092fe51 起不在 prefers_official_update：直接锚定包管理器，无 `codex update ||` 前缀。
             let expected = format!(
-                "{} update || call {} i -g @openai/codex@latest",
-                expect_quoted_path(&bin_path),
+                "{} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
         }
 
         #[test]
-        fn windows_no_sibling_uses_cli_update_without_package_fallback() {
-            // sibling npm.cmd 不存在(纯独立二进制)时,仍可锚定到 CLI 自身跑官方 update。
-            // 只是没有包管理器 fallback。
+        fn windows_codex_without_a_package_manager_has_no_update_command() {
+            // Codex self-update can report success while leaving a broken optional
+            // platform dependency in place. Without a sibling package manager,
+            // fail closed instead of invoking `codex update`.
             let (_dir, _sub, bin_path) = setup_sibling("", "codex.cmd", &[]);
-            let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
+            assert_eq!(
+                anchored_command_from_paths("codex", &bin_path, &bin_path),
+                None
+            );
+        }
+
+        #[test]
+        fn grok_windows_anchors_to_sibling_npm() {
+            let (_dir, sub, bin_path) = setup_sibling("v22.0.0", "grok.cmd", &["npm.cmd"]);
+            let cmd = anchored_command_from_paths("grok", &bin_path, &bin_path);
+            let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
+            let expected = format!(
+                "{} i -g @xai-official/grok@latest",
+                expect_quoted_path(&npm_full)
+            );
+            assert_eq!(cmd.as_deref(), Some(expected.as_str()));
+        }
+
+        #[test]
+        fn grok_native_windows_uses_self_update() {
+            let (_dir, _sub, bin_path) = setup_sibling(".grok/bin", "grok.exe", &["npm.cmd"]);
+            let cmd = anchored_command_from_paths("grok", &bin_path, &bin_path);
+            let expected = format!("{} update", expect_quoted_path(&bin_path));
+            assert_eq!(cmd.as_deref(), Some(expected.as_str()));
+        }
+
+        #[test]
+        fn grok_windows_install_prefers_powershell_with_npm_fallback() {
+            let install = static_fallback_command_for("grok", ToolLifecycleAction::Install);
+            let native = grok_install_windows_command();
+            assert!(
+                install.starts_with(&native),
+                "native installer first: {install}"
+            );
+            assert!(
+                install.ends_with("|| call npm i -g @xai-official/grok@latest"),
+                "npm fallback should remain available: {install}"
+            );
+            let expected_encoded = powershell_encoded_command(GROK_INSTALL_WINDOWS_SCRIPT);
+            assert_eq!(
+                native
+                    .split_once("-EncodedCommand ")
+                    .map(|(_, encoded)| encoded),
+                Some(expected_encoded.as_str())
+            );
+        }
+
+        #[test]
+        fn windows_no_sibling_uses_cli_update_without_package_fallback() {
+            // sibling 包管理器不存在(纯独立二进制)时,仍可锚定到 CLI 自身跑官方 update。
+            // 只是没有包管理器 fallback。用 claude —— codex 自 5092fe51 起一律走 npm 锚定,
+            // 已不再有官方 self-update 分支,故改用仍在 prefers_official_update 的 claude 覆盖此路径。
+            let (_dir, _sub, bin_path) = setup_sibling("", "claude.cmd", &[]);
+            let cmd = anchored_command_from_paths("claude", &bin_path, &bin_path);
             let expected = format!("{} update", expect_quoted_path(&bin_path));
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
         }
@@ -3977,9 +9172,9 @@ mod tests {
             let (_dir, sub, bin_path) = setup_sibling("Program Files", "codex.cmd", &["npm.cmd"]);
             let cmd = anchored_command_from_paths("codex", &bin_path, &bin_path);
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
+            // codex 走 npm 锚定(5092fe51),含空格的 npm 全路径仍必须被双引号包裹。
             let expected = format!(
-                "{} update || call {} i -g @openai/codex@latest",
-                expect_quoted_path(&bin_path),
+                "{} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
             );
             assert_eq!(cmd.as_deref(), Some(expected.as_str()));
@@ -4001,9 +9196,10 @@ mod tests {
             // 含空格的环境**(否则 sub 本身含空格 + 子目录 `path%foo%` 触发 4 倍 `%` 转义
             // 会让 expected 漏引号、假失败)。
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
+            // codex 走 npm 锚定(5092fe51)：batch 行 = `call <npm 全路径> i -g ...`，
+            // 含字面 `%` 的 npm 路径仍须 4 倍转义。
             let expected = format!(
-                "call {} update || call {} i -g @openai/codex@latest",
-                expect_quoted_path(&bin_path),
+                "call {} i -g @openai/codex@latest",
                 expect_quoted_path(&npm_full)
             );
             assert_eq!(batch_line, expected);
@@ -4214,6 +9410,15 @@ mod tests {
             let codex =
                 wsl_tool_action_shell_command("codex", ToolLifecycleAction::Install).unwrap();
             assert_eq!(codex, "npm i -g @openai/codex@latest");
+
+            let grok = wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
+            assert!(
+                grok.starts_with(
+                    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh "
+                ) && grok.contains(" || npm i -g @xai-official/grok@latest"),
+                "WSL grok install should prefer native POSIX installer with npm fallback: {grok}"
+            );
+            assert!(!grok.contains("| bash"));
         }
 
         #[test]
@@ -4331,23 +9536,27 @@ mod tests {
         }
 
         #[test]
-        fn gemini_homebrew_formula_uses_brew_upgrade() {
-            // /opt/homebrew/bin/gemini → Cellar/gemini-cli/...:是 brew formula 而非 npm 全局包,
-            // 且 formula 名(gemini-cli) ≠ npm 包名(@google/gemini-cli)。
-            // **brew 与 formula 入口同目录**,用 `<dir>/brew` 绝对路径调用,避免 GUI
-            // 非登录 `bash -c` 时 PATH 没有 /opt/homebrew/bin 导致 `brew: not found`。
+        fn grok_native_installer_uses_self_update() {
+            // ~/.grok/bin/grok is a launcher symlink into ~/.grok/downloads.
+            // Updating it through npm would create or mutate a different install.
             let cmd = anchored_command_from_paths(
-                "gemini",
-                "/opt/homebrew/bin/gemini",
-                "/opt/homebrew/Cellar/gemini-cli/0.13.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js",
+                "grok",
+                "/Users/me/.grok/bin/grok",
+                "/Users/me/.grok/downloads/grok-macos-aarch64",
             );
-            assert_eq!(
-                cmd.as_deref(),
-                Some("/opt/homebrew/bin/brew upgrade gemini-cli")
-            );
+            assert_eq!(cmd.as_deref(), Some("/Users/me/.grok/bin/grok update"));
         }
 
         #[test]
+        fn grok_custom_bin_dir_is_native_when_target_is_official_download() {
+            let cmd = anchored_command_from_paths(
+                "grok",
+                "/Users/me/bin/grok",
+                "/Users/me/.grok/downloads/grok-macos-aarch64",
+            );
+            assert_eq!(cmd.as_deref(), Some("/Users/me/bin/grok update"));
+        }
+
         fn codex_homebrew_formula_uses_brew_not_self_update() {
             // Homebrew formula 归 brew 管理;即使 Codex 有 self-update,也不先改动
             // Cellar 内的安装内容。
@@ -4360,16 +9569,16 @@ mod tests {
         }
 
         #[test]
-        fn gemini_nvm_anchors_to_npm_without_cli_update() {
+        fn grok_nvm_anchors_to_npm_without_cli_update() {
             let cmd = anchored_command_from_paths(
-                "gemini",
-                "/Users/me/.nvm/versions/node/v22.14.0/bin/gemini",
-                "/Users/me/.nvm/versions/node/v22.14.0/lib/node_modules/@google/gemini-cli/dist/index.js",
+                "grok",
+                "/Users/me/.nvm/versions/node/v22.14.0/bin/grok",
+                "/Users/me/.nvm/versions/node/v22.14.0/lib/node_modules/@xai-official/grok/bin/grok",
             );
             assert_eq!(
                 cmd.as_deref(),
                 Some(
-                    "/Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @google/gemini-cli@latest"
+                    "PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @xai-official/grok@latest"
                 )
             );
         }
@@ -4386,7 +9595,7 @@ mod tests {
             );
             assert_eq!(
                 cmd.as_deref(),
-                Some("/Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
+                Some("PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
             );
         }
 
@@ -4401,7 +9610,7 @@ mod tests {
             );
             assert_eq!(
                 cmd.as_deref(),
-                Some("/opt/homebrew/bin/openclaw update --yes || /opt/homebrew/bin/npm i -g openclaw@latest")
+                Some("/opt/homebrew/bin/openclaw update --yes || PATH='/opt/homebrew/bin':\"$PATH\" /opt/homebrew/bin/npm i -g openclaw@latest")
             );
         }
 
@@ -4466,7 +9675,7 @@ mod tests {
 
         #[test]
         fn bun_path_with_space_is_quoted() {
-            // bun 分支与 volta 共享 sibling_bin + quote_path_if_spaced,
+            // bun 分支与 volta 共享 sibling_bin + quote_path_for_shell,
             // 这条用例锁住 `bun add -g` 命令头部的引号包裹形态。
             let cmd = anchored_command_from_paths(
                 "opencode",
@@ -4528,8 +9737,26 @@ mod tests {
             assert_eq!(
                 cmd.as_deref(),
                 Some(
-                    "/Users/me/.local/share/fnm_multishells/12345_abc/bin/npm i -g @openai/codex@latest"
+                    "PATH='/Users/me/.local/share/fnm_multishells/12345_abc/bin':\"$PATH\" /Users/me/.local/share/fnm_multishells/12345_abc/bin/npm i -g @openai/codex@latest"
                 )
+            );
+        }
+
+        #[test]
+        fn shell_metacharacters_in_executable_paths_are_quoted() {
+            let path = "/Users/me/evil;touch/.nvm/versions/node/v22/bin/codex";
+            let command = quote_path_for_shell(path);
+            assert_eq!(
+                command,
+                "'/Users/me/evil;touch/.nvm/versions/node/v22/bin/codex'"
+            );
+        }
+
+        #[test]
+        fn shell_single_quotes_in_executable_paths_are_escaped() {
+            assert_eq!(
+                quote_path_for_shell("/Users/o'connor/.nvm/bin/npm"),
+                "'/Users/o'\"'\"'connor/.nvm/bin/npm'"
             );
         }
 
@@ -4542,7 +9769,62 @@ mod tests {
             );
             assert_eq!(
                 cmd.as_deref(),
-                Some("'/Users/my name/.nvm/versions/node/v22/bin/npm' i -g @openai/codex@latest")
+                Some("PATH='/Users/my name/.nvm/versions/node/v22/bin':\"$PATH\" '/Users/my name/.nvm/versions/node/v22/bin/npm' i -g @openai/codex@latest")
+            );
+        }
+
+        #[test]
+        fn npm_anchor_supplies_sibling_node_to_env_shebang() {
+            use std::os::unix::fs::PermissionsExt;
+            use std::process::Command;
+
+            let temp = tempfile::tempdir().expect("temp dir should be created");
+            let bin = temp.path().join("home dir/.nvm/versions/node/v22.14.0/bin");
+            std::fs::create_dir_all(&bin).expect("node bin should be created");
+
+            let marker = temp.path().join("sibling-node-used");
+            let node = bin.join("node");
+            let npm = bin.join("npm");
+            std::fs::write(
+                &node,
+                format!(
+                    "#!/bin/sh\nprintf sibling-node > {}\n",
+                    shell_single_quote(&marker.to_string_lossy())
+                ),
+            )
+            .expect("fake node should be written");
+            std::fs::write(&npm, "#!/usr/bin/env node\n").expect("fake npm should be written");
+            for executable in [&node, &npm] {
+                let mut permissions = std::fs::metadata(executable)
+                    .expect("fake executable metadata should exist")
+                    .permissions();
+                permissions.set_mode(0o755);
+                std::fs::set_permissions(executable, permissions)
+                    .expect("fake executable should be executable");
+            }
+
+            let codex = bin.join("codex").to_string_lossy().into_owned();
+            let real = temp
+                .path()
+                .join("home dir/.nvm/versions/node/v22.14.0/lib/node_modules/@openai/codex/bin/codex.js")
+                .to_string_lossy()
+                .into_owned();
+            let command = anchored_command_from_paths("codex", &codex, &real)
+                .expect("nvm codex should produce an anchored npm command");
+            let output = Command::new("/bin/bash")
+                .args(["-c", &command])
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .expect("anchored npm command should start");
+
+            assert!(
+                output.status.success(),
+                "anchored npm command failed: {}",
+                decode_command_output(&output.stderr)
+            );
+            assert_eq!(
+                std::fs::read_to_string(marker).expect("sibling node should leave a marker"),
+                "sibling-node"
             );
         }
 
@@ -4565,22 +9847,21 @@ mod tests {
         fn brew_path_with_space_is_quoted() {
             // brew 分支用 `<bin_path 同目录>/brew`,目录含空格时同样要引号包裹。
             let cmd = anchored_command_from_paths(
-                "gemini",
-                "/opt/my brew/bin/gemini",
-                "/opt/my brew/Cellar/gemini-cli/0.13.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js",
+                "codex",
+                "/opt/my brew/bin/codex",
+                "/opt/my brew/Cellar/codex/1.2.3/bin/codex",
             );
             assert_eq!(
                 cmd.as_deref(),
-                Some("'/opt/my brew/bin/brew' upgrade gemini-cli")
+                Some("'/opt/my brew/bin/brew' upgrade codex")
             );
         }
 
         #[test]
         fn brew_formula_extraction() {
             assert_eq!(
-                brew_formula_from_path("/opt/homebrew/Cellar/gemini-cli/0.13.0/bin/gemini")
-                    .as_deref(),
-                Some("gemini-cli")
+                brew_formula_from_path("/opt/homebrew/Cellar/codex/1.2.3/bin/codex").as_deref(),
+                Some("codex")
             );
             // node 全局包不在 Cellar 下 → 不是 formula。
             assert_eq!(
@@ -4649,7 +9930,7 @@ mod tests {
             broken.runnable = false;
             assert_eq!(
                 installs_anchored_command("codex", &[broken]).as_deref(),
-                Some("/Users/me/.nvm/versions/node/v22.14.0/bin/npm uninstall -g @openai/codex || true; /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
+                Some("PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm uninstall -g @openai/codex || true; PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
             );
         }
 
@@ -4661,7 +9942,7 @@ mod tests {
             let cmd = installs_anchored_command("codex", &[healthy]);
             assert_eq!(
                 cmd.as_deref(),
-                Some("/Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
+                Some("PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
             );
             assert!(!cmd.unwrap().contains("uninstall"));
         }
@@ -4816,12 +10097,24 @@ mod tests {
         }
 
         #[test]
-        fn gemini_install_keeps_static_npm() {
-            // Google 文档同时支持 brew/npm,但本表保持与 update fallback 一致的 npm。
-            // 用户若已装 brew gemini-cli,update 路径的锚定会识别 formula → brew upgrade,
-            // 所以 install 端不强行替用户决策"用 brew 还是 npm"。
-            let cmd = install_command_for("gemini");
-            assert_eq!(cmd, "npm i -g @google/gemini-cli@latest");
+        fn grok_install_prefers_native_with_npm_fallback() {
+            let cmd = install_command_for("grok");
+            assert!(
+                cmd.contains("https://x.ai/cli/install.sh"),
+                "should include official installer URL: {cmd}"
+            );
+            assert!(
+                cmd.contains("@xai-official/grok@latest"),
+                "should keep npm package as fallback: {cmd}"
+            );
+            let parts: Vec<&str> = cmd.split("||").collect();
+            assert_eq!(parts.len(), 2, "should be a two-step short-circuit chain");
+            assert!(parts[0].contains("install.sh"), "native first: {cmd}");
+            assert!(
+                !parts[0].contains('|'),
+                "native installer should avoid pipe: {cmd}"
+            );
+            assert!(parts[1].contains("npm i -g"), "npm second: {cmd}");
         }
 
         #[test]
@@ -4842,10 +10135,10 @@ mod tests {
             );
             assert!(!static_fallback_command("codex").contains("codex update"));
             assert_eq!(
-                static_fallback_command("gemini"),
-                "npm i -g @google/gemini-cli@latest"
+                static_fallback_command("grok"),
+                "npm i -g @xai-official/grok@latest"
             );
-            assert!(!static_fallback_command("gemini").contains("gemini update"));
+            assert!(!static_fallback_command("grok").contains("grok update"));
             assert_eq!(
                 static_fallback_command("opencode"),
                 "opencode upgrade || npm i -g opencode-ai@latest"
@@ -4986,6 +10279,27 @@ mod tests {
             .filter(|path| path.as_path() == Path::new("/home/tester/.bun/bin"))
             .count();
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn grok_extra_search_paths_prefers_override_then_default_native_dir() {
+        let home = PathBuf::from("/home/tester");
+        let paths =
+            grok_extra_search_paths(&home, Some(std::ffi::OsString::from("/custom/grok/bin")));
+
+        assert_eq!(paths[0], PathBuf::from("/custom/grok/bin"));
+        assert_eq!(paths[1], PathBuf::from("/home/tester/.grok/bin"));
+    }
+
+    #[test]
+    fn grok_extra_search_paths_deduplicates_default_override() {
+        let home = PathBuf::from("/home/tester");
+        let paths = grok_extra_search_paths(
+            &home,
+            Some(std::ffi::OsString::from("/home/tester/.grok/bin")),
+        );
+
+        assert_eq!(paths, vec![PathBuf::from("/home/tester/.grok/bin")]);
     }
 
     #[test]

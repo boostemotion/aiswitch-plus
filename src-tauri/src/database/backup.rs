@@ -3,25 +3,44 @@
 //! 提供 SQL 导出/导入和二进制快照备份功能。
 
 use super::{lock_conn, Database};
-use crate::config::get_app_config_dir;
+use crate::config::{get_app_config_dir, get_app_database_path};
 use crate::error::AppError;
 use chrono::{Local, Utc};
-use rusqlite::backup::Backup;
-use rusqlite::types::ValueRef;
-use rusqlite::Connection;
+use rusqlite::{
+    backup::Backup,
+    hooks::{AuthAction, AuthContext, Authorization},
+    types::ValueRef,
+    Connection,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-const CC_SWITCH_SQL_EXPORT_HEADER: &str = "-- CC Switch SQLite 导出";
+const CC_SWITCH_SQL_EXPORT_HEADER: &str = "-- AIswitch+ SQLite 导出";
+const LEGACY_CC_SWITCH_SQL_EXPORT_HEADER: &str = "-- CC Switch SQLite 导出";
+const MAX_SQL_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Tables whose data rows are skipped when exporting for WebDAV sync.
+/// Account metadata and ciphertext are intentionally local-only. Existing SQL
+/// backup/export/import remains configuration-only until a portable, explicitly
+/// designed account transfer protocol exists.
+const ACCOUNT_LOCAL_TABLES: &[&str] = &[
+    "account_import_sources",
+    "accounts",
+    "account_secrets",
+    "account_health_checks",
+];
+
 const SYNC_SKIP_TABLES: &[&str] = &[
     "proxy_request_logs",
     "stream_check_logs",
     "provider_health",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "accounts",
+    "account_secrets",
+    "account_import_sources",
+    "account_health_checks",
 ];
 
 /// Tables whose local data is preserved (restored from local snapshot) during WebDAV import.
@@ -31,6 +50,10 @@ const SYNC_PRESERVE_TABLES: &[&str] = &[
     "stream_check_logs",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "account_import_sources",
+    "accounts",
+    "account_secrets",
+    "account_health_checks",
 ];
 
 /// A database backup entry for the UI
@@ -46,7 +69,7 @@ impl Database {
     /// 导出为 SQLite 兼容的 SQL 文本（内存字符串，完整导出）
     pub fn export_sql_string(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
-        Self::dump_sql(&snapshot, &[])
+        Self::dump_sql(&snapshot, ACCOUNT_LOCAL_TABLES)
     }
 
     /// Export SQL for sync (WebDAV), skipping local-only tables' data
@@ -75,6 +98,14 @@ impl Database {
             )));
         }
 
+        let metadata = fs::metadata(source_path).map_err(|e| AppError::io(source_path, e))?;
+        if !metadata.is_file() || metadata.len() > MAX_SQL_IMPORT_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "SQL 导入文件必须是小于 {} MiB 的普通文件",
+                MAX_SQL_IMPORT_BYTES / (1024 * 1024)
+            )));
+        }
+
         let sql_raw = fs::read_to_string(source_path).map_err(|e| AppError::io(source_path, e))?;
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         self.import_sql_string(sql_content)
@@ -82,7 +113,7 @@ impl Database {
 
     /// 从 SQL 字符串导入，返回生成的备份 ID（若无备份则为空字符串）
     pub fn import_sql_string(&self, sql_raw: &str) -> Result<String, AppError> {
-        self.import_sql_string_inner(sql_raw, &[])
+        self.import_sql_string_inner(sql_raw, ACCOUNT_LOCAL_TABLES)
     }
 
     /// Import SQL generated for sync, then restore local-only tables from the
@@ -96,6 +127,12 @@ impl Database {
         sql_raw: &str,
         preserve_tables: &[&str],
     ) -> Result<String, AppError> {
+        if sql_raw.len() as u64 > MAX_SQL_IMPORT_BYTES {
+            return Err(AppError::InvalidInput(format!(
+                "SQL 导入内容不能超过 {} MiB",
+                MAX_SQL_IMPORT_BYTES / (1024 * 1024)
+            )));
+        }
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_cc_switch_sql_export(sql_content)?;
 
@@ -117,9 +154,7 @@ impl Database {
         let temp_conn =
             Connection::open(&temp_path).map_err(|e| AppError::Database(e.to_string()))?;
 
-        temp_conn
-            .execute_batch(sql_content)
-            .map_err(|e| AppError::Database(format!("执行 SQL 导入失败: {e}")))?;
+        Self::execute_import_sql(&temp_conn, sql_content)?;
 
         // 补齐缺失表/索引并进行基础校验
         Self::create_tables_on_conn(&temp_conn)?;
@@ -163,16 +198,73 @@ impl Database {
         Ok(snapshot)
     }
 
+    /// Executes an application-generated SQL dump with filesystem- and extension-loading
+    /// operations denied. Export headers are format markers, not trust boundaries.
+    fn execute_import_sql(conn: &Connection, sql: &str) -> Result<(), AppError> {
+        conn.authorizer(Some(Self::authorize_import_sql));
+        let result = conn.execute_batch(sql);
+        conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+        result.map_err(|e| AppError::Database(format!("执行 SQL 导入失败: {e}")))
+    }
+
+    fn authorize_import_sql(context: AuthContext<'_>) -> Authorization {
+        match context.action {
+            // SQLite authorizes `VACUUM INTO` as an attachment, so denying
+            // Attach also prevents it from writing to an arbitrary path.
+            AuthAction::Attach { .. }
+            | AuthAction::Detach { .. }
+            | AuthAction::AlterTable { .. }
+            | AuthAction::Analyze { .. }
+            | AuthAction::CreateTempIndex { .. }
+            | AuthAction::CreateTempTable { .. }
+            | AuthAction::CreateTempTrigger { .. }
+            | AuthAction::CreateTempView { .. }
+            | AuthAction::CreateTrigger { .. }
+            | AuthAction::CreateView { .. }
+            | AuthAction::CreateVtable { .. }
+            | AuthAction::DropIndex { .. }
+            | AuthAction::DropTable { .. }
+            | AuthAction::DropTempIndex { .. }
+            | AuthAction::DropTempTable { .. }
+            | AuthAction::DropTempTrigger { .. }
+            | AuthAction::DropTempView { .. }
+            | AuthAction::DropTrigger { .. }
+            | AuthAction::DropView { .. }
+            | AuthAction::DropVtable { .. }
+            | AuthAction::Reindex { .. }
+            | AuthAction::Savepoint { .. }
+            | AuthAction::Unknown { .. } => Authorization::Deny,
+            // Application-generated schemas use this built-in only for timestamp
+            // defaults. Keep the function allowlist narrow for untrusted SQL.
+            AuthAction::Function { function_name }
+                if function_name.eq_ignore_ascii_case("datetime") =>
+            {
+                Authorization::Allow
+            }
+            AuthAction::Function { .. } => Authorization::Deny,
+            AuthAction::Pragma { pragma_name, .. }
+                if pragma_name.eq_ignore_ascii_case("foreign_keys")
+                    || pragma_name.eq_ignore_ascii_case("user_version") =>
+            {
+                Authorization::Allow
+            }
+            AuthAction::Pragma { .. } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }
+    }
+
     fn validate_cc_switch_sql_export(sql: &str) -> Result<(), AppError> {
         let trimmed = sql.trim_start();
-        if trimmed.starts_with(CC_SWITCH_SQL_EXPORT_HEADER) {
+        if trimmed.starts_with(CC_SWITCH_SQL_EXPORT_HEADER)
+            || trimmed.starts_with(LEGACY_CC_SWITCH_SQL_EXPORT_HEADER)
+        {
             return Ok(());
         }
 
         Err(AppError::localized(
             "backup.sql.invalid_format",
-            "仅支持导入由 CC Switch 导出的 SQL 备份文件。",
-            "Only SQL backups exported by CC Switch are supported.",
+            "仅支持导入由 AIswitch+ 导出的 SQL 备份文件。",
+            "Only SQL backups exported by AIswitch+ are supported.",
         ))
     }
 
@@ -181,6 +273,20 @@ impl Database {
         target_conn: &Connection,
         tables: &[&str],
     ) -> Result<(), AppError> {
+        // Callers provide parent-before-child ordering. Clear in reverse so foreign
+        // keys cannot block deleting a parent that still has dependent rows.
+        for table in tables.iter().rev() {
+            if !Self::table_exists(source_conn, table)? || !Self::table_exists(target_conn, table)?
+            {
+                continue;
+            }
+            target_conn
+                .execute(&format!("DELETE FROM \"{table}\""), [])
+                .map_err(|e| AppError::Database(format!("清空表 {table} 失败: {e}")))?;
+        }
+
+        // Restore in the caller's parent-before-child order so every foreign-key
+        // reference exists before its dependent row is inserted.
         for table in tables {
             if !Self::table_exists(source_conn, table)? || !Self::table_exists(target_conn, table)?
             {
@@ -191,10 +297,6 @@ impl Database {
             if columns.is_empty() {
                 continue;
             }
-
-            target_conn
-                .execute(&format!("DELETE FROM \"{table}\""), [])
-                .map_err(|e| AppError::Database(format!("清空表 {table} 失败: {e}")))?;
 
             let placeholders = (1..=columns.len())
                 .map(|idx| format!("?{idx}"))
@@ -294,9 +396,27 @@ impl Database {
         Ok(())
     }
 
-    /// 生成一致性快照备份，返回备份文件路径（不存在主库时返回 None）
+    /// Builds a local-only account-free snapshot for every portable database backup.
+    fn snapshot_without_account_data(&self) -> Result<Connection, AppError> {
+        let snapshot = self.snapshot_to_memory()?;
+        for table in [
+            "account_health_checks",
+            "account_secrets",
+            "accounts",
+            "account_import_sources",
+        ] {
+            if Self::table_exists(&snapshot, table)? {
+                snapshot
+                    .execute(&format!("DELETE FROM \"{table}\""), [])
+                    .map_err(|e| AppError::Database(format!("清空本地账号表 {table} 失败: {e}")))?;
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// 生成不含本地账号数据的一致性快照备份，返回备份文件路径（不存在主库时返回 None）
     pub(crate) fn backup_database_file(&self) -> Result<Option<PathBuf>, AppError> {
-        let db_path = get_app_config_dir().join("cc-switch.db");
+        let db_path = get_app_database_path();
         if !db_path.exists() {
             return Ok(None);
         }
@@ -318,11 +438,11 @@ impl Database {
             counter += 1;
         }
 
+        let snapshot = self.snapshot_without_account_data()?;
         {
-            let conn = lock_conn!(self.conn);
             let mut dest_conn =
                 Connection::open(&backup_path).map_err(|e| AppError::Database(e.to_string()))?;
-            let backup = Backup::new(&conn, &mut dest_conn)
+            let backup = Backup::new(&snapshot, &mut dest_conn)
                 .map_err(|e| AppError::Database(e.to_string()))?;
             backup
                 .step(-1)
@@ -392,19 +512,21 @@ impl Database {
             .unwrap_or(0);
 
         output.push_str(&format!(
-            "-- CC Switch SQLite 导出\n-- 生成时间: {timestamp}\n-- user_version: {user_version}\n"
+            "-- AIswitch+ SQLite 导出\n-- 生成时间: {timestamp}\n-- user_version: {user_version}\n"
         ));
         output.push_str("PRAGMA foreign_keys=OFF;\n");
         output.push_str(&format!("PRAGMA user_version={user_version};\n"));
         output.push_str("BEGIN TRANSACTION;\n");
 
-        // 导出 schema
+        // Export tables only. Application migrations recreate managed indexes after
+        // import, while omitting indexes, triggers, and views keeps generated exports
+        // compatible with the strict import authorizer.
         let mut stmt = conn
             .prepare(
-                "SELECT type, name, tbl_name, sql
+                "SELECT name, sql
                  FROM sqlite_master
-                 WHERE sql NOT NULL AND type IN ('table','index','trigger','view')
-                 ORDER BY type='table' DESC, name",
+                 WHERE sql NOT NULL AND type = 'table'
+                 ORDER BY name",
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
 
@@ -413,9 +535,8 @@ impl Database {
             .query([])
             .map_err(|e| AppError::Database(e.to_string()))?;
         while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
-            let obj_type: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
-            let name: String = row.get(1).map_err(|e| AppError::Database(e.to_string()))?;
-            let sql: String = row.get(3).map_err(|e| AppError::Database(e.to_string()))?;
+            let name: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
+            let sql: String = row.get(1).map_err(|e| AppError::Database(e.to_string()))?;
 
             // 跳过 SQLite 内部对象（如 sqlite_sequence）
             if name.starts_with("sqlite_") {
@@ -424,18 +545,15 @@ impl Database {
 
             output.push_str(&sql);
             output.push_str(";\n");
-
-            if obj_type == "table" && !name.starts_with("sqlite_") {
-                tables.push(name);
-            }
+            tables.push(name);
         }
 
         // 导出数据
-        for table in tables {
+        for table in &tables {
             if skip_tables.iter().any(|t| *t == table) {
                 continue;
             }
-            let columns = Self::get_table_columns(conn, &table)?;
+            let columns = Self::get_table_columns(conn, table)?;
             if columns.is_empty() {
                 continue;
             }
@@ -464,6 +582,40 @@ impl Database {
                 output.push_str(&format!(
                     "INSERT INTO \"{table}\" ({cols}) VALUES ({});\n",
                     values.join(", ")
+                ));
+            }
+        }
+
+        // `sqlite_sequence` tracks AUTOINCREMENT high-water marks. It is an
+        // internal table, so its schema is never exported, but its entries must
+        // be restored for exported tables to prevent historical IDs from being
+        // reused after an import.
+        if Self::table_exists(conn, "sqlite_sequence")? {
+            let mut sequence_stmt = conn
+                .prepare("SELECT name, seq FROM sqlite_sequence ORDER BY name")
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let mut sequence_rows = sequence_stmt
+                .query([])
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            while let Some(row) = sequence_rows
+                .next()
+                .map_err(|e| AppError::Database(e.to_string()))?
+            {
+                let table_name: String =
+                    row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
+                let sequence: i64 = row.get(1).map_err(|e| AppError::Database(e.to_string()))?;
+                if !tables.iter().any(|table| table == &table_name)
+                    || skip_tables.iter().any(|table| *table == table_name)
+                {
+                    continue;
+                }
+
+                let table_name = Self::format_sql_value(ValueRef::Text(table_name.as_bytes()))?;
+                output.push_str(&format!(
+                    "DELETE FROM \"sqlite_sequence\" WHERE name = {table_name};\n"
+                ));
+                output.push_str(&format!(
+                    "INSERT INTO \"sqlite_sequence\" (name, seq) VALUES ({table_name}, {sequence});\n"
                 ));
             }
         }
@@ -570,6 +722,9 @@ impl Database {
             )));
         }
 
+        // Account data is intentionally local-only, even when restoring a database backup.
+        let local_account_snapshot = self.snapshot_to_memory()?;
+
         // Step 1: Create safety backup of current database
         let safety_backup = self.backup_database_file()?;
         let safety_id = safety_backup
@@ -593,6 +748,10 @@ impl Database {
         self.create_tables()?;
         self.apply_schema_migrations()?;
         self.ensure_model_pricing_seeded()?;
+        {
+            let main_conn = lock_conn!(self.conn);
+            Self::restore_tables(&local_account_snapshot, &main_conn, ACCOUNT_LOCAL_TABLES)?;
+        }
 
         log::info!("Database restored from backup: {filename}, safety backup: {safety_id}");
         Ok(safety_id)
@@ -689,7 +848,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use super::Database;
+    use super::{Database, ACCOUNT_LOCAL_TABLES};
     use crate::error::AppError;
     use crate::settings::{update_settings, AppSettings};
     use serial_test::serial;
@@ -738,6 +897,33 @@ mod tests {
                 ) VALUES ('local-provider', 'Local Provider', 'claude', 'operational', 1, 'ok', 42, 200, 'claude-3', 0, 1000)",
                 [],
             )?;
+            conn.execute(
+                "INSERT INTO account_import_sources (id, source_label, source_format, imported_at)
+                 VALUES ('source-1', 'synthetic.json', 'json', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, app_type, credential_kind, display_name, identifier_hint, endpoint_url,
+                    duplicate_key, ownership_attested, source_id, created_at, updated_at
+                 ) VALUES (
+                    'account-1', 'codex', 'access_token', 'Codex account', 's•••@example.test', NULL,
+                    'synthetic-duplicate-key', 1, 'source-1', 1000, 1000
+                 )",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO account_secrets (
+                    account_id, cipher_version, key_version, nonce, ciphertext, created_at
+                 ) VALUES ('account-1', 1, 1, X'010203', X'746573742D63697068657274657874', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO account_health_checks (
+                    id, account_id, category, http_status, duration_ms, checked_at
+                 ) VALUES ('health-check-1', 'account-1', 'authenticated', 200, 42, 1000)",
+                [],
+            )?;
         }
 
         local_db.import_sql_string_for_sync(&remote_sql)?;
@@ -778,6 +964,335 @@ mod tests {
             "local stream check logs should be preserved"
         );
 
+        let (sources, accounts, ciphertext, health_checks): (i64, i64, Vec<u8>, i64) = {
+            let conn = crate::database::lock_conn!(local_db.conn);
+            let sources = conn.query_row(
+                "SELECT COUNT(*) FROM account_import_sources WHERE id = 'source-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            let accounts = conn.query_row(
+                "SELECT COUNT(*) FROM accounts WHERE id = 'account-1' AND source_id = 'source-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            let ciphertext = conn.query_row(
+                "SELECT ciphertext FROM account_secrets WHERE account_id = 'account-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            let health_checks = conn.query_row(
+                "SELECT COUNT(*) FROM account_health_checks
+                 WHERE id = 'health-check-1' AND account_id = 'account-1' AND category = 'authenticated'",
+                [],
+                |row| row.get(0),
+            )?;
+            (sources, accounts, ciphertext, health_checks)
+        };
+        assert_eq!(sources, 1, "local account source should be preserved");
+        assert_eq!(accounts, 1, "local account should be preserved");
+        assert_eq!(
+            ciphertext, b"test-ciphertext",
+            "local encrypted secret ciphertext should be preserved"
+        );
+        assert_eq!(
+            health_checks, 1,
+            "local account health-check history should be preserved"
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn imported_sql_cannot_attach_another_database() -> Result<(), AppError> {
+        let conn = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        assert!(Database::execute_import_sql(
+            &conn,
+            "ATTACH DATABASE 'file:synthetic-attach-target.db' AS unsafe_db;",
+        )
+        .is_err());
+        let database_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_database_list", [], |row| {
+                row.get(0)
+            })
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        assert_eq!(database_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn imported_sql_cannot_vacuum_into_another_file() -> Result<(), AppError> {
+        let conn = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        let temp_dir =
+            tempfile::tempdir().map_err(|error| AppError::Database(error.to_string()))?;
+        let target = temp_dir.path().join("synthetic-vacuum-target.db");
+        let target = target
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('\'', "''");
+        assert!(Database::execute_import_sql(&conn, &format!("VACUUM INTO '{target}';")).is_err());
+        assert!(
+            !temp_dir.path().join("synthetic-vacuum-target.db").exists(),
+            "a restricted import must not create a VACUUM target"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn imported_sql_cannot_install_a_trigger() -> Result<(), AppError> {
+        let conn = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        assert!(Database::execute_import_sql(
+            &conn,
+            "CREATE TABLE entries (value TEXT);\n             CREATE TRIGGER unsafe_trigger AFTER INSERT ON entries\n             BEGIN UPDATE entries SET value = 'mutated'; END;",
+        )
+        .is_err());
+        let trigger_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        assert_eq!(trigger_count, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn imported_sql_allows_generated_timestamp_defaults() -> Result<(), AppError> {
+        let conn = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        Database::execute_import_sql(
+            &conn,
+            "CREATE TABLE entries (created_at TEXT NOT NULL DEFAULT (datetime('now')));",
+        )?;
+        let table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'entries'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        assert_eq!(table_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn sql_import_validation_accepts_legacy_export_header() {
+        assert!(
+            Database::validate_cc_switch_sql_export("-- CC Switch SQLite 导出\nBEGIN;").is_ok()
+        );
+        assert!(
+            Database::validate_cc_switch_sql_export("-- AIswitch+ SQLite 导出\nBEGIN;").is_ok()
+        );
+        assert!(Database::validate_cc_switch_sql_export("-- unrelated export\nBEGIN;").is_err());
+    }
+
+    #[test]
+    fn normal_sql_export_excludes_local_account_records_and_secrets() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO account_import_sources (id, source_label, source_format, imported_at)
+                 VALUES ('source-1', 'synthetic.json', 'json', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, app_type, credential_kind, display_name, identifier_hint, endpoint_url,
+                    duplicate_key, ownership_attested, source_id, created_at, updated_at
+                 ) VALUES (
+                    'account-1', 'codex', 'access_token', 'Codex account', 's•••@example.test', NULL,
+                    'synthetic-duplicate-key', 1, 'source-1', 1000, 1000
+                 )",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO account_secrets (
+                    account_id, cipher_version, key_version, nonce, ciphertext, created_at
+                 ) VALUES ('account-1', 1, 1, X'010203', X'746573742D63697068657274657874', 1000)",
+                [],
+            )?;
+        }
+
+        let sql = db.export_sql_string()?;
+        assert!(!sql.contains("account-1"));
+        assert!(!sql.contains("synthetic-duplicate-key"));
+        assert!(!sql.contains("test-ciphertext"));
+        Ok(())
+    }
+
+    #[test]
+    fn generated_sql_export_is_accepted_by_strict_import_authorizer() -> Result<(), AppError> {
+        let source = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(source.conn);
+            conn.execute(
+                "INSERT INTO providers (id, app_type, name, settings_config, meta)
+                 VALUES ('synthetic-provider', 'claude', 'Synthetic Provider', '{}', '{}')",
+                [],
+            )?;
+        }
+        let sql = source.export_sql_string()?;
+        assert!(
+            !sql.contains("CREATE INDEX"),
+            "managed indexes are recreated by schema migrations after import"
+        );
+
+        let target = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        Database::execute_import_sql(&target, &sql)?;
+        let provider_count: i64 = target.query_row(
+            "SELECT COUNT(*) FROM providers WHERE id = 'synthetic-provider'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(provider_count, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn generated_sql_export_preserves_autoincrement_high_water_marks() -> Result<(), AppError> {
+        let source = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(source.conn);
+            conn.execute_batch(
+                "CREATE TABLE sequence_probe (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    payload TEXT NOT NULL
+                );
+                INSERT INTO sequence_probe (payload) VALUES ('historical-row');
+                DELETE FROM sequence_probe;",
+            )?;
+        }
+
+        let sql = source.export_sql_string()?;
+        assert!(sql
+            .contains("INSERT INTO \"sqlite_sequence\" (name, seq) VALUES ('sequence_probe', 1);"));
+
+        let target = rusqlite::Connection::open_in_memory()
+            .map_err(|error| AppError::Database(error.to_string()))?;
+        Database::execute_import_sql(&target, &sql)?;
+        target.execute(
+            "INSERT INTO sequence_probe (payload) VALUES ('new-row')",
+            [],
+        )?;
+        let id: i64 = target.query_row(
+            "SELECT id FROM sequence_probe WHERE payload = 'new-row'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(id, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn account_free_snapshot_excludes_all_account_rows() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO account_import_sources (id, source_label, source_format, imported_at)
+                 VALUES ('source-1', 'synthetic.json', 'json', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, app_type, credential_kind, display_name, duplicate_key,
+                    ownership_attested, source_id, created_at, updated_at
+                 ) VALUES (
+                    'account-1', 'codex', 'access_token', 'Codex account',
+                    'synthetic-duplicate-key', 1, 'source-1', 1000, 1000
+                 )",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO account_secrets (
+                    account_id, cipher_version, key_version, nonce, ciphertext, created_at
+                 ) VALUES ('account-1', 1, 1, X'010203', X'746573742D63697068657274657874', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO account_health_checks (
+                    id, account_id, category, checked_at
+                 ) VALUES ('health-1', 'account-1', 'authenticated', 1000)",
+                [],
+            )?;
+        }
+
+        let snapshot = db.snapshot_without_account_data()?;
+        for table in ACCOUNT_LOCAL_TABLES {
+            let count: i64 =
+                snapshot.query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(
+                count, 0,
+                "{table} should not be present in a backup snapshot"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn restore_account_tables_replaces_children_before_parents() -> Result<(), AppError> {
+        let source = Database::memory()?;
+        let target = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(source.conn);
+            conn.execute(
+                "INSERT INTO account_import_sources (id, source_label, source_format, imported_at)
+                 VALUES ('source-1', 'source.json', 'json', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, app_type, credential_kind, display_name, duplicate_key,
+                    ownership_attested, source_id, created_at, updated_at
+                 ) VALUES (
+                    'source-account', 'codex', 'access_token', 'Codex account',
+                    'source-duplicate-key', 1, 'source-1', 1000, 1000
+                 )",
+                [],
+            )?;
+        }
+        {
+            let conn = crate::database::lock_conn!(target.conn);
+            conn.execute(
+                "INSERT INTO account_import_sources (id, source_label, source_format, imported_at)
+                 VALUES ('target-source', 'target.json', 'json', 1000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, app_type, credential_kind, display_name, duplicate_key,
+                    ownership_attested, source_id, created_at, updated_at
+                 ) VALUES (
+                    'target-account', 'codex', 'access_token', 'Codex account',
+                    'target-duplicate-key', 1, 'target-source', 1000, 1000
+                 )",
+                [],
+            )?;
+        }
+
+        let source_conn = crate::database::lock_conn!(source.conn);
+        let target_conn = crate::database::lock_conn!(target.conn);
+        Database::restore_tables(&source_conn, &target_conn, ACCOUNT_LOCAL_TABLES)?;
+        let source_account_count: i64 = target_conn.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE id = 'source-account'",
+            [],
+            |row| row.get(0),
+        )?;
+        let target_account_count: i64 = target_conn.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE id = 'target-account'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(source_account_count, 1);
+        assert_eq!(target_account_count, 0);
         Ok(())
     }
 

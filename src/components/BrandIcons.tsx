@@ -4,6 +4,7 @@ interface IconProps {
 }
 
 // 导入本地 SVG 图标
+import AntigravityPng from "@/assets/icons/antigravity.png";
 import ClaudeSvg from "@/icons/extracted/claude.svg?url";
 import OpenAISvg from "@/icons/extracted/openai.svg?url";
 import GeminiSvg from "@/icons/extracted/gemini.svg?url";
@@ -43,6 +44,21 @@ export function GeminiIcon({ size = 16, className = "" }: IconProps) {
       height={size}
       className={className}
       alt="Gemini"
+      loading="lazy"
+    />
+  );
+}
+
+/** Official Antigravity application icon, extracted read-only from the local installation. */
+export function AntigravityIcon({ size = 16, className = "" }: IconProps) {
+  return (
+    <img
+      src={AntigravityPng}
+      width={size}
+      height={size}
+      className={className}
+      alt=""
+      aria-hidden="true"
       loading="lazy"
     />
   );

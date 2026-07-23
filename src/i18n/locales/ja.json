@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "CC Switch",
+    "title": "AIswitch+",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"
   },
   "common": {
@@ -43,9 +43,9 @@
     "notSet": "未設定"
   },
   "firstRunNotice": {
-    "title": "CC Switch へようこそ",
-    "bodyDefault": "CC Switch は Claude Code / Codex / Gemini CLI の複数プロバイダーをワンクリックで切り替えられるツールです。すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存するので、既存の設定が失われることはありません。",
-    "bodyOfficial": "リストには「Official（公式）」プリセットも用意されており、公式バージョンに戻したくなったらクリックするだけで切り替えられます。切り替える前に現在の設定は自動で default にバックアップされるので、自由に行き来できます。これが CC Switch の仕組みです 😊",
+    "title": "AIswitch+ へようこそ",
+    "bodyDefault": "AIswitch+ は Claude Code / Codex / Gemini CLI の複数プロバイダーをワンクリックで切り替えられるツールです。すでにこれらのツールを設定済みの場合、AIswitch+ は現在の設定を「default」という名前のプロバイダーとして自動的に保存するので、既存の設定が失われることはありません。",
+    "bodyOfficial": "リストには「Official（公式）」プリセットも用意されており、公式バージョンに戻したくなったらクリックするだけで切り替えられます。切り替える前に現在の設定は自動で default にバックアップされるので、自由に行き来できます。これが AIswitch+ の仕組みです 😊",
     "confirm": "了解しました"
   },
   "apiKeyInput": {
@@ -192,7 +192,7 @@
     "modeProxy": "ルーティング必要",
     "modelMappingToggle": "モデルマッピングが必要",
     "modelMappingOffHint": "プロバイダーが Claude Desktop の三つの役割 ID（claude-sonnet-* / claude-opus-* / claude-haiku-*）を受け付ける場合のみ直結できます。それ以外のモデル名（claude-3-5-sonnet-… などの旧式 ID を含む）はこのスイッチを有効にしてマッピングを使ってください。",
-    "modelMappingOnHint": "Claude Desktop は claude-sonnet-* / claude-opus-* / claude-haiku-* の三つの役割 ID のみ受け付けます。有効にすると CC Switch がこの三役割をプロバイダーの実モデルにマッピングし、使用中はローカルルーティングを起動したままにします。",
+    "modelMappingOnHint": "Claude Desktop は claude-sonnet-* / claude-opus-* / claude-haiku-* の三つの役割 ID のみ受け付けます。有効にすると AIswitch+ がこの三役割をプロバイダーの実モデルにマッピングし、使用中はローカルルーティングを起動したままにします。",
     "routeMapTitle": "モデルマッピング",
     "routeMapHint": "Sonnet・Opus・Haiku の各区分に実際のリクエストモデルを入力してください。DeepSeek や Kimi などのブランド名はメニュー表示名に入れられます。空欄の区分は Sonnet（または最初に入力した区分）のモデルを引き継ぐため、サブ agent が呼び出す Haiku が常に利用可能になります。",
     "routeModelLabel": "モデル役割",
@@ -232,7 +232,7 @@
     "switchSuccess": "切り替え成功！",
     "codexRestartRequired": "切り替えました。反映するにはクライアントを再起動してください",
     "claudeDesktopRestartRequired": "切り替えました。反映するには Claude Desktop を再起動してください",
-    "claudeDesktopProxyRestartRequired": "切り替えました。CC Switch を起動したまま Claude Desktop を再起動してください",
+    "claudeDesktopProxyRestartRequired": "切り替えました。AIswitch+ を起動したまま Claude Desktop を再起動してください",
     "addToConfigSuccess": "設定に追加しました",
     "removeFromConfigSuccess": "設定から削除しました",
     "switchFailedTitle": "切り替えに失敗しました",
@@ -268,13 +268,16 @@
     "backfillWarning": "切り替え成功しましたが、前のプロバイダーへの設定保存に失敗しました",
     "windowControlFailed": "ウィンドウ操作に失敗しました: {{error}}",
     "officialBlockedByProxy": "ローカルルーティングモード中は公式プロバイダーに切り替えできません。ルーティング経由で公式 API にアクセスするとアカウントが停止される可能性があります。",
-    "proxyOfficialWarning": "現在のプロバイダー {{name}} は公式です。ローカルルーティングを使用する前にサードパーティプロバイダーに切り替えてください。"
+    "proxyOfficialWarning": "現在のプロバイダー {{name}} は公式です。ローカルルーティングを使用する前にサードパーティプロバイダーに切り替えてください。",
+    "grokBuildRestartRequired": "切り替えました。反映するには Grok Build を再起動してください",
+    "proxyReasonManagedOAuth": "マネージド OAuth ログイン（トークンはローカルルーティングが注入）を使用しており",
+    "proxyReasonRoutingRequired": "リクエスト処理にローカルルーティングが必要であり"
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
     "deleteProviderMessage": "プロバイダー「{{name}}」を削除してもよろしいですか？この操作は元に戻せません。",
     "removeProvider": "プロバイダーを解除",
-    "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは CC Switch に保持されます。いつでも再追加できます。",
+    "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは AIswitch+ に保持されます。いつでも再追加できます。",
     "proxy": {
       "title": "ローカルルーティングの有効化",
       "message": "ローカルルーティングは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\n適切な設定方法については、関連ドキュメントまたはプロバイダーにご相談ください。",
@@ -313,6 +316,10 @@
       "confirm": "わかりました"
     }
   },
+  "accounts": {
+    "title": "アカウント管理",
+    "description": "インポートしたアカウントとプロバイダーに紐づく OAuth アカウントを管理します。"
+  },
   "settings": {
     "title": "設定",
     "general": "一般",
@@ -325,7 +332,48 @@
       "description": "Claude Code で他のサブスクリプションをご利用いただけます。コンプライアンスリスクにご注意ください。",
       "beta": "Beta",
       "copilotDescription": "GitHub Copilot アカウントを管理します",
-      "codexOauthDescription": "ChatGPT アカウントを管理します"
+      "codexOauthDescription": "ChatGPT アカウントを管理します",
+      "accountCatalog": {
+        "title": "インポート済みアカウント",
+        "description": "所有または明示的に管理を許可されたアカウントをインポートします。認証情報はローカルで暗号化され、表示されません。",
+        "import": "アカウントをインポート",
+        "safetyNotice": "許可されたアカウントだけを扱えます。プレビューはマスクされ、確認は一度に1アカウントずつ手動で行います。",
+        "importedAccounts": "インポート済みアカウント",
+        "empty": "インポート済みアカウントはありません。",
+        "account": "アカウント",
+        "credential": "認証情報の種類",
+        "lastCheck": "前回の手動確認",
+        "customEndpoint": "設定済みエンドポイント",
+        "notChecked": "未確認",
+        "healthUnavailable": "この認証情報では手動確認を利用できません",
+        "check": "確認",
+        "checkOne": "{{name}} を手動で確認",
+        "remove": "{{name}} を削除",
+        "removeConfirm": "{{name}} とローカル暗号化認証情報を削除しますか？この操作は元に戻せません。",
+        "previewTitle": "アカウントのインポートを確認",
+        "previewDescription": "ここにはマスク済みのアカウント情報だけが表示されます。認証情報は表示されません。",
+        "validCount": "{{count}} 件をインポート可能",
+        "invalidCount": "{{count}} 件が無効",
+        "duplicateCount": "{{count}} 件が重複",
+        "row": "行",
+        "status": "状態",
+        "duplicate": "すでにインポート済み",
+        "ready": "インポート可能",
+        "invalidRecord": "無効なインポートレコード",
+        "attestation": "これらのアカウントを所有しているか、管理する明示的な許可を得ています。",
+        "confirmImport": "暗号化してインポート",
+        "previewExpired": "インポートプレビューの有効期限が切れました。ファイルをもう一度選択してください。",
+        "operationFailed": "アカウント操作を完了できませんでした。認証情報を保護するため詳細は表示されません。",
+        "health": {
+          "authenticated": "認証済み応答",
+          "authentication_rejected": "認証が拒否されました",
+          "transport_failure": "通信に失敗しました",
+          "policy_blocked": "エンドポイントポリシーでブロックされました",
+          "endpoint_unsupported": "未対応のエンドポイント",
+          "unexpected_response": "予期しない応答"
+        }
+      },
+      "xaiOauthDescription": "xAI / Grok アカウントを管理します"
     },
     "advanced": {
       "configDir": {
@@ -356,7 +404,7 @@
       },
       "globalProxy": {
         "title": "グローバル送信プロキシ",
-        "description": "CC Switch が外部 API にアクセスする際のプロキシを設定"
+        "description": "AIswitch+ が外部 API にアクセスする際のプロキシを設定"
       },
       "data": {
         "title": "データ管理",
@@ -427,7 +475,7 @@
     "themeDark": "ダーク",
     "themeSystem": "システム",
     "importExport": "SQL インポート/エクスポート",
-    "importExportHint": "移行や復元用にデータベースの SQL バックアップをインポート/エクスポートします（インポートは CC Switch がエクスポートしたバックアップのみ対応）。",
+    "importExportHint": "移行や復元用にデータベースの SQL バックアップをインポート/エクスポートします（インポートは AIswitch+ がエクスポートしたバックアップのみ対応）。",
     "exportConfig": "SQL バックアップをエクスポート",
     "selectConfigFile": "SQL ファイルを選択",
     "noFileSelected": "ファイルが選択されていません。",
@@ -665,7 +713,7 @@
     "windowBehavior": "ウィンドウ動作",
     "windowBehaviorHint": "最小化動作や Claude プラグイン連携を設定します。",
     "launchOnStartup": "起動時に自動実行",
-    "launchOnStartupDescription": "システム起動時に CC Switch を自動起動します",
+    "launchOnStartupDescription": "システム起動時に AIswitch+ を自動起動します",
     "silentStartup": "サイレント起動",
     "silentStartupDescription": "起動時にメインウィンドウを表示せず、トレイのみで起動",
     "autoLaunchFailed": "自動起動の設定に失敗しました",
@@ -698,8 +746,8 @@
     },
     "skillStorage": {
       "title": "スキル保存場所",
-      "description": "CC Switch がスキルのマスターコピーを保存するディレクトリを選択します",
-      "ccSwitch": "CC Switch",
+      "description": "AIswitch+ がスキルのマスターコピーを保存するディレクトリを選択します",
+      "ccSwitch": "AIswitch+",
       "unified": "~/.agents/skills",
       "ccSwitchHint": "スキルは ~/.cc-switch/skills/ に保存され、シンボリックリンクまたはコピーで各アプリに同期されます。",
       "unifiedHint": "スキルは ~/.agents/skills/ に保存されます（Agent Skills オープン標準）。対応ツール（Claude Code、Codex、Gemini CLI など）はこのディレクトリのスキルを直接検出します。",
@@ -747,15 +795,16 @@
     },
     "configDirectoryOverride": "設定ディレクトリの上書き（詳細）",
     "configDirectoryDescription": "WSL などで Claude Code や Codex を使う場合、ここで設定ディレクトリを WSL 側に合わせるとデータを揃えられます。",
-    "appConfigDir": "CC Switch 設定ディレクトリ",
-    "appConfigDirDescription": "CC Switch の保存場所をカスタマイズします（クラウド同期フォルダを指定すると設定を同期できます）",
+    "appConfigDir": "AIswitch+ 設定ディレクトリ",
+    "appConfigDirDescription": "AIswitch+ の保存場所をカスタマイズします（クラウド同期フォルダを指定すると設定を同期できます）",
+    "appConfigDirCompatibility": "既定の .cc-switch ディレクトリ名は、既存の設定とバックアップを引き続き使うために残している互換識別子です。データを自動で移行、改名、削除することはありません。",
     "browsePlaceholderApp": "例: C:\\\\Users\\\\Administrator\\\\.cc-switch",
     "claudeConfigDir": "Claude Code 設定ディレクトリ",
     "claudeConfigDirDescription": "Claude の設定ディレクトリ（settings.json）を上書きします。カスタムディレクトリでは .claude.json（MCP）をその中に保存し、既定の ~/.claude では Claude Code の既定どおり ~/.claude.json を使います。",
     "codexConfigDir": "Codex 設定ディレクトリ",
     "codexConfigDirDescription": "Codex の設定ディレクトリを上書きします。",
-    "geminiConfigDir": "Gemini 設定ディレクトリ",
-    "geminiConfigDirDescription": "Gemini の設定ディレクトリ（.env）を上書きします。",
+    "geminiConfigDir": "Gemini 設定ディレクトリ（旧版）",
+    "geminiConfigDirDescription": "旧 Gemini の設定ディレクトリを上書きします。この設定は Antigravity には使用されません。",
     "opencodeConfigDir": "OpenCode 設定ディレクトリ",
     "opencodeConfigDirDescription": "OpenCode の設定ディレクトリ（opencode.json）を上書きします。",
     "openclawConfigDir": "OpenClaw 設定ディレクトリ",
@@ -775,7 +824,17 @@
     "updating": "更新中...",
     "checking": "確認中...",
     "upToDate": "最新バージョンです",
-    "aboutHint": "バージョン情報と更新状況を表示します。",
+    "aboutHint": "バージョン情報とローカルツールの状態を表示します。",
+    "updateChannelUnavailable": "AIswitch+ の更新チャンネルはまだ設定されていないため、利用できません。",
+    "upstreamTracking": "CC Switch v{{version}} を追跡中です。通知のみで、更新のダウンロードやインストールは行いません。",
+    "upstreamLatestVersion": "上流の最新: v{{version}}",
+    "checkUpstreamRelease": "上流更新を確認",
+    "viewUpstreamRelease": "上流リリースを表示",
+    "upstreamUpdateAvailable": "上流の CC Switch で v{{version}} がリリースされました。",
+    "upstreamUpdateAvailableShort": "上流 v{{version}}",
+    "upstreamUpdateFound": "新しい上流リリースがあります。",
+    "upstreamUpToDate": "現在の追跡基準より新しい安定版は見つかりませんでした。",
+    "checkUpstreamReleaseFailed": "上流リリースの確認に失敗しました。後でもう一度お試しください。",
     "portableMode": "ポータブルモード: 更新は手動ダウンロードが必要です。",
     "updateAvailable": "新しいバージョンがあります: {{version}}",
     "updateBadge": "更新あり",
@@ -788,7 +847,9 @@
     "officialWebsite": "公式サイト",
     "github": "GitHub",
     "manualInstallCommands": "手動インストールコマンド",
-    "oneClickInstallHint": "Claude Code / Codex / Gemini CLI / OpenCode / OpenClaw / Hermes をインストールまたは更新",
+    "oneClickInstallHint": "Claude Code / Codex / OpenCode / OpenClaw / Hermes / Antigravity CLI（agy）をインストールまたは更新します。agy はインストール後にバックグラウンドで自動更新されます。",
+    "antigravityCliAutoUpdate": "agy はバックグラウンドで自動更新されます。このカードは Antigravity デスクトップアプリを管理しません。",
+    "antigravityCliAutoUpdatingShort": "バックグラウンド更新",
     "localEnvCheck": "ローカル環境チェック",
     "updateAllTools": "すべて更新（{{count}}）",
     "currentVersion": "現在のバージョン",
@@ -800,6 +861,28 @@
     "toolActionDone": "{{count}} 個のツールの{{action}}が完了しました",
     "toolActionPartial": "{{succeeded}} 個成功、{{failed}} 個失敗（{{action}}）",
     "toolActionFailed": "インストール/更新コマンドの実行に失敗しました",
+    "toolLifecycleSafety": {
+      "blocked_title": "設定リンクを保護するため操作を停止しました",
+      "preflight_failed": "ライフサイクルの安全確認を完了できなかったため、操作は開始していません",
+      "unknown": "{{tool}} の設定状態が不明なため、安全に実行できません: {{path}}。操作は開始していません。",
+      "unsupported_tool": "ライフサイクル操作は {{tool}} をサポートしていません。操作は開始していません。",
+      "link_changed": "ライフサイクル操作中に {{tool}} の設定リンクが変更されました: {{path}}。AIswitch+ は修復や置換を行っていません。続行前にリンクを確認してください。",
+      "link_preserved": "ライフサイクル操作後、{{tool}} の設定リンクに変更がないことを確認しました: {{path}}。これはリンク項目のみの確認で、パッケージマネージャーがリンク先のファイルを変更していないことは保証しません。",
+      "package_junction_restored": "{{tool}} CLI パッケージの Junction を復元しました: {{path}} → {{target}}。更新後のパッケージは元の対象ディレクトリに保存されています。",
+      "package_junction_restore_failed": "{{tool}} のライフサイクル操作は終了しましたが、CLI パッケージの Junction を安全に復元できませんでした: {{path}}。ロールバックを試行しました。続行前にこのパスを確認してください。",
+      "invalid_entry": "{{tool}} の設定パスは使用可能なディレクトリではありません: {{path}}。データ保護のためファイルは変更していません。",
+      "invalid_link": "{{tool}} の設定リンクは使用できません: {{path}}。データ保護のためファイルは変更していません。",
+      "inspect_failed": "{{tool}} の設定パスを安全に確認できませんでした: {{path}}。ライフサイクル操作は開始していません。",
+      "linked_config_install_blocked": "{{tool}} の設定ディレクトリはリンクです: {{path}}。インストーラーがプロファイルのファイルを変更する可能性があるため、インストールは開始していません。",
+      "wsl_link_unverifiable": "{{tool}} は WSL を使用していますが、設定ディレクトリは Windows のリンクです: {{path}}。環境をまたぐライフサイクル操作を安全に確認できないため、操作は開始していません。",
+      "linked_config_no_safe_update_path": "{{tool}} の設定ディレクトリはリンクです: {{path}}。確認可能なパッケージマネージャーの更新経路が見つからないため、更新は開始していません。公式手順で手動更新してください。",
+      "normal_directory": "{{tool}} は通常の設定ディレクトリを使用しています: {{path}}。ライフサイクル操作を続行できます。",
+      "linked_config_package_manager_only": "{{tool}} の設定ディレクトリはリンクです: {{path}}。検証済みのパッケージマネージャー更新経路のみ実行できます。インストーラーとツール内蔵アップデーターは引き続き停止されます。",
+      "agy_install_root_normal": "{{tool}} のバイナリインストールディレクトリは通常です: {{path}}。公式 CLI インストーラーを続行できます。",
+      "agy_install_root_linked": "{{tool}} のバイナリインストールディレクトリ、または既存の親がリンクです: {{path}}。リンクを保護するため、インストーラーは開始していません。",
+      "agy_install_root_unverifiable": "{{tool}} のバイナリインストールディレクトリを安全に確認できません: {{path}}。インストーラーは開始していません。",
+      "agy_no_foreground_update": "{{tool}} はバックグラウンドで自動更新されます。前面の更新コマンドは開始していません。"
+    },
     "toolNotRunnable": "インストール済みですが実行できません（バージョン未検出）",
     "toolActionVersionUnchangedTitle": "バージョンは変わりませんでした",
     "toolActionVersionUnchanged": "現在も {{version}}（最新: {{latest}}）です。アップデーターが成功を報告しても実際には更新されていない可能性があります。",
@@ -832,7 +915,7 @@
     "importFailedError": "設定のインポートに失敗しました: {{message}}",
     "exportFailedError": "設定のエクスポートに失敗しました:",
     "restartRequired": "再起動が必要です",
-    "restartRequiredMessage": "CC Switch の設定ディレクトリを変更すると再起動が必要です。今すぐ再起動しますか？",
+    "restartRequiredMessage": "AIswitch+ の設定ディレクトリを変更すると再起動が必要です。今すぐ再起動しますか？",
     "restartNow": "今すぐ再起動",
     "restartLater": "後で再起動",
     "restartFailed": "アプリの再起動に失敗しました。手動で閉じて再度開いてください。",
@@ -866,7 +949,10 @@
       "defaultCostMultiplierRequired": "デフォルト倍率は必須です",
       "defaultCostMultiplierInvalid": "デフォルト倍率の形式が正しくありません"
     },
-    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください"
+    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
+    "grokConfigDir": "Grok Build 設定ディレクトリ",
+    "grokConfigDirDescription": "Grok Build の設定ディレクトリ（config.toml）を上書きします。",
+    "browsePlaceholderGrok": "例: /home/<your-username>/.grok"
   },
   "apps": {
     "claude": "Claude",
@@ -875,9 +961,11 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",
-    "hermes": "Hermes"
+    "hermes": "Hermes",
+    "grokbuild": "Grok Build"
   },
   "sessionManager": {
     "title": "セッション管理",
@@ -1004,41 +1092,41 @@
     "getApiKey": "API Key を取得",
     "partnerPromotion": {
       "sudocode": "SudoCode の1つのキーで、Claude Code と Claude Desktop では Claude Opus 4.8、Codex では GPT-5.6 を利用できます。登録後 QQ グループ 726213516 に参加し、管理者へ連絡すると CNY ¥10 のトライアルクレジットを受け取れます。",
-      "code0": "code0.ai は開発者向けの AI コーディングサービスプラットフォームで、Claude Code、Codex、Gemini に対応。CC Switch ユーザー限定特典：公式サイトからサポートに連絡してテストクレジットを受け取れます！",
-      "nekocode": "NekoCode は Claude や Codex などの AI モデルに対応した、安定・高効率で信頼性の高い API 中継サービスを提供します。明瞭な従量課金制。CC Switch ユーザー限定 10%オフ：上のリンクから登録し、チャージ時にクーポンコード cc-switch を入力すると 10%オフ！",
-      "packycode": "PackyCode は CC Switch の公式パートナーです。登録後チャージ時に \"cc-switch\" を入力すると 10% オフ",
-      "apikeyfun": "APIKEY.FUN は CC Switch ユーザー向けに特別優待を提供しています。専用リンクから登録すると、最大でチャージ永久 5% オフを受けられます。",
-      "apinebula": "APINEBULA は CC Switch ユーザー向けに特別割引を提供しています。専用リンクから登録し、チャージ時にプロモコード「ccswitch」を入力すると、さらに 10% OFF の割引が適用されます。",
+      "code0": "code0.ai は開発者向けの AI コーディングサービスプラットフォームで、Claude Code、Codex、Gemini に対応。AIswitch+ ユーザー限定特典：公式サイトからサポートに連絡してテストクレジットを受け取れます！",
+      "nekocode": "NekoCode は Claude や Codex などの AI モデルに対応した、安定・高効率で信頼性の高い API 中継サービスを提供します。明瞭な従量課金制。AIswitch+ ユーザー限定 10%オフ：上のリンクから登録し、チャージ時にクーポンコード cc-switch を入力すると 10%オフ！",
+      "packycode": "PackyCode は AIswitch+ の公式パートナーです。登録後チャージ時に \"cc-switch\" を入力すると 10% オフ",
+      "apikeyfun": "APIKEY.FUN は AIswitch+ ユーザー向けに特別優待を提供しています。専用リンクから登録すると、最大でチャージ永久 5% オフを受けられます。",
+      "apinebula": "APINEBULA は AIswitch+ ユーザー向けに特別割引を提供しています。専用リンクから登録し、チャージ時にプロモコード「ccswitch」を入力すると、さらに 10% OFF の割引が適用されます。",
       "atlascloud": "Atlas Cloud は、1 つの API で動画・画像生成や LLM を利用できる全モーダル対応の AI 推論プラットフォームです。より低コストで API を利用できる新しい「コーディングプラン」プロモーションをご確認ください。",
-      "patewayai": "PatewayAI は CC Switch ユーザーに特別な特典を提供しています。このリンクから登録すると $3 のクレジットがもらえます。",
-      "claudeapi": "ClaudeAPI は CC Switch ユーザーに特別な特典を提供しています。このリンクから登録するとテストクレジットを受け取ることができます。",
+      "patewayai": "PatewayAI は AIswitch+ ユーザーに特別な特典を提供しています。このリンクから登録すると $3 のクレジットがもらえます。",
+      "claudeapi": "ClaudeAPI は AIswitch+ ユーザーに特別な特典を提供しています。このリンクから登録するとテストクレジットを受け取ることができます。",
       "claudecn": "ClaudeCN は登録企業が運営するエンタープライズグレードの AI ゲートウェイプラットフォームで、企業調達プロセスをサポートし、法人支払い、契約、コンプライアンス保証を提供します。",
-      "runapi": "RunAPI は CC Switch ユーザーに特別な特典を提供しています。このリンクから登録しカスタマーサポートにご連絡いただくと、¥14 の無料クレジットを受け取ることができます。",
+      "runapi": "RunAPI は AIswitch+ ユーザーに特別な特典を提供しています。このリンクから登録しカスタマーサポートにご連絡いただくと、¥14 の無料クレジットを受け取ることができます。",
       "minimax_cn": "MiniMax Coding Plan 特別価格、Starter ¥9.9 から",
       "minimax_en": "MiniMax Coding Plan Black Friday、Starter が月額 $2（80% OFF）",
       "opencode_go": "このリンクから OpenCode Go を購読すると、初月はわずか $5、さらに $5 分のクレジットがもらえます！",
       "dmxapi": "Claude Code 専用モデル 66% OFF 実施中！",
-      "cubence": "Cubence は CC Switch の公式パートナーです。登録後チャージ時に \"CCSWITCH\" を入力すると、毎回 10% オフ",
-      "aigocode": "AIGoCode は CC Switch の公式パートナーです。このリンクから登録すると、初回チャージ時に 10% のボーナスクレジットがもらえます！",
-      "rightcode": "RightCode は CC Switch の公式パートナーです。このリンクから登録すると、毎回のチャージに 5% のボーナスクレジットがもらえます！",
-      "aicodemirror": "AICodeMirror は CC Switch の公式パートナーです。このリンクから登録すると20%オフ！",
-      "crazyrouter": "CrazyRouter は CC Switch ユーザー向けに特別ボーナスを提供しています。初回チャージで 30% の追加クレジットがもらえます！",
-      "sssaicode": "SSAI Code は CC Switch ユーザー向けに特別ボーナスを提供しています。チャージごとに $10 の追加クレジットがもらえます！",
-      "siliconflow": "SiliconFlow は CC Switch の公式パートナーです",
-      "ucloud": "Compshare は CC Switch ユーザー向けに特別ボーナスを提供しています。このリンクから登録すると、5元のプラットフォーム体験クレジットがもらえます！",
-      "micu": "Micu は CC Switch の公式パートナーです",
+      "cubence": "Cubence は AIswitch+ の公式パートナーです。登録後チャージ時に \"CCSWITCH\" を入力すると、毎回 10% オフ",
+      "aigocode": "AIGoCode は AIswitch+ の公式パートナーです。このリンクから登録すると、初回チャージ時に 10% のボーナスクレジットがもらえます！",
+      "rightcode": "RightCode は AIswitch+ の公式パートナーです。このリンクから登録すると、毎回のチャージに 5% のボーナスクレジットがもらえます！",
+      "aicodemirror": "AICodeMirror は AIswitch+ の公式パートナーです。このリンクから登録すると20%オフ！",
+      "crazyrouter": "CrazyRouter は AIswitch+ ユーザー向けに特別ボーナスを提供しています。初回チャージで 30% の追加クレジットがもらえます！",
+      "sssaicode": "SSAI Code は AIswitch+ ユーザー向けに特別ボーナスを提供しています。チャージごとに $10 の追加クレジットがもらえます！",
+      "siliconflow": "SiliconFlow は AIswitch+ の公式パートナーです",
+      "ucloud": "Compshare は AIswitch+ ユーザー向けに特別ボーナスを提供しています。このリンクから登録すると、5元のプラットフォーム体験クレジットがもらえます！",
+      "micu": "Micu は AIswitch+ の公式パートナーです",
       "etok": "公式サイトで ETok コミュニティに参加し、プランを購読してください。",
-      "shengsuanyun": "胜算云はCC Switchユーザーに特別特典を提供しています。このリンクから登録すると、10元分の無料クレジットと初回チャージ10%ボーナスがもらえます！",
-      "doubaoseed": "豆包大モデルは CC Switch ユーザーに専属特典を提供しています：このリンクから登録すると、豆包全テキストモデル50万トークンの推論クレジットおよびSeedance2.0の500万トークン無料クレジットがもらえます。",
-      "volcengine_agentplan": "火山方舟 Coding Plan は CC Switch ユーザーに専属特典を提供しています：このリンクから方舟 Coding Plan を購読すると、新規のお客様は最初の 2 か月が 75% オフ、さらに専用招待コード 6J6FV5N2 で 5% オフが加算され、月額 9.4 元から！",
+      "shengsuanyun": "胜算云はAIswitch+ユーザーに特別特典を提供しています。このリンクから登録すると、10元分の無料クレジットと初回チャージ10%ボーナスがもらえます！",
+      "doubaoseed": "豆包大モデルは AIswitch+ ユーザーに専属特典を提供しています：このリンクから登録すると、豆包全テキストモデル50万トークンの推論クレジットおよびSeedance2.0の500万トークン無料クレジットがもらえます。",
+      "volcengine_agentplan": "火山方舟 Coding Plan は AIswitch+ ユーザーに専属特典を提供しています：このリンクから方舟 Coding Plan を購読すると、新規のお客様は最初の 2 か月が 75% オフ、さらに専用招待コード 6J6FV5N2 で 5% オフが加算され、月額 9.4 元から！",
       "byteplus": "このリンクから登録すると、各モデルごとに50万トークンの無料推論クォータがもらえます。",
       "ccsub": "CCSub は安定・低価格の AI API リレーサービスです。Claude Code の公式サブスクリプションの代替として、1つのキーで全モデルを公式比約1/3のコストで利用できます。",
       "subrouter": "SubRouter は、1つのキーで複数のモデルとプロバイダーにアクセスできる AI 中継アグリゲーターです。",
       "qiniu": "Qiniu Cloud（七牛云）はマルチプロトコル対応の AI 中継プラットフォームです。1つのキーでネイティブの Claude・GPT・Gemini モデルを利用でき、Anthropic／OpenAI／Gemini の各 API に対応します。",
-      "fenno": "Fenno.ai は安定・高効率な API 中継サービスで、幅広い主要モデルを利用できます。CC Switch 利用者限定特典：このリンクから 9.9 元（150 ドル相当）の Coding Plan を購入できます！",
-      "zetaapi": "ZetaAPI はモデルを水増し・劣化させず、公式価格の 35% から利用できます。CC Switch 利用者限定特典：このリンクから登録し、初回チャージ時にプロモコード CC-SWITCH を使うと初回チャージ 10% オフ！",
-      "teamorouter": "TeamoRouter はエンタープライズグレードの Agentic LLM ゲートウェイで、料金は最大 90% オフ。CC Switch ユーザーに特別特典を提供しています：このリンクから新規登録すると初回チャージが 10% オフ！",
-      "unity2": "Unity2.ai は CC Switch ユーザーに専属特典を提供しています：このリンクから登録すると $2 分のクレジット、公式グループ参加でさらに $10、最大 $12 の無料クレジットがもらえます！"
+      "fenno": "Fenno.ai は安定・高効率な API 中継サービスで、幅広い主要モデルを利用できます。AIswitch+ 利用者限定特典：このリンクから 9.9 元（150 ドル相当）の Coding Plan を購入できます！",
+      "zetaapi": "ZetaAPI はモデルを水増し・劣化させず、公式価格の 35% から利用できます。AIswitch+ 利用者限定特典：このリンクから登録し、初回チャージ時にプロモコード CC-SWITCH を使うと初回チャージ 10% オフ！",
+      "teamorouter": "TeamoRouter はエンタープライズグレードの Agentic LLM ゲートウェイで、料金は最大 90% オフ。AIswitch+ ユーザーに特別特典を提供しています：このリンクから新規登録すると初回チャージが 10% オフ！",
+      "unity2": "Unity2.ai は AIswitch+ ユーザーに専属特典を提供しています：このリンクから登録すると $2 分のクレジット、公式グループ参加でさらに $10、最大 $12 の無料クレジットがもらえます！"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -1150,7 +1238,8 @@
     "fetchModelsAuthFailed": "API Key が無効か、権限がありません",
     "fetchModelsNotSupported": "このプロバイダーはモデル一覧の取得に対応していません",
     "fetchModelsEndpointNotFound": "利用可能なモデル一覧エンドポイントが見つかりません。Base URL を確認するか、プロバイダーが該当 API を公開しているかご確認ください",
-    "fetchModelsTimeout": "リクエストがタイムアウトしました。ネットワーク接続を確認してください"
+    "fetchModelsTimeout": "リクエストがタイムアウトしました。ネットワーク接続を確認してください",
+    "providerKeyStatusLoading": "プロバイダー識別子の状態を読み込んでいます。しばらくしてからもう一度お試しください"
   },
   "copilot": {
     "authSection": "GitHub Copilot 認証",
@@ -1372,7 +1461,7 @@
     "headerName": "ヘッダー",
     "headerValue": "値",
     "headerNamePlaceholder": "X-Title",
-    "headerValuePlaceholder": "CC Switch",
+    "headerValuePlaceholder": "AIswitch+",
     "removeHeader": "ヘッダーを削除",
     "noHeaders": "カスタムヘッダーはありません",
     "extraOptions": "追加オプション",
@@ -1578,7 +1667,18 @@
     "modelsDevTruncated": "{{total}} 件中、先頭 {{shown}} 件のみ表示しています。検索条件を絞り込んでください",
     "modelsDevDefaultHint": "最新リリース順に {{shown}} 件を表示しています（全 {{total}} 件）。キーワード入力で全件検索できます",
     "cacheReadCostPerMillion": "キャッシュ読み取りコスト（100万トークンあたり、USD）",
-    "cacheCreationCostPerMillion": "キャッシュ書き込みコスト（100万トークンあたり、USD）"
+    "cacheCreationCostPerMillion": "キャッシュ書き込みコスト（100万トークンあたり、USD）",
+    "rebuildCodex": {
+      "title": "Codex 使用量メンテナンス",
+      "description": "ローカルの rollout ログから Codex セッション使用量を再構築します",
+      "warning": "最初にデータベースを自動バックアップします。元の JSONL が削除済みの履歴は再インポートできません。",
+      "action": "Codex 使用量を再構築",
+      "confirmTitle": "Codex 使用量を再構築しますか？",
+      "confirmMessage": "既存の Codex セッション明細と集計を削除し、ローカルの Codex ログから再インポートします。\n\n削除済みログの履歴は失われます。親 rollout がない fork は保留されます。",
+      "confirmAction": "バックアップして再構築",
+      "completed": "再構築完了：{{imported}} 件インポート、{{errors}} 件エラー、重複候補 {{suspected}} 件、保留ファイル {{deferred}} 件",
+      "failed": "Codex 使用量の再構築に失敗しました：{{error}}"
+    }
   },
   "usageScript": {
     "title": "利用状況を設定",
@@ -1670,9 +1770,13 @@
   },
   "dbUpgrade": {
     "title": "データベースのバージョンが新しすぎます",
-    "description": "このデータベースは新しいバージョンの CC Switch で作成されています。続行するにはアプリを更新してください。更新してもデータは削除されません。",
+    "description": "このデータベースは新しいバージョンの AIswitch+ で作成されており、このビルドでは開けません。データは変更されません。",
     "versionInfo": "データベース v{{db}} · アプリ対応 v{{supported}}",
     "dbPath": "データベースファイル",
+    "updateChannelUnavailableTitle": "自動更新は利用できません",
+    "updateChannelUnavailableDescription": "AIswitch+ のリリースチャンネルはまだ設定されていないため、このビルドでは更新をダウンロードできません。データベースは変更せず、互換性のある AIswitch+ ビルドが利用可能になってから使用してください。",
+    "openConfigDir": "設定フォルダを開く",
+    "quit": "終了",
     "checking": "利用可能な更新を確認中…",
     "updateAvailable": "新しいバージョン v{{version}} が利用可能です。更新すると続行できます。",
     "incompatibleTitle": "更新しても解決できません",
@@ -1681,14 +1785,15 @@
     "downloading": "更新をダウンロード中…",
     "upgradeNow": "アプリを更新",
     "retry": "更新を再試行",
-    "openReleases": "リリースページを開く",
-    "openConfigDir": "設定フォルダを開く",
-    "quit": "終了"
+    "openReleases": "リリースページを開く"
   },
   "errors": {
     "usage_query_failed": "利用状況の取得に失敗しました",
     "configLoadFailedTitle": "設定の読み込みに失敗しました",
-    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nJSON が正しいか確認するか、同じディレクトリのバックアップファイル（config.json.bak など）から復元してください。\n\nアプリを終了して修正してください。"
+    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nJSON が正しいか確認するか、同じディレクトリのバックアップファイル（config.json.bak など）から復元してください。\n\nアプリを終了して修正してください。",
+    "frontendCrashTitle": "画面で問題が発生しました",
+    "frontendCrashMessage": "エラー情報をアプリ診断ログに保存しようとしました。画面を再読み込みし、問題が続く場合は Issue にログを添付してください。",
+    "reloadInterface": "画面を再読み込み"
   },
   "presetSelector": {
     "title": "設定タイプを選択",
@@ -1713,7 +1818,7 @@
       "deleteConfirm": "サーバー「{{id}}」を削除しますか？この操作は元に戻せません。",
       "noServers": "まだサーバーがありません",
       "enabledApps": "有効なアプリ",
-      "noImportFound": "インポートする MCP サーバーが見つかりませんでした。すべてのサーバーは CC Switch で管理されています。",
+      "noImportFound": "インポートする MCP サーバーが見つかりませんでした。すべてのサーバーは AIswitch+ で管理されています。",
       "importSuccess": "{{count}} 個の MCP サーバーをインポートしました",
       "apps": {
         "claude": "Claude",
@@ -1721,7 +1826,8 @@
         "gemini": "Gemini",
         "opencode": "OpenCode",
         "openclaw": "OpenClaw",
-        "hermes": "Hermes"
+        "hermes": "Hermes",
+        "grokbuild": "Grok Build"
       }
     },
     "userLevelPath": "ユーザーレベルの MCP パス",
@@ -2293,10 +2399,10 @@
     "noInstalledDescription": "リポジトリからスキルを発見してインストールするか、既存のスキルをインポートしてください",
     "discover": "スキルを発見",
     "import": "既存をインポート",
-    "importDescription": "CC Switch 統合管理にインポートするスキルを選択してください",
+    "importDescription": "AIswitch+ 統合管理にインポートするスキルを選択してください",
     "importSuccess": "{{count}} 件のスキルをインポートしました",
     "importSelected": "選択をインポート ({{count}})",
-    "noUnmanagedFound": "インポートするスキルが見つかりませんでした。すべてのスキルは CC Switch で管理されています。",
+    "noUnmanagedFound": "インポートするスキルが見つかりませんでした。すべてのスキルは AIswitch+ で管理されています。",
     "unmanagedAvailable": "インポート可能なスキルがあります",
     "foundIn": "発見場所",
     "local": "ローカル",
@@ -2341,7 +2447,7 @@
   },
   "deeplink": {
     "confirmImport": "プロバイダーのインポートを確認",
-    "confirmImportDescription": "次の設定をディープリンクから CC Switch へインポートします",
+    "confirmImportDescription": "次の設定をディープリンクから AIswitch+ へインポートします",
     "importPrompt": "プロンプトをインポート",
     "importPromptDescription": "このシステムプロンプトをインポートするか確認してください",
     "importMcp": "MCP サーバーをインポート",
@@ -2957,5 +3063,38 @@
     "expiredHint": "{{tool}}コマンドを実行してログインを更新してください",
     "queryFailed": "クエリに失敗しました",
     "refresh": "更新"
+  },
+  "grokBuild": {
+    "apiBackend": "API Backend",
+    "contextWindow": "コンテキストウィンドウ",
+    "contextWindowInvalid": "コンテキストウィンドウは正の整数で指定してください",
+    "profile": "クライアントモデルプロファイル",
+    "rawConfig": "config.toml",
+    "invalidToml": "config.toml の形式が不正です: {{error}}"
+  },
+  "xaiOauth": {
+    "authStatus": "xAI OAuth 認証",
+    "accountCount": "利用可能なアカウント: {{count}} 件",
+    "reauthRequired": "再ログインが必要です",
+    "notAuthenticated": "未認証",
+    "selectAccount": "アカウントを選択",
+    "selectAccountPlaceholder": "xAI アカウントを選択",
+    "useDefaultAccount": "デフォルトアカウントを使用",
+    "accounts": "xAI アカウント",
+    "defaultAccount": "デフォルト",
+    "expired": "認証情報が失効しました",
+    "setAsDefault": "デフォルトに設定",
+    "removeAccount": "アカウントを削除",
+    "addOrReauth": "アカウントを追加または再ログイン",
+    "login": "xAI でログイン",
+    "waitingForAuth": "xAI の認証を待っています…",
+    "enterCode": "ブラウザに自動入力されていない場合は、次を入力してください：",
+    "retry": "再試行",
+    "logoutAll": "すべての xAI アカウントを削除",
+    "loginRequired": "先に xAI アカウントへログインしてください"
+  },
+  "managedAuth": {
+    "selectedAccountNeedsReauth": "リンクされたアカウントが存在しないか、再ログインが必要です",
+    "selectedAccountUnavailable": "リンクされたアカウントが存在しないか、再ログインが必要です。別のアカウントを選択してください"
   }
 }

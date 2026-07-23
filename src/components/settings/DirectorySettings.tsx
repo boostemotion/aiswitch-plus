@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { FolderSearch, Undo2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ interface DirectorySettingsProps {
   claudeDir?: string;
   codexDir?: string;
   geminiDir?: string;
+  grokDir?: string;
   opencodeDir?: string;
   openclawDir?: string;
   hermesDir?: string;
@@ -34,6 +35,7 @@ export function DirectorySettings({
   claudeDir,
   codexDir,
   geminiDir,
+  grokDir,
   opencodeDir,
   openclawDir,
   hermesDir,
@@ -42,20 +44,31 @@ export function DirectorySettings({
   onResetDirectory,
 }: DirectorySettingsProps) {
   const { t } = useTranslation();
+  const appConfigInputId = useId();
+  const appConfigDescriptionId = useId();
 
   return (
     <div className="space-y-6">
-      {/* CC Switch 配置目录 - 独立区块 */}
+      {/* AIswitch+ 配置目录 - 独立区块 */}
       <section className="space-y-4">
         <header className="space-y-1">
-          <h3 className="text-sm font-medium">{t("settings.appConfigDir")}</h3>
-          <p className="text-xs text-muted-foreground">
-            {t("settings.appConfigDirDescription")}
-          </p>
+          <h3 className="text-sm font-medium">
+            <label htmlFor={appConfigInputId}>{t("settings.appConfigDir")}</label>
+          </h3>
+          <div id={appConfigDescriptionId} className="space-y-1">
+            <p className="text-xs text-muted-foreground">
+              {t("settings.appConfigDirDescription")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t("settings.appConfigDirCompatibility")}
+            </p>
+          </div>
         </header>
 
         <div className="flex items-center gap-2">
           <Input
+            id={appConfigInputId}
+            aria-describedby={appConfigDescriptionId}
             value={appConfigDir ?? resolvedDirs.appConfig ?? ""}
             placeholder={t("settings.browsePlaceholderApp")}
             className="text-xs"
@@ -117,13 +130,24 @@ export function DirectorySettings({
 
         <DirectoryInput
           label={t("settings.geminiConfigDir")}
-          description={undefined}
+          description={t("settings.geminiConfigDirDescription")}
           value={geminiDir}
           resolvedValue={resolvedDirs.gemini}
           placeholder={t("settings.browsePlaceholderGemini")}
           onChange={(val) => onDirectoryChange("gemini", val)}
           onBrowse={() => onBrowseDirectory("gemini")}
           onReset={() => onResetDirectory("gemini")}
+        />
+
+        <DirectoryInput
+          label={t("settings.grokConfigDir")}
+          description={undefined}
+          value={grokDir}
+          resolvedValue={resolvedDirs.grokbuild}
+          placeholder={t("settings.browsePlaceholderGrok")}
+          onChange={(val) => onDirectoryChange("grokbuild", val)}
+          onBrowse={() => onBrowseDirectory("grokbuild")}
+          onReset={() => onResetDirectory("grokbuild")}
         />
 
         <DirectoryInput
@@ -185,6 +209,7 @@ function DirectoryInput({
   onReset,
 }: DirectoryInputProps) {
   const { t } = useTranslation();
+  const inputId = useId();
   const displayValue = useMemo(
     () => value ?? resolvedValue ?? "",
     [value, resolvedValue],
@@ -193,13 +218,16 @@ function DirectoryInput({
   return (
     <div className="space-y-1.5">
       <div className="space-y-1">
-        <p className="text-xs font-medium text-foreground">{label}</p>
+        <label htmlFor={inputId} className="text-xs font-medium text-foreground">
+          {label}
+        </label>
         {description ? (
           <p className="text-xs text-muted-foreground">{description}</p>
         ) : null}
       </div>
       <div className="flex items-center gap-2">
         <Input
+          id={inputId}
           value={displayValue}
           placeholder={placeholder}
           className="text-xs"

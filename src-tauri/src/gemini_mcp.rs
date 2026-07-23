@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::atomic_write;
+use crate::config::ensure_config_directory;
 use crate::error::AppError;
 use crate::gemini_config::get_gemini_settings_path;
 
@@ -22,7 +23,7 @@ fn read_json_value(path: &Path) -> Result<Value, AppError> {
 
 fn write_json_value(path: &Path, value: &Value) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "Gemini")?;
     }
     let json =
         serde_json::to_string_pretty(value).map_err(|e| AppError::JsonSerialize { source: e })?;

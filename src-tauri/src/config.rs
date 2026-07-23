@@ -1,3 +1,4 @@
+use rusqlite::{backup::Backup, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
@@ -5,6 +6,136 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::AppError;
+
+pub const APP_CONFIG_DIR_NAME: &str = ".aiswitch";
+pub const APP_DATABASE_FILE_NAME: &str = "ai-switch.db";
+const LEGACY_APP_CONFIG_DIR_NAME: &str = ".cc-switch";
+const LEGACY_APP_DATABASE_FILE_NAME: &str = "cc-switch.db";
+
+/// Ensure a managed configuration directory exists without replacing a user-owned link.
+///
+/// `fs::metadata` follows directory symlinks and Windows reparse points (including
+/// NTFS directory junctions), so a resolved directory is safe to reuse. In contrast,
+/// `symlink_metadata` lets us report a broken or otherwise unusable link without
+/// ever removing or recreating it.
+pub fn ensure_config_directory(path: &Path, app_name: &str) -> Result<(), AppError> {
+    if inspect_config_directory(path, app_name)? {
+        return Ok(());
+    }
+
+    if let Err(create_error) = fs::create_dir_all(path) {
+        // A competing process may have created the directory after the initial
+        // inspection. Re-inspect before reporting an error so an existing usable
+        // directory link is never treated as a create failure.
+        if inspect_config_directory(path, app_name)? {
+            return Ok(());
+        }
+
+        return Err(AppError::localized(
+            "config.directory.create_failed",
+            format!(
+                "无法创建 {app_name} 配置目录：{}（{create_error}）",
+                path.display()
+            ),
+            format!(
+                "Unable to create the {app_name} configuration directory: {} ({create_error})",
+                path.display()
+            ),
+        ));
+    }
+
+    // Validate the newly-created path as well. This keeps the same guarantees for
+    // races and unusual filesystem providers as the existing-path branch.
+    if inspect_config_directory(path, app_name)? {
+        return Ok(());
+    }
+
+    Err(AppError::localized(
+        "config.directory.disappeared",
+        format!(
+            "无法使用 {app_name} 配置目录：{}（目录在创建后消失）",
+            path.display()
+        ),
+        format!(
+            "Unable to use the {app_name} configuration directory: {} (the directory disappeared after creation)",
+            path.display()
+        ),
+    ))
+}
+
+/// Return `true` when `path` already exists as a usable directory, `false` when it
+/// is absent, and a diagnostic error for files, broken links, and inaccessible paths.
+fn inspect_config_directory(path: &Path, app_name: &str) -> Result<bool, AppError> {
+    let link_metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(AppError::localized(
+                "config.directory.inspect_failed",
+                format!(
+                    "无法检查 {app_name} 配置目录：{}（检测目录项失败：{error}）",
+                    path.display()
+                ),
+                format!(
+                    "Unable to inspect the {app_name} configuration directory: {} (failed to inspect the directory entry: {error})",
+                    path.display()
+                ),
+            ));
+        }
+    };
+
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(metadata) => Err(invalid_config_directory_error(
+            path,
+            app_name,
+            describe_config_directory_entry(&link_metadata, &metadata),
+        )),
+        Err(error) => Err(invalid_config_directory_error(
+            path,
+            app_name,
+            if link_metadata.file_type().is_symlink() {
+                format!(
+                    "directory symlink or Windows reparse point with an unavailable or inaccessible target ({error})"
+                )
+            } else {
+                format!("inaccessible directory entry ({error})")
+            },
+        )),
+    }
+}
+
+fn describe_config_directory_entry(
+    link_metadata: &fs::Metadata,
+    resolved_metadata: &fs::Metadata,
+) -> &'static str {
+    if link_metadata.file_type().is_symlink() {
+        "directory symlink or Windows reparse point whose target is not a directory"
+    } else if resolved_metadata.is_file() {
+        "regular file"
+    } else {
+        "non-directory filesystem entry"
+    }
+}
+
+fn invalid_config_directory_error(
+    path: &Path,
+    app_name: &str,
+    detected_type: impl AsRef<str>,
+) -> AppError {
+    let detected_type = detected_type.as_ref();
+    AppError::localized(
+        "config.directory.invalid",
+        format!(
+            "{app_name} 配置目录不可用：{}（检测到：{detected_type}）。为保护用户数据，AIswitch+ 不会删除、重命名或替换该路径。",
+            path.display()
+        ),
+        format!(
+            "The {app_name} configuration directory is unusable: {} (detected: {detected_type}). To protect user data, AIswitch+ will not delete, rename, or replace this path.",
+            path.display()
+        ),
+    )
+}
 
 /// 获取用户主目录，带回退和日志
 ///
@@ -179,40 +310,138 @@ pub fn get_claude_settings_path() -> PathBuf {
     settings
 }
 
-/// 获取应用配置目录路径 (~/.cc-switch)
+/// 获取 AIswitch+ 配置目录路径（默认 ~/.aiswitch）。
 pub fn get_app_config_dir() -> PathBuf {
     if let Some(custom) = crate::app_store::get_app_config_dir_override() {
         return custom;
     }
 
-    let default_dir = get_home_dir().join(".cc-switch");
+    get_home_dir().join(APP_CONFIG_DIR_NAME)
+}
 
-    // 兼容 v3.10.3：当用户环境存在 `HOME` 且与真实用户目录不同，
-    // v3.10.3 可能在 `HOME/.cc-switch/` 下创建/使用了数据库。
-    // 这里仅在“默认位置没有数据库”时回退到旧位置，避免再次出现“供应商消失”问题，
-    // 同时也避免新安装因为 `HOME` 被设置而写入非预期路径。
-    #[cfg(windows)]
-    {
-        let default_db = default_dir.join("cc-switch.db");
-        if !default_db.exists() {
-            if let Ok(home_env) = std::env::var("HOME") {
-                let trimmed = home_env.trim();
-                if !trimmed.is_empty() {
-                    let legacy_dir = PathBuf::from(trimmed).join(".cc-switch");
-                    if legacy_dir.join("cc-switch.db").exists() {
-                        log::info!(
-                            "Detected v3.10.3 legacy database at {}, using it instead of {}",
-                            legacy_dir.display(),
-                            default_dir.display()
-                        );
-                        return legacy_dir;
-                    }
-                }
-            }
-        }
+pub fn get_app_database_path() -> PathBuf {
+    get_app_config_dir().join(APP_DATABASE_FILE_NAME)
+}
+
+fn get_legacy_app_config_dir() -> PathBuf {
+    get_home_dir().join(LEGACY_APP_CONFIG_DIR_NAME)
+}
+
+/// Copy existing CCSwitch state into an empty AIswitch+ directory without ever
+/// modifying the legacy source. The SQLite database is copied through SQLite's
+/// backup API so a WAL-backed source remains internally consistent.
+pub fn migrate_legacy_app_data_if_needed() -> Result<bool, AppError> {
+    if crate::app_store::get_app_config_dir_override().is_some() {
+        return Ok(false);
     }
 
-    default_dir
+    migrate_legacy_app_data(&get_legacy_app_config_dir(), &get_app_config_dir())
+}
+
+fn migrate_legacy_app_data(source: &Path, target: &Path) -> Result<bool, AppError> {
+    let source_metadata = match fs::metadata(source) {
+        Ok(metadata) if metadata.is_dir() => metadata,
+        Ok(_) => {
+            return Err(AppError::Config(format!(
+                "旧 CCSwitch 配置路径不是目录: {}",
+                source.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(AppError::io(source, error)),
+    };
+    let _ = source_metadata;
+
+    if target.exists() {
+        if !target.is_dir() {
+            return Err(AppError::Config(format!(
+                "AIswitch+ 配置路径不是目录: {}",
+                target.display()
+            )));
+        }
+        if fs::read_dir(target)
+            .map_err(|error| AppError::io(target, error))?
+            .next()
+            .is_some()
+        {
+            return Ok(false);
+        }
+    } else {
+        fs::create_dir_all(target).map_err(|error| AppError::io(target, error))?;
+    }
+
+    for entry in fs::read_dir(source).map_err(|error| AppError::io(source, error))? {
+        let entry = entry.map_err(|error| AppError::io(source, error))?;
+        let source_path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if matches!(
+            name.as_ref(),
+            LEGACY_APP_DATABASE_FILE_NAME | "cc-switch.db-wal" | "cc-switch.db-shm"
+        ) {
+            continue;
+        }
+        copy_legacy_entry(&source_path, &target.join(entry.file_name()))?;
+    }
+
+    let legacy_db = source.join(LEGACY_APP_DATABASE_FILE_NAME);
+    if legacy_db.is_file() {
+        copy_sqlite_snapshot(&legacy_db, &target.join(APP_DATABASE_FILE_NAME))?;
+    }
+
+    Ok(true)
+}
+
+fn copy_legacy_entry(source: &Path, target: &Path) -> Result<(), AppError> {
+    let metadata = fs::symlink_metadata(source).map_err(|error| AppError::io(source, error))?;
+    if metadata.file_type().is_symlink() {
+        return Err(AppError::Config(format!(
+            "迁移旧 CCSwitch 数据时拒绝跟随链接: {}",
+            source.display()
+        )));
+    }
+
+    if metadata.is_dir() {
+        fs::create_dir_all(target).map_err(|error| AppError::io(target, error))?;
+        for entry in fs::read_dir(source).map_err(|error| AppError::io(source, error))? {
+            let entry = entry.map_err(|error| AppError::io(source, error))?;
+            copy_legacy_entry(&entry.path(), &target.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+
+    if metadata.is_file() {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| AppError::io(parent, error))?;
+        }
+        fs::copy(source, target).map_err(|error| AppError::IoContext {
+            context: format!(
+                "复制旧 CCSwitch 文件失败 ({} -> {})",
+                source.display(),
+                target.display()
+            ),
+            source: error,
+        })?;
+        return Ok(());
+    }
+
+    Err(AppError::Config(format!(
+        "迁移旧 CCSwitch 数据时遇到不支持的目录项: {}",
+        source.display()
+    )))
+}
+
+fn copy_sqlite_snapshot(source: &Path, target: &Path) -> Result<(), AppError> {
+    let source_conn =
+        Connection::open(source).map_err(|error| AppError::Database(error.to_string()))?;
+    let mut target_conn =
+        Connection::open(target).map_err(|error| AppError::Database(error.to_string()))?;
+    let backup = Backup::new(&source_conn, &mut target_conn)
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    backup
+        .step(-1)
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    Ok(())
 }
 
 /// 获取应用配置文件路径
@@ -272,9 +501,10 @@ fn sort_json_keys(value: &Value) -> Value {
 
 /// 写入 JSON 配置文件（键按字母排序，确保确定性输出）
 pub fn write_json_file<T: Serialize>(path: &Path, data: &T) -> Result<(), AppError> {
-    // 确保目录存在
+    // The caller may point at an app directory represented by a symlink or
+    // Windows junction. Validate and reuse it rather than recreating the link.
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "application")?;
     }
 
     let value = serde_json::to_value(data).map_err(|e| AppError::JsonSerialize { source: e })?;
@@ -288,15 +518,18 @@ pub fn write_json_file<T: Serialize>(path: &Path, data: &T) -> Result<(), AppErr
 /// 原子写入文本文件（用于 TOML/纯文本）
 pub fn write_text_file(path: &Path, data: &str) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "application")?;
     }
     atomic_write(path, data.as_bytes())
 }
 
-/// 原子写入：写入临时文件后 rename 替换，避免半写状态
+/// 原子写入：写入同一目录中的临时文件后 rename 替换文件，避免半写状态。
+///
+/// The directory itself is never renamed, removed, or replaced. This is important
+/// when the parent is a user-owned directory symlink or Windows junction.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_config_directory(parent, "application")?;
     }
 
     let parent = path
@@ -315,7 +548,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
     tmp.push(format!("{file_name}.tmp.{ts}"));
 
     {
-        let mut f = fs::File::create(&tmp).map_err(|e| AppError::io(&tmp, e))?;
+        let mut f = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&tmp)
+            .map_err(|e| AppError::io(&tmp, e))?;
         f.write_all(data).map_err(|e| AppError::io(&tmp, e))?;
         f.flush().map_err(|e| AppError::io(&tmp, e))?;
     }
@@ -331,14 +568,31 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
 
     #[cfg(windows)]
     {
-        // Windows 上 rename 目标存在会失败，先移除再重命名（尽量接近原子性）
-        if path.exists() {
-            let _ = fs::remove_file(path);
+        use std::iter::once;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+
+        let tmp_wide: Vec<u16> = tmp.as_os_str().encode_wide().chain(once(0)).collect();
+        let path_wide: Vec<u16> = path.as_os_str().encode_wide().chain(once(0)).collect();
+        // Unlike remove_file + rename, MoveFileExW replaces only the destination file
+        // and never removes or recreates the containing directory or its junction.
+        // SAFETY: both vectors are non-null, NUL-terminated UTF-16 paths that remain
+        // alive for the call; the flags are valid MoveFileExW options.
+        if unsafe {
+            MoveFileExW(
+                tmp_wide.as_ptr(),
+                path_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        } == 0
+        {
+            return Err(AppError::IoContext {
+                context: format!("原子替换失败: {} -> {}", tmp.display(), path.display()),
+                source: std::io::Error::last_os_error(),
+            });
         }
-        fs::rename(&tmp, path).map_err(|e| AppError::IoContext {
-            context: format!("原子替换失败: {} -> {}", tmp.display(), path.display()),
-            source: e,
-        })?;
     }
 
     #[cfg(not(windows))]
@@ -354,6 +608,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
 
     #[test]
     fn derive_mcp_path_from_override_uses_config_dir_for_custom_path() {
@@ -519,6 +774,200 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&sorted_a).unwrap(),
             serde_json::to_string(&sorted_b).unwrap(),
+        );
+    }
+
+    #[test]
+    fn ensure_config_directory_creates_missing_directory_and_reuses_directory() {
+        let temp = TempDir::new().expect("create temp directory");
+        let missing = temp.path().join("missing");
+
+        ensure_config_directory(&missing, "Codex").expect("create missing directory");
+        assert!(missing.is_dir());
+
+        ensure_config_directory(&missing, "Codex").expect("reuse existing directory");
+        assert!(missing.is_dir());
+    }
+
+    #[test]
+    fn ensure_config_directory_rejects_regular_file_without_modifying_it() {
+        let temp = TempDir::new().expect("create temp directory");
+        let file = temp.path().join("not-a-directory");
+        fs::write(&file, "user data").expect("write regular file");
+
+        let error = ensure_config_directory(&file, "Codex").expect_err("regular file must fail");
+        let message = error.to_string();
+        assert!(message.contains("Codex"));
+        assert!(message.contains(&file.display().to_string()));
+        assert!(message.contains("regular file"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "user data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_config_directory_reuses_directory_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("create temp directory");
+        let target = temp.path().join("target");
+        let link = temp.path().join("link");
+        fs::create_dir(&target).expect("create target directory");
+        symlink(&target, &link).expect("create directory symlink");
+
+        ensure_config_directory(&link, "Codex").expect("reuse directory symlink");
+        write_text_file(&link.join("config.toml"), "model = \"test\"")
+            .expect("write through directory symlink");
+
+        assert!(fs::symlink_metadata(&link)
+            .expect("read symlink metadata")
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_to_string(target.join("config.toml")).unwrap(),
+            "model = \"test\""
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_config_directory_rejects_broken_directory_symlink_without_replacing_it() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().expect("create temp directory");
+        let link = temp.path().join("broken-link");
+        symlink(temp.path().join("missing-target"), &link).expect("create broken symlink");
+
+        let error = ensure_config_directory(&link, "Codex").expect_err("broken link must fail");
+        assert!(error.to_string().contains("Codex"));
+        assert!(fs::symlink_metadata(&link)
+            .expect("broken symlink must remain")
+            .file_type()
+            .is_symlink());
+    }
+
+    #[cfg(windows)]
+    fn create_directory_junction(link: &Path, target: &Path) {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .expect("run mklink");
+        assert!(
+            output.status.success(),
+            "mklink /J failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ensure_config_directory_reuses_windows_directory_junction_without_replacing_it() {
+        let temp = TempDir::new().expect("create temp directory");
+        let target = temp.path().join("target");
+        let junction = temp.path().join("junction");
+        fs::create_dir(&target).expect("create junction target");
+        fs::write(target.join("config.toml"), "model = \"previous\"")
+            .expect("create existing config file");
+        create_directory_junction(&junction, &target);
+
+        ensure_config_directory(&junction, "Codex").expect("reuse directory junction");
+        write_text_file(&junction.join("config.toml"), "model = \"test\"")
+            .expect("write through directory junction");
+
+        assert!(fs::symlink_metadata(&junction)
+            .expect("junction must remain")
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::canonicalize(&junction).expect("resolve junction"),
+            fs::canonicalize(&target).expect("resolve target")
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("config.toml")).unwrap(),
+            "model = \"test\""
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ensure_config_directory_rejects_broken_windows_junction_without_replacing_it() {
+        let temp = TempDir::new().expect("create temp directory");
+        let target = temp.path().join("target");
+        let junction = temp.path().join("junction");
+        fs::create_dir(&target).expect("create junction target");
+        create_directory_junction(&junction, &target);
+        fs::remove_dir(&target).expect("remove junction target");
+
+        let error =
+            ensure_config_directory(&junction, "Codex").expect_err("broken junction must fail");
+        assert!(error.to_string().contains("Codex"));
+        assert!(fs::symlink_metadata(&junction)
+            .expect("broken junction must remain")
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn legacy_config_migration_copies_data_to_an_independent_aiswitch_directory() {
+        let temp = TempDir::new().expect("create temporary root");
+        let legacy = temp.path().join(".cc-switch");
+        let target = temp.path().join(".aiswitch");
+        fs::create_dir_all(legacy.join("skills")).expect("create legacy skills directory");
+        fs::write(legacy.join("settings.json"), "{\"language\":\"zh\"}")
+            .expect("write legacy settings");
+        fs::write(legacy.join("skills").join("example.md"), "legacy skill")
+            .expect("write legacy skill");
+
+        let legacy_db = legacy.join("cc-switch.db");
+        let conn = rusqlite::Connection::open(&legacy_db).expect("open legacy database");
+        conn.execute_batch(
+            "CREATE TABLE migration_probe (value TEXT NOT NULL);
+             INSERT INTO migration_probe (value) VALUES ('preserve-me');",
+        )
+        .expect("seed legacy database");
+        drop(conn);
+
+        assert!(
+            migrate_legacy_app_data(&legacy, &target).expect("migrate legacy data"),
+            "the first migration should report a copy"
+        );
+        assert_eq!(
+            fs::read_to_string(legacy.join("settings.json")).unwrap(),
+            "{\"language\":\"zh\"}",
+            "the legacy source must stay untouched"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("skills").join("example.md")).unwrap(),
+            "legacy skill"
+        );
+        assert!(!target.join("cc-switch.db").exists());
+
+        let copied_db = rusqlite::Connection::open(target.join("ai-switch.db"))
+            .expect("open migrated database");
+        let value: String = copied_db
+            .query_row("SELECT value FROM migration_probe", [], |row| row.get(0))
+            .expect("read migrated row");
+        assert_eq!(value, "preserve-me");
+    }
+
+    #[test]
+    fn legacy_config_migration_never_overwrites_an_initialized_aiswitch_directory() {
+        let temp = TempDir::new().expect("create temporary root");
+        let legacy = temp.path().join(".cc-switch");
+        let target = temp.path().join(".aiswitch");
+        fs::create_dir_all(&legacy).expect("create legacy directory");
+        fs::write(legacy.join("settings.json"), "legacy").expect("write legacy settings");
+        fs::create_dir_all(&target).expect("create target directory");
+        fs::write(target.join("settings.json"), "aiswitch").expect("write target settings");
+
+        assert!(
+            !migrate_legacy_app_data(&legacy, &target).expect("inspect initialized target"),
+            "an initialized target must not be replaced"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("settings.json")).unwrap(),
+            "aiswitch"
         );
     }
 }

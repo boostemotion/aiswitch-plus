@@ -68,6 +68,9 @@ pub fn exit_lightweight_mode(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("创建主窗口失败: {e}"))?;
 
+    #[cfg(target_os = "windows")]
+    crate::set_windows_main_window_icon(app);
+
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
