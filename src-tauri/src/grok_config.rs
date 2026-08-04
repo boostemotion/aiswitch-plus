@@ -10,6 +10,9 @@ pub const DEFAULT_MODEL: &str = "grok-4.5";
 pub const DEFAULT_API_BACKEND: &str = "responses";
 pub const DEFAULT_CONTEXT_WINDOW: i64 = 500_000;
 
+#[cfg(target_os = "windows")]
+const MANAGED_GROK_HOME: &str = r"D:\AI\grok";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokModelConfig {
     pub profile: String,
@@ -32,6 +35,544 @@ pub fn get_grok_config_path() -> PathBuf {
     get_grok_config_dir().join("config.toml")
 }
 
+/// The Windows location owned by AIswitch+ for Grok's native installation.
+#[cfg(target_os = "windows")]
+pub fn managed_grok_home_dir() -> PathBuf {
+    crate::settings::get_grok_home_override_dir()
+        .unwrap_or_else(|| PathBuf::from(MANAGED_GROK_HOME))
+}
+
+#[cfg(target_os = "windows")]
+fn managed_grok_source_dir() -> PathBuf {
+    get_home_dir().join(".grok")
+}
+
+/// Inspect the managed Grok home without changing files.
+///
+/// `Ok(true)` means an existing, nonempty default home must be explicitly
+/// confirmed before it can be migrated. `Ok(false)` is ready to prepare. Any
+/// other filesystem shape is rejected rather than guessed at.
+#[cfg(target_os = "windows")]
+pub fn managed_grok_home_requires_migration() -> Result<bool, String> {
+    managed_grok_home_requires_migration_at(&managed_grok_source_dir(), &managed_grok_home_dir())
+}
+
+#[cfg(target_os = "windows")]
+fn managed_grok_home_requires_migration_at(source: &Path, target: &Path) -> Result<bool, String> {
+    let target_metadata = match fs::symlink_metadata(target) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "Unable to inspect managed Grok home {}: {error}",
+                target.display()
+            ))
+        }
+    };
+    if let Some(metadata) = target_metadata.as_ref() {
+        if is_windows_reparse_point(metadata) || !metadata.is_dir() {
+            return Err(format!(
+                "Managed Grok home is not a normal directory: {}",
+                target.display()
+            ));
+        }
+    }
+
+    let source_metadata = match fs::symlink_metadata(source) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Unable to inspect Grok home {}: {error}",
+                source.display()
+            ))
+        }
+    };
+
+    if junction::exists(source).unwrap_or(false) {
+        if managed_grok_junction_matches(source, target)? {
+            return Ok(false);
+        }
+        return Err(format!(
+            "Grok home Junction points to an unexpected target: {}",
+            source.display()
+        ));
+    }
+
+    if is_windows_reparse_point(&source_metadata) || !source_metadata.is_dir() {
+        return Err(format!(
+            "Grok home is not a normal directory: {}",
+            source.display()
+        ));
+    }
+
+    let source_is_empty = directory_is_empty(source)?;
+    let target_is_empty = target_metadata
+        .as_ref()
+        .map(|_| directory_is_empty(target))
+        .transpose()?
+        .unwrap_or(true);
+
+    if source_is_empty {
+        return Ok(false);
+    }
+    if target_is_empty {
+        Ok(true)
+    } else {
+        Err(format!(
+            "Both the default Grok home and managed Grok home contain data: {} and {}",
+            source.display(),
+            target.display()
+        ))
+    }
+}
+
+/// Create the managed home and compatibility Junction. Existing data is only
+/// migrated when the caller has obtained explicit confirmation.
+#[cfg(target_os = "windows")]
+pub fn prepare_managed_grok_home(
+    target_override: Option<&Path>,
+    allow_migration: bool,
+) -> Result<PathBuf, String> {
+    let source = managed_grok_source_dir();
+    let target = target_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(managed_grok_home_dir);
+    validate_managed_grok_target(&source, &target)?;
+    prepare_managed_grok_home_at(&source, &target, allow_migration)?;
+    if target_override.is_some() {
+        crate::settings::set_grok_home_override_dir(&target)
+            .map_err(|error| format!("Unable to save Grok home setting: {error}"))?;
+    }
+    Ok(target)
+}
+
+#[cfg(target_os = "windows")]
+fn validate_managed_grok_target(source: &Path, target: &Path) -> Result<(), String> {
+    if !target.is_absolute() {
+        return Err(format!(
+            "Grok home must be an absolute path: {}",
+            target.display()
+        ));
+    }
+    if windows_paths_equal(source, target) {
+        return Err("Grok home target cannot be the default user home".to_string());
+    }
+    if target.starts_with(source) {
+        return Err("Grok home target cannot be inside the default user home".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn prepare_managed_grok_home_at(
+    source: &Path,
+    target: &Path,
+    allow_migration: bool,
+) -> Result<(), String> {
+    if junction::exists(source).unwrap_or(false) {
+        if managed_grok_junction_matches(source, target)? {
+            return Ok(());
+        }
+        return relocate_managed_grok_home(source, target, allow_migration);
+    }
+    let requires_migration = managed_grok_home_requires_migration_at(source, target)?;
+    if requires_migration && !allow_migration {
+        return Err("grok_managed_home:migration_confirmation_required".to_string());
+    }
+
+    let source_metadata = match fs::symlink_metadata(source) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "Unable to inspect Grok home {}: {error}",
+                source.display()
+            ))
+        }
+    };
+    let target_metadata = match fs::symlink_metadata(target) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "Unable to inspect managed Grok home {}: {error}",
+                target.display()
+            ))
+        }
+    };
+
+    if let Some(metadata) = target_metadata.as_ref() {
+        if is_windows_reparse_point(metadata) || !metadata.is_dir() {
+            return Err(format!(
+                "Managed Grok home is not a normal directory: {}",
+                target.display()
+            ));
+        }
+    }
+
+    if requires_migration {
+        migrate_grok_home(source, target)?;
+        return Ok(());
+    }
+
+    if let Some(metadata) = source_metadata.as_ref() {
+        if is_windows_reparse_point(metadata) || !metadata.is_dir() {
+            return Err(format!(
+                "Grok home is not a normal directory: {}",
+                source.display()
+            ));
+        }
+        if !directory_is_empty(source)? {
+            return Err(format!(
+                "Grok home contains data and requires confirmation: {}",
+                source.display()
+            ));
+        }
+        fs::remove_dir(source).map_err(|error| {
+            format!(
+                "Unable to remove empty Grok home {}: {error}",
+                source.display()
+            )
+        })?;
+    }
+
+    fs::create_dir_all(target).map_err(|error| {
+        format!(
+            "Unable to create managed Grok home {}: {error}",
+            target.display()
+        )
+    })?;
+    create_and_verify_grok_junction(source, target)
+}
+
+/// Move a previously managed Grok home to another user-selected directory.
+/// The active Junction is only replaced after the new copy is complete.
+#[cfg(target_os = "windows")]
+fn relocate_managed_grok_home(
+    source: &Path,
+    target: &Path,
+    allow_migration: bool,
+) -> Result<(), String> {
+    relocate_managed_grok_home_at(source, target, &managed_grok_home_dir(), allow_migration)
+}
+
+#[cfg(target_os = "windows")]
+fn relocate_managed_grok_home_at(
+    source: &Path,
+    target: &Path,
+    current_target: &Path,
+    allow_migration: bool,
+) -> Result<(), String> {
+    if !allow_migration {
+        return Err("grok_managed_home:migration_confirmation_required".to_string());
+    }
+
+    if !managed_grok_junction_matches(source, current_target)? {
+        return Err(format!(
+            "Grok home Junction points to an unexpected target: {}",
+            source.display()
+        ));
+    }
+
+    let source_data = fs::canonicalize(source).map_err(|error| {
+        format!(
+            "Unable to resolve current managed Grok home {}: {error}",
+            source.display()
+        )
+    })?;
+    if target.exists()
+        && windows_paths_equal(
+            &source_data,
+            &fs::canonicalize(target).map_err(|error| {
+                format!(
+                    "Unable to resolve selected Grok home {}: {error}",
+                    target.display()
+                )
+            })?,
+        )
+    {
+        return Ok(());
+    }
+
+    validate_managed_grok_target(source, target)?;
+    if target.exists() && !directory_is_empty(target)? {
+        return Err(format!(
+            "Selected Grok home already contains data: {}",
+            target.display()
+        ));
+    }
+
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Managed Grok home has no parent: {}", target.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Unable to create managed Grok parent {}: {error}",
+            parent.display()
+        )
+    })?;
+    let stage = unique_sibling_path(parent, ".grok.aiswitch-stage")?;
+    fs::create_dir(&stage).map_err(|error| {
+        format!(
+            "Unable to create Grok migration staging directory {}: {error}",
+            stage.display()
+        )
+    })?;
+    if let Err(error) = copy_directory_tree(&source_data, &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+
+    if target.exists() {
+        fs::remove_dir(target).map_err(|error| {
+            format!(
+                "Unable to remove empty selected Grok home {}: {error}",
+                target.display()
+            )
+        })?;
+    }
+    fs::rename(&stage, target)
+        .map_err(|error| format!("Unable to promote Grok migration staging directory: {error}"))?;
+
+    remove_grok_junction(source)?;
+    if let Err(error) = create_and_verify_grok_junction(source, target) {
+        let _ = junction::create(&source_data, source);
+        return Err(error);
+    }
+
+    if let Err(error) = fs::remove_dir_all(&source_data) {
+        log::warn!(
+            "Grok home was moved but the old directory could not be removed {}: {error}",
+            source_data.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn remove_grok_junction(path: &Path) -> Result<(), String> {
+    junction::delete(path).map_err(|error| {
+        format!(
+            "Unable to remove current Grok home Junction {}: {error}",
+            path.display()
+        )
+    })?;
+    if path.exists() {
+        if !fs::symlink_metadata(path)
+            .map_err(|error| {
+                format!(
+                    "Unable to inspect removed Grok Junction {}: {error}",
+                    path.display()
+                )
+            })?
+            .is_dir()
+            || !directory_is_empty(path)?
+        {
+            return Err(format!(
+                "Grok home Junction left an unexpected entry behind: {}",
+                path.display()
+            ));
+        }
+        fs::remove_dir(path).map_err(|error| {
+            format!(
+                "Unable to remove empty Grok Junction directory {}: {error}",
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn migrate_grok_home(source: &Path, target: &Path) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Managed Grok home has no parent: {}", target.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Unable to create managed Grok parent {}: {error}",
+            parent.display()
+        )
+    })?;
+
+    let stage = unique_sibling_path(parent, ".grok.aiswitch-stage")?;
+    fs::create_dir(&stage).map_err(|error| {
+        format!(
+            "Unable to create Grok migration staging directory {}: {error}",
+            stage.display()
+        )
+    })?;
+
+    let copy_result = copy_directory_tree(source, &stage);
+    if let Err(error) = copy_result {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+
+    if target.exists() {
+        if !directory_is_empty(target)? {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!(
+                "Managed Grok home is no longer empty: {}",
+                target.display()
+            ));
+        }
+        fs::remove_dir(target).map_err(|error| {
+            format!(
+                "Unable to remove empty managed Grok home {}: {error}",
+                target.display()
+            )
+        })?;
+    }
+    fs::rename(&stage, target)
+        .map_err(|error| format!("Unable to promote Grok migration staging directory: {error}"))?;
+
+    let backup = unique_sibling_path(
+        source
+            .parent()
+            .ok_or_else(|| format!("Grok home has no parent: {}", source.display()))?,
+        ".grok.aiswitch-backup",
+    )?;
+    if let Err(error) = fs::rename(source, &backup) {
+        let _ = fs::remove_dir_all(target);
+        return Err(format!(
+            "Unable to preserve original Grok home as backup: {error}"
+        ));
+    }
+
+    if let Err(error) = create_and_verify_grok_junction(source, target) {
+        let _ = fs::remove_dir(source);
+        let _ = fs::rename(&backup, source);
+        return Err(error);
+    }
+
+    if let Err(error) = fs::remove_dir_all(&backup) {
+        log::warn!(
+            "Grok migration succeeded but the original backup could not be removed {}: {error}",
+            backup.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(source)
+        .map_err(|error| format!("Unable to read Grok home {}: {error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| format!("Unable to read Grok home entry: {error}"))?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let metadata = fs::symlink_metadata(&source_path).map_err(|error| {
+            format!(
+                "Unable to inspect Grok home entry {}: {error}",
+                source_path.display()
+            )
+        })?;
+        if metadata.file_type().is_symlink() || is_windows_reparse_point(&metadata) {
+            return Err(format!(
+                "Grok migration does not follow linked entries: {}",
+                source_path.display()
+            ));
+        }
+        if metadata.is_dir() {
+            fs::create_dir(&destination_path).map_err(|error| {
+                format!(
+                    "Unable to create Grok migration directory {}: {error}",
+                    destination_path.display()
+                )
+            })?;
+            copy_directory_tree(&source_path, &destination_path)?;
+        } else if metadata.is_file() {
+            fs::copy(&source_path, &destination_path).map_err(|error| {
+                format!(
+                    "Unable to copy Grok home file {}: {error}",
+                    source_path.display()
+                )
+            })?;
+        } else {
+            return Err(format!(
+                "Grok migration encountered unsupported entry: {}",
+                source_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn unique_sibling_path(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("Unable to create a unique Grok migration path: {error}"))?
+        .as_nanos();
+    for attempt in 0..100_u32 {
+        let candidate = parent.join(format!("{prefix}-{seed}-{}-{attempt}", std::process::id()));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "Unable to allocate a unique path under {}",
+        parent.display()
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn directory_is_empty(path: &Path) -> Result<bool, String> {
+    fs::read_dir(path)
+        .map_err(|error| format!("Unable to read directory {}: {error}", path.display()))
+        .map(|mut entries| entries.next().is_none())
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_managed_grok_junction(path: &Path) -> Result<bool, String> {
+    if !junction::exists(path).unwrap_or(false) {
+        return Ok(false);
+    }
+    managed_grok_junction_matches(path, &managed_grok_home_dir())
+}
+
+#[cfg(target_os = "windows")]
+fn managed_grok_junction_matches(source: &Path, target: &Path) -> Result<bool, String> {
+    if !target.is_dir() {
+        return Ok(false);
+    }
+    let source_target = fs::canonicalize(source).map_err(|error| {
+        format!(
+            "Unable to resolve Grok home Junction {}: {error}",
+            source.display()
+        )
+    })?;
+    let expected_target = fs::canonicalize(target).map_err(|error| {
+        format!(
+            "Unable to resolve managed Grok home {}: {error}",
+            target.display()
+        )
+    })?;
+    Ok(windows_paths_equal(&source_target, &expected_target))
+}
+
+#[cfg(target_os = "windows")]
+fn create_and_verify_grok_junction(source: &Path, target: &Path) -> Result<(), String> {
+    junction::create(target, source).map_err(|error| {
+        format!(
+            "Unable to create Grok home Junction {} -> {}: {error}",
+            source.display(),
+            target.display()
+        )
+    })?;
+    if managed_grok_junction_matches(source, target)? {
+        Ok(())
+    } else {
+        Err(format!(
+            "Grok home Junction resolved to an unexpected target: {}",
+            source.display()
+        ))
+    }
+}
+
 /// Restore the managed default Grok home only when no user data can be replaced.
 ///
 /// The native Grok updater runs through `~/.grok/bin`, which normally resolves
@@ -42,14 +583,12 @@ pub fn get_grok_config_path() -> PathBuf {
 pub fn repair_default_grok_junction() -> Result<bool, String> {
     #[cfg(target_os = "windows")]
     {
-        if crate::settings::get_grok_override_dir().is_some()
-            || std::env::var_os("CC_SWITCH_TEST_HOME").is_some()
-        {
+        if std::env::var_os("CC_SWITCH_TEST_HOME").is_some() {
             return Ok(false);
         }
 
         let source = get_home_dir().join(".grok");
-        let target = PathBuf::from(r"D:\AI\grok");
+        let target = managed_grok_home_dir();
         repair_grok_junction_at(&source, &target)
     }
 
@@ -562,6 +1101,98 @@ env_key = "GROK_TEST_API_KEY"
 api_backend = "responses"
 context_window = 500000
 "#
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_grok_home_requires_confirmation_before_migration() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join(".grok");
+        let target = temp.path().join("managed-grok");
+        fs::create_dir_all(&source).expect("create source");
+        fs::write(source.join("session.json"), "keep").expect("seed source data");
+
+        assert!(
+            managed_grok_home_requires_migration_at(&source, &target).expect("inspect migration")
+        );
+        let error = prepare_managed_grok_home_at(&source, &target, false)
+            .expect_err("migration confirmation is required");
+        assert_eq!(error, "grok_managed_home:migration_confirmation_required");
+        assert_eq!(
+            fs::read_to_string(source.join("session.json")).expect("read source"),
+            "keep"
+        );
+        assert!(!target.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_grok_home_migrates_data_then_creates_a_verified_junction() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join(".grok");
+        let target = temp.path().join("managed-grok");
+        fs::create_dir_all(source.join("downloads")).expect("create source");
+        fs::write(source.join("config.toml"), "config").expect("seed config");
+        fs::write(source.join("downloads").join("grok.exe"), "binary").expect("seed binary");
+
+        prepare_managed_grok_home_at(&source, &target, true).expect("migrate home");
+
+        assert!(junction::exists(&source).expect("inspect junction"));
+        assert!(managed_grok_junction_matches(&source, &target).expect("verify junction"));
+        assert_eq!(
+            fs::read_to_string(target.join("config.toml")).expect("read migrated config"),
+            "config"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("downloads").join("grok.exe"))
+                .expect("read migrated binary"),
+            "binary"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_grok_home_can_move_between_selected_directories() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join(".grok");
+        let current_target = temp.path().join("grok-data-one");
+        let next_target = temp.path().join("grok-data-two");
+        fs::create_dir_all(&current_target).expect("create current target");
+        fs::write(current_target.join("config.toml"), "config").expect("seed config");
+        junction::create(&current_target, &source).expect("create current junction");
+
+        relocate_managed_grok_home_at(&source, &next_target, &current_target, true)
+            .expect("move managed home");
+
+        assert!(managed_grok_junction_matches(&source, &next_target).expect("verify junction"));
+        assert_eq!(
+            fs::read_to_string(next_target.join("config.toml")).expect("read moved config"),
+            "config"
+        );
+        assert!(!current_target.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn managed_grok_home_refuses_two_nonempty_homes() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join(".grok");
+        let target = temp.path().join("managed-grok");
+        fs::create_dir_all(&source).expect("create source");
+        fs::create_dir_all(&target).expect("create target");
+        fs::write(source.join("session.json"), "source").expect("seed source");
+        fs::write(target.join("session.json"), "target").expect("seed target");
+
+        assert!(managed_grok_home_requires_migration_at(&source, &target).is_err());
+        assert!(prepare_managed_grok_home_at(&source, &target, true).is_err());
+        assert_eq!(
+            fs::read_to_string(source.join("session.json")).expect("read source"),
+            "source"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("session.json")).expect("read target"),
+            "target"
+        );
     }
 
     #[cfg(windows)]

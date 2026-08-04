@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 #[cfg(unix)]
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 use crate::app_config::AppType;
@@ -415,10 +415,19 @@ pub struct AppSettings {
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
+    /// Shared Codex App/CLI storage moved through the default-path Junction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gemini_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grok_config_dir: Option<String>,
+    /// Native Grok home selected by the user (separate from config override).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grok_home_dir: Option<String>,
+    /// Managed OpenCode storage root selected by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opencode_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,8 +540,11 @@ impl Default for AppSettings {
             visible_apps: None,
             claude_config_dir: None,
             codex_config_dir: None,
+            codex_home_dir: None,
             gemini_config_dir: None,
             grok_config_dir: None,
+            grok_home_dir: None,
+            opencode_home_dir: None,
             opencode_config_dir: None,
             openclaw_config_dir: None,
             hermes_config_dir: None,
@@ -578,6 +590,13 @@ impl AppSettings {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
 
+        self.codex_home_dir = self
+            .codex_home_dir
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
         self.gemini_config_dir = self
             .gemini_config_dir
             .as_ref()
@@ -587,6 +606,13 @@ impl AppSettings {
 
         self.grok_config_dir = self
             .grok_config_dir
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        self.grok_home_dir = self
+            .grok_home_dir
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -892,6 +918,19 @@ pub fn get_codex_override_dir() -> Option<PathBuf> {
         .map(|p| resolve_override_path(p))
 }
 
+pub fn get_codex_home_override_dir() -> Option<PathBuf> {
+    let settings = settings_store().read().ok()?;
+    settings
+        .codex_home_dir
+        .as_ref()
+        .map(|p| resolve_override_path(p))
+}
+
+pub fn set_codex_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.codex_home_dir = Some(path))
+}
+
 pub fn get_gemini_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
     settings
@@ -906,6 +945,32 @@ pub fn get_grok_override_dir() -> Option<PathBuf> {
         .grok_config_dir
         .as_ref()
         .map(|p| resolve_override_path(p))
+}
+
+pub fn get_grok_home_override_dir() -> Option<PathBuf> {
+    let settings = settings_store().read().ok()?;
+    settings
+        .grok_home_dir
+        .as_ref()
+        .map(|p| resolve_override_path(p))
+}
+
+pub fn set_grok_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.grok_home_dir = Some(path))
+}
+
+pub fn get_opencode_home_override_dir() -> Option<PathBuf> {
+    let settings = settings_store().read().ok()?;
+    settings
+        .opencode_home_dir
+        .as_ref()
+        .map(|p| resolve_override_path(p))
+}
+
+pub fn set_opencode_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.opencode_home_dir = Some(path))
 }
 
 pub fn get_opencode_override_dir() -> Option<PathBuf> {

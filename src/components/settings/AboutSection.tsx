@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Stethoscope,
   ExternalLink,
+  HardDrive,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +31,7 @@ import type {
   ToolInstallation,
   ToolInstallationReport,
   ToolLifecycleSafetyReport,
+  GrokHomeStatus,
 } from "@/lib/api/settings";
 import { Badge } from "@/components/ui/badge";
 import { motion } from "framer-motion";
@@ -43,6 +45,7 @@ import { isUpdateAvailable } from "@/lib/version";
 import { UPSTREAM_REPOSITORY_URL } from "@/lib/updater";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { ToolUpgradeConfirmDialog } from "./ToolUpgradeConfirmDialog";
+import { GrokMigrationConfirmDialog } from "./GrokMigrationConfirmDialog";
 import { ToolInstallRow } from "./ToolInstallRow";
 
 interface AboutSectionProps {
@@ -272,6 +275,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     null,
   );
   const [showInstallCommands, setShowInstallCommands] = useState(false);
+  const [grokHomeStatus, setGrokHomeStatus] = useState<GrokHomeStatus | null>(
+    null,
+  );
+  const [codexHomeStatus, setCodexHomeStatus] =
+    useState<GrokHomeStatus | null>(null);
+  const [opencodeHomeStatus, setOpenCodeHomeStatus] =
+    useState<GrokHomeStatus | null>(null);
 
   const [wslShellByTool, setWslShellByTool] = useState<
     Record<string, WslShellPreference>
@@ -289,9 +299,16 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     toolNames: ToolName[];
     plans: ToolInstallationReport[];
   } | null>(null);
+  const [pendingGrokMigration, setPendingGrokMigration] = useState<{
+    toolNames: ToolName[];
+    toolName: "grok" | "opencode" | "codex";
+    action: ToolLifecycleAction | "migrate";
+    targetPath: string;
+  } | null>(null);
   // setState is asynchronous, so this ref closes the double-confirm window before
   // the modal can unmount and the normal busy-state render can take effect.
   const upgradeConfirmationInFlight = useRef(false);
+  const grokMigrationConfirmationInFlight = useRef(false);
   // 升级 preflight(probe 阶段)的 in-flight 工具集合。
   // probeToolInstallations 是个 1-3 秒级别的跨进程探测(对每个工具跑 --version + canonicalize),
   // 在它返回之前 toolActions / batchAction 都还没被置位 → 按钮不会 disabled → 用户快速双击
@@ -341,6 +358,111 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   const toolVersionByName = useMemo(() => {
     return new Map(toolVersions.map((tool) => [tool.name, tool]));
   }, [toolVersions]);
+
+  const refreshGrokHomeStatus = useCallback(async () => {
+    if (!isWindows()) return;
+    try {
+      setGrokHomeStatus(await settingsApi.getGrokHomeStatus());
+    } catch (error) {
+      console.error("[AboutSection] Failed to inspect Grok home", error);
+      setGrokHomeStatus(null);
+    }
+  }, []);
+
+  const refreshOpenCodeHomeStatus = useCallback(async () => {
+    try {
+      setOpenCodeHomeStatus(await settingsApi.getOpenCodeHomeStatus());
+    } catch (error) {
+      console.error("[AboutSection] Failed to inspect OpenCode home", error);
+      setOpenCodeHomeStatus(null);
+    }
+  }, []);
+
+  const refreshCodexHomeStatus = useCallback(async () => {
+    if (!isWindows()) return;
+    try {
+      setCodexHomeStatus(await settingsApi.getCodexHomeStatus());
+    } catch (error) {
+      console.error("[AboutSection] Failed to inspect Codex home", error);
+      setCodexHomeStatus(null);
+    }
+  }, []);
+
+  const selectGrokHomeForAction = useCallback(
+    async (action: ToolLifecycleAction | "migrate") => {
+      let targetPath: string | null;
+      try {
+        targetPath = await settingsApi.pickDirectory(
+          grokHomeStatus?.targetDir || "D:\\AI\\grok",
+        );
+      } catch (error) {
+        toast.error(t("settings.grokMigration.failed"), {
+          description: extractErrorMessage(error) || undefined,
+          closeButton: true,
+        });
+        return false;
+      }
+      if (!targetPath) return false;
+      setPendingGrokMigration({
+        toolNames: ["grok"],
+        toolName: "grok",
+        action,
+        targetPath,
+      });
+      return true;
+    },
+    [grokHomeStatus?.targetDir, t],
+  );
+
+  const selectOpenCodeHomeForAction = useCallback(
+    async (action: ToolLifecycleAction | "migrate") => {
+      try {
+        const targetPath = await settingsApi.pickDirectory(
+          opencodeHomeStatus?.targetDir || "D:\\AI\\opencode",
+        );
+        if (!targetPath) return false;
+        setPendingGrokMigration({
+          toolNames: ["opencode"],
+          toolName: "opencode",
+          action,
+          targetPath,
+        });
+        return true;
+      } catch (error) {
+        toast.error(t("settings.grokMigration.failed"), {
+          description: extractErrorMessage(error) || undefined,
+          closeButton: true,
+        });
+        return false;
+      }
+    },
+    [opencodeHomeStatus?.targetDir, t],
+  );
+
+  const selectCodexHomeForAction = useCallback(
+    async (action: ToolLifecycleAction | "migrate") => {
+      try {
+        const targetPath = await settingsApi.pickDirectory(
+          codexHomeStatus?.targetDir || "D:\\AI\\codex\\home",
+        );
+        if (!targetPath) return false;
+        setPendingGrokMigration({
+          toolNames: ["codex"],
+          toolName: "codex",
+          action,
+          targetPath,
+        });
+        return true;
+      } catch (error) {
+        toast.error(t("settings.storageMigration.failed"), {
+          description: extractErrorMessage(error) || undefined,
+          closeButton: true,
+        });
+        return false;
+      }
+    },
+    [codexHomeStatus?.targetDir, t],
+  );
 
   const updatableToolNames = useMemo(
     () =>
@@ -488,6 +610,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
 
     void loadAppVersion();
     void loadAllToolVersions();
+    void refreshGrokHomeStatus();
+    void refreshOpenCodeHomeStatus();
+    void refreshCodexHomeStatus();
     return () => {
       active = false;
     };
@@ -590,7 +715,11 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
 
   // 实际执行安装/升级的串行循环（已通过任何必要的确认后才调用）。
   const executeRun = useCallback(
-    async (toolNames: ToolName[], action: ToolLifecycleAction) => {
+    async (
+      toolNames: ToolName[],
+      action: ToolLifecycleAction,
+      confirmGrokMigration = false,
+    ) => {
       const isBatch = toolNames.length > 1;
       if (isBatch) {
         setBatchAction(action);
@@ -621,6 +750,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             [toolName],
             action,
             wslShellByTool,
+            confirmGrokMigration && toolName === "grok",
           );
           protectedLinksVerified.push(
             ...executionResult.protected_links_verified,
@@ -810,6 +940,30 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     async (toolNames: ToolName[], action: ToolLifecycleAction) => {
       if (toolNames.length === 0) return;
       if (
+        action === "install" &&
+        toolNames.length === 1 &&
+        toolNames[0] === "grok"
+      ) {
+        await selectGrokHomeForAction("install");
+        return;
+      }
+      if (
+        action === "install" &&
+        toolNames.length === 1 &&
+        toolNames[0] === "opencode"
+      ) {
+        await selectOpenCodeHomeForAction("install");
+        return;
+      }
+      if (
+        action === "install" &&
+        toolNames.length === 1 &&
+        toolNames[0] === "codex"
+      ) {
+        await selectCodexHomeForAction("install");
+        return;
+      }
+      if (
         toolNames.some(
           (name) => preflightTools.has(name) || toolActions[name] !== undefined,
         )
@@ -882,6 +1036,25 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           return;
         }
 
+        const grokMigration = safetyReports.find(
+          (report) =>
+            report.tool === "grok" &&
+            report.reason === "grok_migration_required",
+        );
+        if (grokMigration) {
+          await selectGrokHomeForAction(action);
+          return;
+        }
+        const codexMigration = safetyReports.find(
+          (report) =>
+            report.tool === "codex" &&
+            report.reason === "codex_migration_required",
+        );
+        if (codexMigration) {
+          await selectCodexHomeForAction(action);
+          return;
+        }
+
         const blocked = safetyReports.find(
           (report) => !report.allows_execution,
         );
@@ -926,6 +1099,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       describeLifecycleSafetyError,
       executeRun,
       preflightTools,
+      selectGrokHomeForAction,
+      selectOpenCodeHomeForAction,
+      selectCodexHomeForAction,
       t,
       toolActions,
       wslShellByTool,
@@ -962,6 +1138,82 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   }, [pendingUpgrade, executeRun, preflightTools, toolActions]);
 
   const handleCancelUpgrade = useCallback(() => setPendingUpgrade(null), []);
+
+  const handleConfirmGrokMigration = useCallback(() => {
+    if (!pendingGrokMigration || grokMigrationConfirmationInFlight.current) {
+      return;
+    }
+    const { toolNames, toolName, action, targetPath } = pendingGrokMigration;
+    grokMigrationConfirmationInFlight.current = true;
+    setPendingGrokMigration(null);
+    setPreflightTools((prev) => {
+      const next = new Set(prev);
+      toolNames.forEach((name) => next.add(name));
+      return next;
+    });
+    void (async () => {
+      try {
+        if (toolName === "grok") {
+          await settingsApi.prepareGrokHome(targetPath, true);
+        } else if (toolName === "opencode") {
+          await settingsApi.prepareOpenCodeHome(targetPath, true);
+        } else {
+          await settingsApi.prepareCodexHome(targetPath, true);
+        }
+        if (action === "migrate") {
+          await refreshToolVersions(toolNames, wslShellByTool);
+          await refreshGrokHomeStatus();
+          await refreshOpenCodeHomeStatus();
+          await refreshCodexHomeStatus();
+          toast.success(
+            toolName === "opencode"
+              ? "OpenCode 迁移成功"
+              : toolName === "codex"
+                ? t("settings.storageMigration.codexDone")
+                : t("settings.grokMigration.done"),
+          );
+        } else {
+          await executeRun(toolNames, action);
+          await refreshGrokHomeStatus();
+          await refreshOpenCodeHomeStatus();
+          await refreshCodexHomeStatus();
+        }
+      } catch (error) {
+        toast.error(
+          toolName === "opencode"
+            ? "OpenCode 迁移失败"
+            : toolName === "codex"
+              ? t("settings.storageMigration.failed")
+              : t("settings.grokMigration.failed"),
+          {
+            description: extractErrorMessage(error) || undefined,
+            closeButton: true,
+          },
+        );
+      } finally {
+        grokMigrationConfirmationInFlight.current = false;
+        setPreflightTools((prev) => {
+          const next = new Set(prev);
+          toolNames.forEach((name) => next.delete(name));
+          return next;
+        });
+      }
+    })();
+  }, [
+    pendingGrokMigration,
+    executeRun,
+    refreshGrokHomeStatus,
+    refreshOpenCodeHomeStatus,
+    refreshCodexHomeStatus,
+    refreshToolVersions,
+    t,
+    wslShellByTool,
+  ]);
+
+  const handleCancelGrokMigration = useCallback(
+    () => setPendingGrokMigration(null),
+    [],
+  );
 
   const displayVersion = version ?? t("common.unknown");
 
@@ -1159,6 +1411,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                   : isOutdated && hasForegroundUpdate(toolName)
                     ? "update"
                     : null;
+            const showGrokMigration = isWindows() && toolName === "grok";
+            const showOpenCodeMigration =
+              isWindows() && toolName === "opencode";
+            const showCodexMigration = isWindows() && toolName === "codex";
             const runningAction = toolActions[toolName];
             const title = tool?.version || tool?.error || t("common.unknown");
             const conflicts = toolDiagnostics[toolName];
@@ -1318,6 +1574,51 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                     <span className="text-right text-xs text-muted-foreground">
                       {t("settings.antigravityCliAutoUpdate")}
                     </span>
+                  ) : showGrokMigration || showOpenCodeMigration || showCodexMigration ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1.5 text-xs"
+                        onClick={() =>
+                            void (showGrokMigration
+                              ? selectGrokHomeForAction("migrate")
+                              : showOpenCodeMigration
+                                ? selectOpenCodeHomeForAction("migrate")
+                                : selectCodexHomeForAction("migrate"))
+                        }
+                        disabled={isToolVersionLoading || isAnyBusy}
+                      >
+                        {runningAction ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <HardDrive className="h-3.5 w-3.5" />
+                        )}
+                        {t("settings.grokMigration.migrate")}
+                      </Button>
+                      {action && (
+                        <Button
+                          size="sm"
+                          variant={action === "install" ? "outline" : "default"}
+                          className="h-7 gap-1.5 text-xs"
+                          onClick={() =>
+                            handleRunToolAction([toolName], action)
+                          }
+                          disabled={isToolVersionLoading || isAnyBusy}
+                        >
+                          {runningAction ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : action === "install" ? (
+                            <Download className="h-3.5 w-3.5" />
+                          ) : (
+                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                          )}
+                          {action === "install"
+                            ? t("settings.toolInstall")
+                            : t("settings.toolUpdate")}
+                        </Button>
+                      )}
+                    </div>
                   ) : action ? (
                     <Button
                       size="sm"
@@ -1399,6 +1700,32 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         displayName={toolDisplayName}
         onConfirm={handleConfirmUpgrade}
         onCancel={handleCancelUpgrade}
+      />
+      <GrokMigrationConfirmDialog
+        isOpen={pendingGrokMigration !== null}
+        action={pendingGrokMigration?.action ?? "install"}
+        toolName={
+          pendingGrokMigration?.toolName === "opencode"
+            ? "OpenCode"
+            : pendingGrokMigration?.toolName === "codex"
+              ? "Codex"
+            : "Grok Build"
+        }
+        targetPath={pendingGrokMigration?.targetPath ?? ""}
+        sourcePath={
+          pendingGrokMigration?.toolName === "opencode"
+            ? "%USERPROFILE%\\.config\\opencode + %USERPROFILE%\\.local\\share\\opencode"
+            : pendingGrokMigration?.toolName === "codex"
+              ? "%USERPROFILE%\\.codex"
+            : "%USERPROFILE%\\.grok"
+        }
+        destinationPath={
+          pendingGrokMigration?.toolName === "opencode"
+            ? `${pendingGrokMigration?.targetPath ?? ""}\\config + ${pendingGrokMigration?.targetPath ?? ""}\\data`
+            : (pendingGrokMigration?.targetPath ?? "")
+        }
+        onConfirm={handleConfirmGrokMigration}
+        onCancel={handleCancelGrokMigration}
       />
     </motion.section>
   );

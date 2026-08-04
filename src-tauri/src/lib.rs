@@ -7,6 +7,7 @@ mod claude_mcp;
 mod claude_plugin;
 mod codex_config;
 mod codex_history_migration;
+mod codex_home;
 mod codex_state_db;
 mod commands;
 mod config;
@@ -1578,6 +1579,12 @@ pub fn run() {
             commands::delete_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::get_grok_home_status,
+            commands::prepare_grok_home,
+            commands::get_codex_home_status,
+            commands::prepare_codex_home,
+            commands::get_opencode_home_status,
+            commands::prepare_opencode_home,
             commands::preflight_tool_lifecycle_action,
             commands::run_tool_lifecycle_action,
             commands::probe_tool_installations,

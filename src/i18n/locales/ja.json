@@ -861,7 +861,35 @@
     "toolActionDone": "{{count}} 個のツールの{{action}}が完了しました",
     "toolActionPartial": "{{succeeded}} 個成功、{{failed}} 個失敗（{{action}}）",
     "toolActionFailed": "インストール/更新コマンドの実行に失敗しました",
-    "toolLifecycleSafety": {
+      "grokMigration": {
+        "target": "Target directory: {{path}}",
+        "migrate": "Migrate",
+        "done": "Grok Build was migrated successfully",
+        "failed": "Grok Build migration failed",
+        "title": "Move Grok Build to D: drive",
+        "description": "AIswitch+ found an existing Grok Build home. It will move it to the managed D: location before continuing.",
+        "source": "Current location: %USERPROFILE%\\.grok",
+        "destination": "Managed location: D:\\AI\\grok",
+        "safety": "Files are copied to a staging directory first. The default location becomes a Junction only after the copy succeeds.",
+        "install": "Move and install",
+        "update": "Move and update"
+      },
+      "storageMigration": {
+        "target": "移行先: {{path}}",
+        "migrate": "移行",
+        "codexDone": "Codex の移行が完了しました",
+        "failed": "移行に失敗しました",
+        "safety": "先にステージング ディレクトリへコピーし、成功後に既定の場所を Junction に変更します。Codex の移行前に Codex App とすべての Codex CLI を終了してください。",
+        "install": "移行してインストール",
+        "update": "移行して更新"
+      },
+      "toolLifecycleSafety": {
+        "codex_migration_required": "Codex には {{path}} に共有データがあります。Codex App を終了してから D: への移行を確認してください。",
+        "codex_managed_home_conflict": "Codex の既定ディレクトリと管理ディレクトリを安全に調整できません: {{path}}。ファイルは変更されていません。",
+        "managed_codex_home": "Codex App と CLI は検証済みの既定ディレクトリ Junction を通じて管理ストレージを共有しています。",
+        "grok_migration_required": "Grok Build has existing data at {{path}}. Confirm migration to D:\\AI\\grok before continuing.",
+        "grok_managed_home_conflict": "Grok Build's default and managed homes cannot be reconciled safely: {{path}}. No files were changed.",
+        "managed_grok_home": "Grok Build is managed at D:\\AI\\grok through its verified default-directory Junction.",
       "blocked_title": "設定リンクを保護するため操作を停止しました",
       "preflight_failed": "ライフサイクルの安全確認を完了できなかったため、操作は開始していません",
       "unknown": "{{tool}} の設定状態が不明なため、安全に実行できません: {{path}}。操作は開始していません。",

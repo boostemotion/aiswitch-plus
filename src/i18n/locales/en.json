@@ -861,7 +861,35 @@
     "toolActionDone": "{{action}} completed for {{count}} tool(s)",
     "toolActionPartial": "{{action}} succeeded for {{succeeded}}, failed for {{failed}}",
     "toolActionFailed": "Install/update command failed",
-    "toolLifecycleSafety": {
+      "grokMigration": {
+        "target": "Target directory: {{path}}",
+        "migrate": "Migrate",
+        "done": "Grok Build was migrated successfully",
+        "failed": "Grok Build migration failed",
+        "title": "Move Grok Build to D: drive",
+        "description": "AIswitch+ found an existing Grok Build home. It will move it to the managed D: location before continuing.",
+        "source": "Current location: %USERPROFILE%\\.grok",
+        "destination": "Managed location: D:\\AI\\grok",
+        "safety": "Files are copied to a staging directory first. The default location becomes a Junction only after the copy succeeds.",
+        "install": "Move and install",
+        "update": "Move and update"
+      },
+      "storageMigration": {
+        "target": "Target directory: {{path}}",
+        "migrate": "Migrate",
+        "codexDone": "Codex was migrated successfully",
+        "failed": "Migration failed",
+        "safety": "Files are copied to a staging directory first. The default location becomes a Junction only after the copy succeeds. Quit the Codex App and all Codex CLI processes before migrating Codex.",
+        "install": "Move and install",
+        "update": "Move and update"
+      },
+      "toolLifecycleSafety": {
+        "codex_migration_required": "Codex has shared data at {{path}}. Quit the Codex App, then confirm migration to D: before continuing.",
+        "codex_managed_home_conflict": "Codex's default and managed homes cannot be reconciled safely: {{path}}. No files were changed.",
+        "managed_codex_home": "The Codex App and CLI share managed storage through the verified default-directory Junction.",
+        "grok_migration_required": "Grok Build has existing data at {{path}}. Confirm migration to D:\\AI\\grok before continuing.",
+        "grok_managed_home_conflict": "Grok Build's default and managed homes cannot be reconciled safely: {{path}}. No files were changed.",
+        "managed_grok_home": "Grok Build is managed at D:\\AI\\grok through its verified default-directory Junction.",
       "blocked_title": "Action blocked to protect the configuration link",
       "preflight_failed": "The lifecycle safety check could not be completed; no action was started",
       "unknown": "{{tool}} could not be safely run because its configuration state is unknown: {{path}}. No action was started.",

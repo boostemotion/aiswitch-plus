@@ -268,6 +268,48 @@ export const settingsApi = {
     });
   },
 
+  async getGrokHomeStatus(): Promise<GrokHomeStatus> {
+    return await invoke("get_grok_home_status");
+  },
+
+  async getCodexHomeStatus(): Promise<GrokHomeStatus> {
+    return await invoke("get_codex_home_status");
+  },
+
+  async prepareGrokHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_grok_home", {
+      targetDir,
+      confirmMigration,
+    });
+  },
+
+  async prepareCodexHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_codex_home", {
+      targetDir,
+      confirmMigration,
+    });
+  },
+
+  async getOpenCodeHomeStatus(): Promise<GrokHomeStatus> {
+    return await invoke("get_opencode_home_status");
+  },
+
+  async prepareOpenCodeHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_opencode_home", {
+      targetDir,
+      confirmMigration,
+    });
+  },
+
   async runToolLifecycleAction(
     tools: string[],
     action: "install" | "update",
@@ -275,11 +317,13 @@ export const settingsApi = {
       string,
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
+    confirmGrokMigration?: boolean,
   ): Promise<ToolLifecycleExecutionResult> {
     return await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
+      confirmGrokMigration,
     });
   },
 
@@ -333,6 +377,12 @@ export interface ToolLifecycleSafetyReport {
   reason: string;
   config_path: string;
   config_is_link: boolean;
+}
+
+export interface GrokHomeStatus {
+  managed: boolean;
+  needsMigration: boolean;
+  targetDir: string;
 }
 
 export interface PackageJunctionRestoreReport {

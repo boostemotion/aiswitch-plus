@@ -861,7 +861,35 @@
     "toolActionDone": "{{count}} 個工具{{action}}完成",
     "toolActionPartial": "{{succeeded}} 個{{action}}成功，{{failed}} 個失敗",
     "toolActionFailed": "安裝／更新命令執行失敗",
-    "toolLifecycleSafety": {
+      "grokMigration": {
+        "target": "目標目錄：{{path}}",
+        "migrate": "移轉",
+        "done": "Grok Build 移轉成功",
+        "failed": "Grok Build 移轉失敗",
+        "title": "將 Grok Build 移轉到 D 槽",
+        "description": "AIswitch+ 發現既有的 Grok Build 主目錄。繼續前會將它移轉到受管的 D 槽位置。",
+        "source": "目前位置：%USERPROFILE%\\.grok",
+        "destination": "受管位置：D:\\AI\\grok",
+        "safety": "檔案會先複製到暫存目錄；複製成功後才將預設位置改為 Junction。",
+        "install": "移轉並安裝",
+        "update": "移轉並升級"
+      },
+      "storageMigration": {
+        "target": "目標目錄：{{path}}",
+        "migrate": "遷移",
+        "codexDone": "Codex 遷移成功",
+        "failed": "遷移失敗",
+        "safety": "檔案會先複製到暫存目錄；複製成功後才將預設位置改為 Junction。遷移 Codex 前請先結束 Codex App 和所有 Codex CLI。",
+        "install": "遷移並安裝",
+        "update": "遷移並升級"
+      },
+      "toolLifecycleSafety": {
+        "codex_migration_required": "Codex 在 {{path}} 中已有共用資料。請先結束 Codex App，再確認遷移到 D 槽後繼續。",
+        "codex_managed_home_conflict": "無法安全協調 Codex 的預設目錄與受管目錄：{{path}}。未修改任何檔案。",
+        "managed_codex_home": "Codex App 與 CLI 正透過已驗證的預設目錄 Junction 共用受管儲存空間。",
+        "grok_migration_required": "Grok Build 在 {{path}} 中已有資料。請確認移轉到 D:\\AI\\grok 後再繼續。",
+        "grok_managed_home_conflict": "無法安全協調 Grok Build 的預設目錄與受管目錄：{{path}}。未修改任何檔案。",
+        "managed_grok_home": "Grok Build 已透過已驗證的預設目錄 Junction 受管於 D:\\AI\\grok。",
       "blocked_title": "為保護設定連結，已封鎖操作",
       "preflight_failed": "無法完成生命週期安全檢查，未啟動任何操作",
       "unknown": "由於設定狀態未知，無法安全執行 {{tool}}：{{path}}。未啟動任何操作。",

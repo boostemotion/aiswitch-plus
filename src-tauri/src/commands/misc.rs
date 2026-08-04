@@ -349,11 +349,150 @@ pub async fn preflight_tool_lifecycle_action(
     .map_err(|e| format!("tool lifecycle preflight task join error: {e}"))?
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrokHomeStatus {
+    pub managed: bool,
+    pub needs_migration: bool,
+    pub target_dir: String,
+}
+
+#[tauri::command]
+pub fn get_grok_home_status() -> Result<GrokHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::grok_config::managed_grok_home_dir();
+        let needs_migration = crate::grok_config::managed_grok_home_requires_migration()?;
+        let managed = !needs_migration
+            && crate::grok_config::is_managed_grok_junction(
+                &crate::config::get_home_dir().join(".grok"),
+            )?;
+        return Ok(GrokHomeStatus {
+            managed,
+            needs_migration,
+            target_dir: target.display().to_string(),
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Ok(GrokHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_grok_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("grok_home_invalid_target".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        return crate::grok_config::prepare_managed_grok_home(Some(&target), confirm_migration)
+            .map(|path| path.display().to_string());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("grok_home_unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn get_codex_home_status() -> Result<GrokHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::codex_home::managed_codex_home_dir();
+        let needs_migration = crate::codex_home::managed_codex_home_requires_migration()?;
+        let managed = !needs_migration
+            && crate::codex_home::is_managed_codex_junction(
+                &crate::config::get_home_dir().join(".codex"),
+            )?;
+        return Ok(GrokHomeStatus {
+            managed,
+            needs_migration,
+            target_dir: target.display().to_string(),
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Ok(GrokHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_codex_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("codex_home_invalid_target".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        return crate::codex_home::prepare_managed_codex_home(Some(&target), confirm_migration)
+            .map(|path| path.display().to_string());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("codex_home_unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn get_opencode_home_status() -> Result<GrokHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::opencode_config::managed_opencode_home_dir();
+        return Ok(GrokHomeStatus {
+            managed: !crate::opencode_config::managed_opencode_home_requires_migration()?,
+            needs_migration: crate::opencode_config::managed_opencode_home_requires_migration()?,
+            target_dir: target.display().to_string(),
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(GrokHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_opencode_home(
+    target_dir: String,
+    confirm_migration: bool,
+) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("opencode_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        return crate::opencode_config::prepare_managed_opencode_home(&target, confirm_migration)
+            .map(|path| path.display().to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("opencode_home_unsupported_platform".to_string())
+    }
+}
+
 #[tauri::command]
 pub async fn run_tool_lifecycle_action(
     tools: Vec<String>,
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+    confirm_grok_migration: Option<bool>,
 ) -> Result<ToolLifecycleExecutionResult, String> {
     let action = ToolLifecycleAction::from_str(&action)?;
     let requested = normalize_requested_tools(&tools);
@@ -370,6 +509,18 @@ pub async fn run_tool_lifecycle_action(
     // restoration share one blocking task. A protected configuration link only
     // permits an anchored package-manager update, never a tool-owned self-updater.
     tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let managed_grok_home = if requested.contains(&"grok") {
+            Some(crate::grok_config::prepare_managed_grok_home(
+                None,
+                confirm_grok_migration.unwrap_or(false),
+            )?)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "windows"))]
+        let managed_grok_home: Option<PathBuf> = None;
+
         let plans = preflight_requested_tools(&requested, action)?;
         let overrides = plans
             .iter()
@@ -392,7 +543,8 @@ pub async fn run_tool_lifecycle_action(
         verify_protected_link_snapshots(&plans, false)?;
         #[cfg(target_os = "windows")]
         verify_package_junction_restore_guards(&plans)?;
-        let run_result = run_tool_lifecycle_silently(&command_line, label);
+        let run_result =
+            run_tool_lifecycle_silently(&command_line, label, managed_grok_home.as_deref());
         verify_protected_link_snapshots(&plans, true)?;
 
         // npm can replace the retained package Junction before a later lifecycle
@@ -425,6 +577,10 @@ pub async fn run_tool_lifecycle_action(
         #[cfg(target_os = "windows")]
         verify_restored_package_junctions(&plans)?;
         run_result?;
+        #[cfg(target_os = "windows")]
+        if let Some(home) = managed_grok_home.as_deref() {
+            verify_managed_grok_installation(home)?;
+        }
 
         Ok(ToolLifecycleExecutionResult {
             protected_links_verified: plans
@@ -444,7 +600,11 @@ pub async fn run_tool_lifecycle_action(
 /// 后者仍保留给 provider 切换等需要交互式终端的场景）。
 /// 失败时只返回稳定的退出状态，避免将安装器输出中的路径、环境或凭据片段显示到前端。
 #[cfg(not(target_os = "windows"))]
-fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
+fn run_tool_lifecycle_silently(
+    command_line: &str,
+    _label: &str,
+    _managed_grok_home: Option<&Path>,
+) -> Result<(), String> {
     use std::process::Command;
     // command_line 是 bash 风格脚本（含 `set -e` 与多行命令）；强制用 bash 执行，
     // 避免用户默认 shell 为 fish/zsh 时 `set -e` 等语义不一致。
@@ -502,10 +662,31 @@ fn windows_powershell_path() -> Option<PathBuf> {
     windows_system_executable(&["WindowsPowerShell", "v1.0", "powershell.exe"])
 }
 
+#[cfg(target_os = "windows")]
+fn verify_managed_grok_installation(home: &Path) -> Result<(), String> {
+    use std::process::Command;
+
+    let executable = home.join("bin").join("grok.exe");
+    let output = Command::new(executable)
+        .arg("--version")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|_| "tool_lifecycle_failed:verification".to_string())?;
+    output
+        .status
+        .success()
+        .then_some(())
+        .ok_or_else(|| "tool_lifecycle_failed:verification".to_string())
+}
+
 /// Windows 静默执行：命令直接作为 `cmd.exe /D /C` 参数传入，避免在共享临时目录
 /// 创建、再按路径执行可被替换的批处理文件。`/D` 禁用 AutoRun，避免环境脚本注入。
 #[cfg(target_os = "windows")]
-fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
+fn run_tool_lifecycle_silently(
+    command_line: &str,
+    _label: &str,
+    managed_grok_home: Option<&Path>,
+) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -526,7 +707,8 @@ fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), S
         return Err("tool_lifecycle_failed:prepare".to_string());
     }
 
-    let output = Command::new(windows_cmd_path()?)
+    let mut command = Command::new(windows_cmd_path()?);
+    command
         .arg("/D")
         .arg("/S")
         .arg("/C")
@@ -534,7 +716,11 @@ fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), S
         // as a normal argv consumer. Wrap the complete script ourselves and keep
         // its already-quoted paths verbatim inside that one cmd command string.
         .raw_arg(format!("\"{command_line}\""))
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW);
+    if let Some(home) = managed_grok_home {
+        command.env("GROK_HOME", home);
+    }
+    let output = command
         .output()
         .map_err(|_| "tool_lifecycle_failed:launch".to_string())?;
 
@@ -1132,6 +1318,86 @@ fn preflight_tool_lifecycle(tool: &str, action: ToolLifecycleAction) -> ToolLife
         }
     };
 
+    #[cfg(target_os = "windows")]
+    if tool == "grok" {
+        match crate::grok_config::managed_grok_home_requires_migration() {
+            Ok(true) => {
+                return ToolLifecycleSafetyPlan {
+                    report: ToolLifecycleSafetyReport {
+                        tool: tool.to_string(),
+                        allows_execution: false,
+                        reason: "grok_migration_required".to_string(),
+                        config_path: config_path.display().to_string(),
+                        config_is_link: false,
+                    },
+                    command_override: None,
+                    link_snapshots: Vec::new(),
+                    absent_config_paths: Vec::new(),
+                    agy_install_root: None,
+                    package_junction_restore: None,
+                };
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("Managed Grok home preflight failed: {error}");
+                return ToolLifecycleSafetyPlan {
+                    report: ToolLifecycleSafetyReport {
+                        tool: tool.to_string(),
+                        allows_execution: false,
+                        reason: "grok_managed_home_conflict".to_string(),
+                        config_path: config_path.display().to_string(),
+                        config_is_link: true,
+                    },
+                    command_override: None,
+                    link_snapshots: Vec::new(),
+                    absent_config_paths: Vec::new(),
+                    agy_install_root: None,
+                    package_junction_restore: None,
+                };
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if tool == "codex" {
+        match crate::codex_home::managed_codex_home_requires_migration() {
+            Ok(true) => {
+                return ToolLifecycleSafetyPlan {
+                    report: ToolLifecycleSafetyReport {
+                        tool: tool.to_string(),
+                        allows_execution: false,
+                        reason: "codex_migration_required".to_string(),
+                        config_path: config_path.display().to_string(),
+                        config_is_link: false,
+                    },
+                    command_override: None,
+                    link_snapshots: Vec::new(),
+                    absent_config_paths: Vec::new(),
+                    agy_install_root: None,
+                    package_junction_restore: None,
+                };
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("Managed Codex home preflight failed: {error}");
+                return ToolLifecycleSafetyPlan {
+                    report: ToolLifecycleSafetyReport {
+                        tool: tool.to_string(),
+                        allows_execution: false,
+                        reason: "codex_managed_home_conflict".to_string(),
+                        config_path: config_path.display().to_string(),
+                        config_is_link: true,
+                    },
+                    command_override: None,
+                    link_snapshots: Vec::new(),
+                    absent_config_paths: Vec::new(),
+                    agy_install_root: None,
+                    package_junction_restore: None,
+                };
+            }
+        }
+    }
+
     let snapshot = match snapshot_config_path(&config_path) {
         Ok(snapshot) => snapshot,
         Err(reason) => {
@@ -1259,6 +1525,79 @@ fn preflight_tool_lifecycle(tool: &str, action: ToolLifecycleAction) -> ToolLife
     }
 
     let link_snapshot = config_snapshot;
+    #[cfg(target_os = "windows")]
+    if tool == "claude"
+        && is_managed_claude_junction(&crate::config::get_home_dir().join(".claude"))
+    {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: true,
+                reason: "managed_claude_home".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: vec![link_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            package_junction_restore: None,
+        };
+    }
+    #[cfg(target_os = "windows")]
+    if tool == "codex"
+        && crate::codex_home::is_managed_codex_junction(
+            &crate::config::get_home_dir().join(".codex"),
+        )
+        .unwrap_or(false)
+    {
+        let installs = enumerate_tool_installations(tool);
+        let package_plan =
+            protected_link_update_plan(tool, &installs, &link_snapshot.resolved_target);
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: true,
+                reason: "managed_codex_home".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: package_plan.as_ref().map(|plan| plan.command.clone()),
+            link_snapshots: package_plan
+                .as_ref()
+                .map(|plan| {
+                    let mut snapshots = vec![link_snapshot.clone()];
+                    snapshots.extend(plan.snapshots.clone());
+                    snapshots
+                })
+                .unwrap_or_else(|| vec![link_snapshot]),
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            package_junction_restore: package_plan.and_then(|plan| plan.package_junction_restore),
+        };
+    }
+    #[cfg(target_os = "windows")]
+    if tool == "grok"
+        && crate::grok_config::is_managed_grok_junction(
+            &crate::config::get_home_dir().join(".grok"),
+        )
+        .unwrap_or(false)
+    {
+        return ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: tool.to_string(),
+                allows_execution: true,
+                reason: "managed_grok_home".to_string(),
+                config_path: config_path.display().to_string(),
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: vec![link_snapshot],
+            absent_config_paths: Vec::new(),
+            agy_install_root: None,
+            package_junction_restore: None,
+        };
+    }
     if !matches!(action, ToolLifecycleAction::Update) {
         return ToolLifecycleSafetyPlan {
             report: ToolLifecycleSafetyReport {
@@ -1334,6 +1673,18 @@ fn preflight_tool_lifecycle(tool: &str, action: ToolLifecycleAction) -> ToolLife
             #[cfg(target_os = "windows")]
             package_junction_restore: None,
         },
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_managed_claude_junction(source: &Path) -> bool {
+    let target = Path::new(r"D:\AI\claude");
+    if !junction::exists(source).unwrap_or(false) || !target.is_dir() {
+        return false;
+    }
+    match (std::fs::canonicalize(source), std::fs::canonicalize(target)) {
+        (Ok(actual), Ok(expected)) => actual == expected,
+        _ => false,
     }
 }
 
@@ -1434,6 +1785,21 @@ fn preflight_agy_lifecycle_at_root(
             #[cfg(target_os = "windows")]
             package_junction_restore: None,
         },
+        Ok(snapshots) if is_managed_agy_install_root(&install_root) => ToolLifecycleSafetyPlan {
+            report: ToolLifecycleSafetyReport {
+                tool: "antigravity".to_string(),
+                allows_execution: true,
+                reason: "managed_agy_install_root".to_string(),
+                config_path: root_display,
+                config_is_link: true,
+            },
+            command_override: None,
+            link_snapshots: snapshots,
+            absent_config_paths: Vec::new(),
+            agy_install_root: Some(install_root.to_path_buf()),
+            #[cfg(target_os = "windows")]
+            package_junction_restore: None,
+        },
         Ok(_) => ToolLifecycleSafetyPlan {
             report: ToolLifecycleSafetyReport {
                 tool: "antigravity".to_string(),
@@ -1469,6 +1835,26 @@ fn preflight_agy_lifecycle_at_root(
             package_junction_restore: None,
         },
     }
+}
+
+#[cfg(target_os = "windows")]
+fn is_managed_agy_install_root(install_root: &Path) -> bool {
+    let Some(source) = install_root.parent() else {
+        return false;
+    };
+    let target = Path::new(r"D:\AI\agy");
+    if !junction::exists(source).unwrap_or(false) || !target.is_dir() {
+        return false;
+    }
+    match (std::fs::canonicalize(source), std::fs::canonicalize(target)) {
+        (Ok(actual), Ok(expected)) => actual == expected,
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_managed_agy_install_root(_install_root: &Path) -> bool {
+    false
 }
 
 fn lifecycle_safety_error(report: &ToolLifecycleSafetyReport) -> String {
@@ -1997,18 +2383,15 @@ fn tool_action_shell_command_for_shell(
         };
     }
 
-    // xAI's primary Windows distribution is the native PowerShell installer.
-    // Keep npm as the network/policy fallback, matching the POSIX installer chain.
+    // The managed Windows Grok home is prepared before this command runs. Do not
+    // fall back to npm here: npm's global prefix is independent from GROK_HOME and
+    // would silently create a second installation outside the managed D: location.
     #[cfg(target_os = "windows")]
     if tool == "grok"
         && matches!(action, ToolLifecycleAction::Install)
         && matches!(shell, LifecycleCommandShell::WindowsBatch)
     {
-        return Some(chain_update_commands(
-            grok_install_windows_command(),
-            npm_install_command_for(tool)?.to_string(),
-            shell,
-        ));
+        return Some(grok_install_windows_command());
     }
 
     if tool == "hermes" {
@@ -7599,7 +7982,7 @@ mod tests {
             win_quote_path_for_batch(&script.display().to_string()),
             win_quote_path_for_batch(&result.display().to_string())
         );
-        run_tool_lifecycle_silently(&command, "quoted_path_test")
+        run_tool_lifecycle_silently(&command, "quoted_path_test", None)
             .expect("run command through the Windows command processor");
         assert_eq!(
             std::fs::read_to_string(&result)
@@ -7647,7 +8030,7 @@ mod tests {
             "the builder must guard every lifecycle command"
         );
         assert_eq!(
-            run_tool_lifecycle_silently(&command, "failure_stops_batch_test")
+            run_tool_lifecycle_silently(&command, "failure_stops_batch_test", None)
                 .expect_err("a failing lifecycle command must stop the sequence"),
             "tool_lifecycle_failed:1"
         );
@@ -7677,7 +8060,7 @@ mod tests {
             win_quote_path_for_batch(&result.display().to_string())
         );
         assert_eq!(
-            run_tool_lifecycle_silently(&command, "percent_path_test")
+            run_tool_lifecycle_silently(&command, "percent_path_test", None)
                 .expect_err("unsafe literal percent path must be blocked"),
             "tool_lifecycle_failed:prepare"
         );
@@ -9070,17 +9453,10 @@ experimental_bearer_token = "sk-live-bearer"
         }
 
         #[test]
-        fn grok_windows_install_prefers_powershell_with_npm_fallback() {
+        fn grok_windows_install_uses_native_installer_without_npm_fallback() {
             let install = static_fallback_command_for("grok", ToolLifecycleAction::Install);
             let native = grok_install_windows_command();
-            assert!(
-                install.starts_with(&native),
-                "native installer first: {install}"
-            );
-            assert!(
-                install.ends_with("|| call npm i -g @xai-official/grok@latest"),
-                "npm fallback should remain available: {install}"
-            );
+            assert_eq!(install, native);
             let expected_encoded = powershell_encoded_command(GROK_INSTALL_WINDOWS_SCRIPT);
             assert_eq!(
                 native

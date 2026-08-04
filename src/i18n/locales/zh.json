@@ -861,7 +861,35 @@
     "toolActionDone": "{{count}} 个工具{{action}}完成",
     "toolActionPartial": "{{succeeded}} 个{{action}}成功，{{failed}} 个失败",
     "toolActionFailed": "安装/升级命令执行失败",
-    "toolLifecycleSafety": {
+      "grokMigration": {
+        "target": "目标目录：{{path}}",
+        "migrate": "迁移",
+        "done": "Grok Build 迁移成功",
+        "failed": "Grok Build 迁移失败",
+        "title": "将 Grok Build 迁移到 D 盘",
+        "description": "AIswitch+ 发现已有 Grok Build 主目录。继续前会将它迁移到受管的 D 盘位置。",
+        "source": "当前位置：%USERPROFILE%\\.grok",
+        "destination": "受管位置：D:\\AI\\grok",
+        "safety": "文件会先复制到临时目录；复制成功后才将默认位置改为 Junction。",
+        "install": "迁移并安装",
+        "update": "迁移并升级"
+      },
+      "storageMigration": {
+        "target": "目标目录：{{path}}",
+        "migrate": "迁移",
+        "codexDone": "Codex 迁移成功",
+        "failed": "迁移失败",
+        "safety": "文件会先复制到暂存目录；复制成功后才将默认位置改为 Junction。迁移 Codex 前请先退出 Codex App 和所有 Codex CLI。",
+        "install": "迁移并安装",
+        "update": "迁移并升级"
+      },
+      "toolLifecycleSafety": {
+        "codex_migration_required": "Codex 在 {{path}} 中已有共享数据。请先退出 Codex App，再确认迁移到 D 盘后继续。",
+        "codex_managed_home_conflict": "无法安全协调 Codex 的默认目录与受管目录：{{path}}。未修改任何文件。",
+        "managed_codex_home": "Codex App 与 CLI 正通过已验证的默认目录 Junction 共享受管存储。",
+        "grok_migration_required": "Grok Build 在 {{path}} 中已有数据。请确认迁移到 D:\\AI\\grok 后再继续。",
+        "grok_managed_home_conflict": "无法安全协调 Grok Build 的默认目录与受管目录：{{path}}。未修改任何文件。",
+        "managed_grok_home": "Grok Build 已通过已验证的默认目录 Junction 受管于 D:\\AI\\grok。",
       "blocked_title": "为保护配置连接，已阻止操作",
       "preflight_failed": "无法完成生命周期安全检查，未启动任何操作",
       "unknown": "由于配置状态未知，无法安全运行 {{tool}}：{{path}}。未启动任何操作。",
