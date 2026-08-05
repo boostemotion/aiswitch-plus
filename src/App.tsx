@@ -63,6 +63,7 @@ import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { UsagePage } from "@/components/usage/UsagePage";
 import { UpdateBadge } from "@/components/UpdateBadge";
 import { EnvWarningBanner } from "@/components/env/EnvWarningBanner";
 import { ProxyToggle } from "@/components/proxy/ProxyToggle";
@@ -98,6 +99,7 @@ import HermesMemoryPanel from "@/components/hermes/HermesMemoryPanel";
 type View =
   | "providers"
   | "settings"
+  | "usage"
   | "prompts"
   | "skills"
   | "skillsDiscovery"
@@ -901,6 +903,8 @@ function App() {
               defaultTab={settingsDefaultTab}
             />
           );
+        case "usage":
+          return <UsagePage />;
         case "prompts":
           return (
             <PromptPanel
@@ -1168,6 +1172,7 @@ function App() {
                 </Button>
                 <h1 className="text-lg font-semibold">
                   {currentView === "settings" && t("settings.title")}
+                  {currentView === "usage" && t("usage.title")}
                   {currentView === "prompts" &&
                     t("prompts.title", {
                       appName: t(`apps.${sharedFeatureApp}`),
@@ -1226,8 +1231,7 @@ function App() {
                     variant="ghost"
                     size="icon"
                     onClick={() => {
-                      setSettingsDefaultTab("usage");
-                      setCurrentView("settings");
+                      setCurrentView("usage");
                     }}
                     title={t("usage.title", {
                       defaultValue: "使用统计",

@@ -119,6 +119,12 @@ describe("UsageDashboard", () => {
     expect(screen.getByTestId("select-5000")).toBeInTheDocument();
   });
 
+  it("hides its title when embedded in the main usage view", () => {
+    renderDashboard({ showHeader: false });
+
+    expect(screen.queryByText("usage.title")).not.toBeInTheDocument();
+  });
+
   it("persists refresh interval changes", async () => {
     const onRefreshIntervalChange = vi.fn().mockResolvedValue(true);
     renderDashboard({ onRefreshIntervalChange });
