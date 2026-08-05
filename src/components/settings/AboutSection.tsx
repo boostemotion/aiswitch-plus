@@ -44,6 +44,7 @@ import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
 import { ToolUpgradeConfirmDialog } from "./ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "./ToolInstallRow";
+import { ProviderIcon } from "@/components/ProviderIcon";
 
 interface AboutSectionProps {
   isPortable: boolean;
@@ -64,7 +65,7 @@ interface ToolVersion {
 const TOOL_NAMES = [
   "claude",
   "codex",
-  "gemini",
+  "agy",
   "grok",
   "opencode",
   "openclaw",
@@ -132,8 +133,8 @@ const POSIX_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 ${posixScriptInstallCommand("https://claude.ai/install.sh")} || npm i -g @anthropic-ai/claude-code@latest
 # Codex
 npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
+# agy
+agy update
 # Grok Build
 npm i -g @xai-official/grok@latest
 # OpenCode
@@ -147,8 +148,8 @@ const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 npm i -g @anthropic-ai/claude-code@latest
 # Codex
 npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
+# agy
+agy update
 # Grok Build
 npm i -g @xai-official/grok@latest
 # OpenCode
@@ -165,7 +166,7 @@ const ONE_CLICK_INSTALL_COMMANDS = isWindows()
 const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Gemini CLI",
+  agy: "agy",
   grok: "Grok Build",
   opencode: "OpenCode",
   openclaw: "OpenClaw",
@@ -181,7 +182,7 @@ function toolDisplayName(tool: string): string {
 const TOOL_APP_IDS: Record<ToolName, AppId> = {
   claude: "claude",
   codex: "codex",
-  gemini: "gemini",
+  agy: "hermes",
   grok: "grokbuild",
   opencode: "opencode",
   openclaw: "openclaw",
@@ -289,22 +290,32 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   const refreshManagedHomes = useCallback(async () => {
     if (!isWindows()) return;
     const entries = await Promise.all(
-      ([
-        ["grok", () => settingsApi.getGrokHomeStatus()],
-        ["opencode", () => settingsApi.getOpenCodeHomeStatus()],
-        ["codex", () => settingsApi.getCodexHomeStatus()],
-        ["agy", () => settingsApi.getAgyHomeStatus()],
-      ] as const).map(async ([tool, load]) => {
+      (
+        [
+          ["grok", () => settingsApi.getGrokHomeStatus()],
+          ["opencode", () => settingsApi.getOpenCodeHomeStatus()],
+          ["codex", () => settingsApi.getCodexHomeStatus()],
+          ["agy", () => settingsApi.getAgyHomeStatus()],
+        ] as const
+      ).map(async ([tool, load]) => {
         try {
           return [tool, await load()] as const;
         } catch (error) {
-          console.error(`[AboutSection] Failed to inspect ${tool} storage`, error);
+          console.error(
+            `[AboutSection] Failed to inspect ${tool} storage`,
+            error,
+          );
           return null;
         }
       }),
     );
     setManagedHomes(
-      Object.fromEntries(entries.filter((entry): entry is readonly [StorageTool, ManagedHomeStatus] => entry !== null)),
+      Object.fromEntries(
+        entries.filter(
+          (entry): entry is readonly [StorageTool, ManagedHomeStatus] =>
+            entry !== null,
+        ),
+      ),
     );
   }, []);
 
@@ -515,7 +526,11 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           managedHomes[tool]?.targetDir ?? defaults[tool],
         );
         if (!targetDir) return;
-        if (!window.confirm(t("settings.storageMigration.confirm", { tool: names[tool] }))) {
+        if (
+          !window.confirm(
+            t("settings.storageMigration.confirm", { tool: names[tool] }),
+          )
+        ) {
           return;
         }
         setMigratingHome(tool);
@@ -527,9 +542,12 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         }[tool];
         await migrate(targetDir, true);
         await refreshManagedHomes();
-        toast.success(t("settings.storageMigration.done", { tool: names[tool] }), {
-          closeButton: true,
-        });
+        toast.success(
+          t("settings.storageMigration.done", { tool: names[tool] }),
+          {
+            closeButton: true,
+          },
+        );
       } catch (error) {
         toast.error(t("settings.storageMigration.failed"), {
           description: extractErrorMessage(error) || undefined,
@@ -1045,7 +1063,17 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         <div className="grid gap-3 px-1 sm:grid-cols-2 xl:grid-cols-3">
           {TOOL_NAMES.map((toolName, index) => {
             const tool = toolVersionByName.get(toolName);
-            const appConfig = APP_ICON_MAP[TOOL_APP_IDS[toolName]];
+            const appConfig =
+              toolName === "agy"
+                ? {
+                    label: "agy",
+                    icon: <ProviderIcon name="agy" size={14} />,
+                    activeClass:
+                      "bg-slate-500/10 ring-1 ring-slate-500/20 hover:bg-slate-500/20 text-slate-600 dark:text-slate-400",
+                    badgeClass:
+                      "bg-slate-500/10 text-slate-700 dark:text-slate-300 hover:bg-slate-500/20 border-0 gap-1.5",
+                  }
+                : APP_ICON_MAP[TOOL_APP_IDS[toolName]];
             const displayName = TOOL_DISPLAY_NAMES[toolName];
             // 单卡片 loading 用「结果是否已到」而非「整批是否结束」驱动，实现渐进式刷新：
             //   - loadingTools[t]：本工具探测在途（首次加载或单工具刷新）；
@@ -1075,7 +1103,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             const title = tool?.version || tool?.error || t("common.unknown");
             const conflicts = toolDiagnostics[toolName];
             const managedTool: StorageTool | null =
-              toolName === "grok" || toolName === "opencode" || toolName === "codex"
+              toolName === "grok" ||
+              toolName === "opencode" ||
+              toolName === "codex" ||
+              toolName === "agy"
                 ? toolName
                 : null;
 
@@ -1274,31 +1305,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           })}
         </div>
       </div>
-
-      {isWindows() && (
-        <div className="flex items-center justify-between gap-3 border border-border bg-card p-3">
-          <div className="min-w-0">
-            <div className="text-sm font-medium">agy</div>
-            <div className="truncate text-xs text-muted-foreground" title={managedHomes.agy?.targetDir}>
-              {managedHomes.agy?.targetDir ?? "D:\\AI\\agy"}
-            </div>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 shrink-0 gap-1.5 text-xs"
-            onClick={() => void handleMigrateHome("agy")}
-            disabled={isAnyBusy || migratingHome === "agy"}
-          >
-            {migratingHome === "agy" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <ArrowRightLeft className="h-3.5 w-3.5" />
-            )}
-            {t("settings.storageMigration.action")}
-          </Button>
-        </div>
-      )}
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}

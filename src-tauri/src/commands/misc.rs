@@ -324,7 +324,7 @@ pub fn prepare_opencode_home(
 }
 
 const VALID_TOOLS: [&str; 7] = [
-    "claude", "codex", "gemini", "grok", "opencode", "openclaw", "hermes",
+    "claude", "codex", "agy", "grok", "opencode", "openclaw", "hermes",
 ];
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -640,7 +640,7 @@ fn tool_display_name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "gemini" => "Gemini CLI",
+        "agy" => "agy",
         "grok" => "Grok Build",
         "opencode" => "OpenCode",
         "openclaw" => "OpenClaw",
@@ -721,7 +721,6 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("npm i -g @anthropic-ai/claude-code@latest"),
         "codex" => Some("npm i -g @openai/codex@latest"),
-        "gemini" => Some("npm i -g @google/gemini-cli@latest"),
         "grok" => Some("npm i -g @xai-official/grok@latest"),
         "opencode" => Some("npm i -g opencode-ai@latest"),
         "openclaw" => Some("npm i -g openclaw@latest"),
@@ -731,7 +730,7 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
 
 fn official_update_args(tool: &str) -> Option<&'static str> {
     match tool {
-        "claude" | "codex" | "grok" | "hermes" => Some("update"),
+        "claude" | "codex" | "agy" | "grok" | "hermes" => Some("update"),
         "openclaw" => Some("update --yes"),
         "opencode" => Some("upgrade"),
         _ => None,
@@ -795,6 +794,12 @@ fn tool_action_shell_command_for_shell(
             }
             .to_string(),
         );
+    }
+
+    // agy is distributed as a native binary and updates itself in place.
+    // There is no npm package fallback for this CLI.
+    if tool == "agy" {
+        return Some("agy update".to_string());
     }
 
     let install = npm_install_command_for(tool)?;
@@ -1006,7 +1011,7 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@anthropic-ai/claude-code", tool, local).await
         }
         "codex" => fetch_npm_latest_for_tool(&client, "@openai/codex", tool, local).await,
-        "gemini" => fetch_npm_latest_for_tool(&client, "@google/gemini-cli", tool, local).await,
+        "agy" => None,
         "grok" => fetch_npm_latest_for_tool(&client, "@xai-official/grok", tool, local).await,
         "opencode" => {
             if let Some(version) =
@@ -1847,6 +1852,9 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             &mut search_paths,
             std::path::PathBuf::from("C:\\Program Files\\nodejs"),
         );
+        if let Some(local_data) = dirs::data_local_dir() {
+            push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
+        }
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
     }
 
@@ -2279,7 +2287,6 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" => Some("@anthropic-ai/claude-code"),
         "codex" => Some("@openai/codex"),
-        "gemini" => Some("@google/gemini-cli"),
         "grok" => Some("@xai-official/grok"),
         "opencode" => Some("opencode-ai"),
         "openclaw" => Some("openclaw"),
@@ -4117,6 +4124,12 @@ mod tests {
         );
         assert_eq!(official_update_args("grok"), Some("update"));
 
+        let requested = vec!["gemini".to_string(), "agy".to_string()];
+        assert_eq!(normalize_requested_tools(&requested), vec!["agy"]);
+        assert_eq!(tool_display_name("agy"), "agy");
+        assert_eq!(npm_package_for("agy"), None);
+        assert_eq!(official_update_args("agy"), Some("update"));
+
         for action in [ToolLifecycleAction::Install, ToolLifecycleAction::Update] {
             assert_eq!(
                 tool_action_shell_command_for_shell("grok", action, LifecycleCommandShell::Posix)
@@ -4924,20 +4937,21 @@ mod tests {
         }
 
         #[test]
-        fn gemini_homebrew_formula_uses_brew_upgrade() {
-            // /opt/homebrew/bin/gemini → Cellar/gemini-cli/...:是 brew formula 而非 npm 全局包,
-            // 且 formula 名(gemini-cli) ≠ npm 包名(@google/gemini-cli)。
-            // **brew 与 formula 入口同目录**,用 `<dir>/brew` 绝对路径调用,避免 GUI
-            // 非登录 `bash -c` 时 PATH 没有 /opt/homebrew/bin 导致 `brew: not found`。
+        fn agy_native_install_uses_cli_update() {
+            let cmd = static_fallback_command_for("agy", ToolLifecycleAction::Install);
+            assert_eq!(cmd, "agy update");
+            assert_eq!(static_fallback_command("agy"), "agy update");
+            assert_eq!(npm_package_for("agy"), None);
+        }
+
+        #[test]
+        fn agy_native_path_anchors_to_cli_update() {
             let cmd = anchored_command_from_paths(
-                "gemini",
-                "/opt/homebrew/bin/gemini",
-                "/opt/homebrew/Cellar/gemini-cli/0.13.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js",
+                "agy",
+                "/Users/me/.local/bin/agy",
+                "/Users/me/.local/bin/agy",
             );
-            assert_eq!(
-                cmd.as_deref(),
-                Some("/opt/homebrew/bin/brew upgrade gemini-cli")
-            );
+            assert_eq!(cmd.as_deref(), Some("'/Users/me/.local/bin/agy' update"));
         }
 
         #[test]
@@ -4950,21 +4964,6 @@ mod tests {
                 "/opt/homebrew/Cellar/codex/1.2.3/bin/codex",
             );
             assert_eq!(cmd.as_deref(), Some("/opt/homebrew/bin/brew upgrade codex"));
-        }
-
-        #[test]
-        fn gemini_nvm_anchors_to_npm_without_cli_update() {
-            let cmd = anchored_command_from_paths(
-                "gemini",
-                "/Users/me/.nvm/versions/node/v22.14.0/bin/gemini",
-                "/Users/me/.nvm/versions/node/v22.14.0/lib/node_modules/@google/gemini-cli/dist/index.js",
-            );
-            assert_eq!(
-                cmd.as_deref(),
-                Some(
-                    "PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @google/gemini-cli@latest"
-                )
-            );
         }
 
         #[test]
@@ -5508,15 +5507,6 @@ mod tests {
         }
 
         #[test]
-        fn gemini_install_keeps_static_npm() {
-            // Google 文档同时支持 brew/npm,但本表保持与 update fallback 一致的 npm。
-            // 用户若已装 brew gemini-cli,update 路径的锚定会识别 formula → brew upgrade,
-            // 所以 install 端不强行替用户决策"用 brew 还是 npm"。
-            let cmd = install_command_for("gemini");
-            assert_eq!(cmd, "npm i -g @google/gemini-cli@latest");
-        }
-
-        #[test]
         fn grok_install_prefers_native_with_npm_fallback() {
             let cmd = install_command_for("grok");
             assert!(
@@ -5554,11 +5544,7 @@ mod tests {
                 "npm i -g @openai/codex@latest"
             );
             assert!(!static_fallback_command("codex").contains("codex update"));
-            assert_eq!(
-                static_fallback_command("gemini"),
-                "npm i -g @google/gemini-cli@latest"
-            );
-            assert!(!static_fallback_command("gemini").contains("gemini update"));
+            assert_eq!(static_fallback_command("agy"), "agy update");
             assert_eq!(
                 static_fallback_command("grok"),
                 "npm i -g @xai-official/grok@latest"
