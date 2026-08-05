@@ -76,11 +76,7 @@ const TOOL_NAMES = [
 type ToolName = (typeof TOOL_NAMES)[number];
 type ToolLifecycleAction = "install" | "update";
 
-// This card manages the `agy` CLI only. Its publisher documents background
-// self-updates, not a stable foreground update command, so it is installable
-// but intentionally excluded from direct Update and Update All actions.
 const hasForegroundUpdate = (tool: ToolName) => tool !== "antigravity";
-const isAgyCli = (tool: ToolName) => tool === "antigravity";
 
 type WslShellPreference = {
   wslShell?: string | null;
@@ -282,6 +278,8 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     useState<GrokHomeStatus | null>(null);
   const [opencodeHomeStatus, setOpenCodeHomeStatus] =
     useState<GrokHomeStatus | null>(null);
+  const [agyHomeStatus, setAgyHomeStatus] =
+    useState<GrokHomeStatus | null>(null);
 
   const [wslShellByTool, setWslShellByTool] = useState<
     Record<string, WslShellPreference>
@@ -301,7 +299,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   } | null>(null);
   const [pendingGrokMigration, setPendingGrokMigration] = useState<{
     toolNames: ToolName[];
-    toolName: "grok" | "opencode" | "codex";
+    toolName: "grok" | "opencode" | "codex" | "antigravity";
     action: ToolLifecycleAction | "migrate";
     targetPath: string;
   } | null>(null);
@@ -388,6 +386,16 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     }
   }, []);
 
+  const refreshAgyHomeStatus = useCallback(async () => {
+    if (!isWindows()) return;
+    try {
+      setAgyHomeStatus(await settingsApi.getAgyHomeStatus());
+    } catch (error) {
+      console.error("[AboutSection] Failed to inspect agy home", error);
+      setAgyHomeStatus(null);
+    }
+  }, []);
+
   const selectGrokHomeForAction = useCallback(
     async (action: ToolLifecycleAction | "migrate") => {
       let targetPath: string | null;
@@ -462,6 +470,31 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       }
     },
     [codexHomeStatus?.targetDir, t],
+  );
+
+  const selectAgyHomeForAction = useCallback(
+    async (action: ToolLifecycleAction | "migrate") => {
+      try {
+        const targetPath = await settingsApi.pickDirectory(
+          agyHomeStatus?.targetDir || "D:\\AI\\agy",
+        );
+        if (!targetPath) return false;
+        setPendingGrokMigration({
+          toolNames: ["antigravity"],
+          toolName: "antigravity",
+          action,
+          targetPath,
+        });
+        return true;
+      } catch (error) {
+        toast.error(t("settings.storageMigration.failed"), {
+          description: extractErrorMessage(error) || undefined,
+          closeButton: true,
+        });
+        return false;
+      }
+    },
+    [agyHomeStatus?.targetDir, t],
   );
 
   const updatableToolNames = useMemo(
@@ -613,6 +646,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     void refreshGrokHomeStatus();
     void refreshOpenCodeHomeStatus();
     void refreshCodexHomeStatus();
+    void refreshAgyHomeStatus();
     return () => {
       active = false;
     };
@@ -964,6 +998,14 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         return;
       }
       if (
+        action === "install" &&
+        toolNames.length === 1 &&
+        toolNames[0] === "antigravity"
+      ) {
+        await selectAgyHomeForAction("install");
+        return;
+      }
+      if (
         toolNames.some(
           (name) => preflightTools.has(name) || toolActions[name] !== undefined,
         )
@@ -1102,6 +1144,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       selectGrokHomeForAction,
       selectOpenCodeHomeForAction,
       selectCodexHomeForAction,
+      selectAgyHomeForAction,
       t,
       toolActions,
       wslShellByTool,
@@ -1157,6 +1200,8 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           await settingsApi.prepareGrokHome(targetPath, true);
         } else if (toolName === "opencode") {
           await settingsApi.prepareOpenCodeHome(targetPath, true);
+        } else if (toolName === "antigravity") {
+          await settingsApi.prepareAgyHome(targetPath, true);
         } else {
           await settingsApi.prepareCodexHome(targetPath, true);
         }
@@ -1165,18 +1210,22 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           await refreshGrokHomeStatus();
           await refreshOpenCodeHomeStatus();
           await refreshCodexHomeStatus();
+          await refreshAgyHomeStatus();
           toast.success(
             toolName === "opencode"
               ? "OpenCode 迁移成功"
               : toolName === "codex"
                 ? t("settings.storageMigration.codexDone")
-                : t("settings.grokMigration.done"),
+                : toolName === "antigravity"
+                  ? "agy 迁移成功"
+                  : t("settings.grokMigration.done"),
           );
         } else {
           await executeRun(toolNames, action);
           await refreshGrokHomeStatus();
           await refreshOpenCodeHomeStatus();
           await refreshCodexHomeStatus();
+          await refreshAgyHomeStatus();
         }
       } catch (error) {
         toast.error(
@@ -1184,7 +1233,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             ? "OpenCode 迁移失败"
             : toolName === "codex"
               ? t("settings.storageMigration.failed")
-              : t("settings.grokMigration.failed"),
+              : toolName === "antigravity"
+                ? "agy 迁移失败"
+                : t("settings.grokMigration.failed"),
           {
             description: extractErrorMessage(error) || undefined,
             closeButton: true,
@@ -1205,6 +1256,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     refreshGrokHomeStatus,
     refreshOpenCodeHomeStatus,
     refreshCodexHomeStatus,
+    refreshAgyHomeStatus,
     refreshToolVersions,
     t,
     wslShellByTool,
@@ -1415,6 +1467,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             const showOpenCodeMigration =
               isWindows() && toolName === "opencode";
             const showCodexMigration = isWindows() && toolName === "codex";
+            const showAgyMigration = isWindows() && toolName === "antigravity";
             const runningAction = toolActions[toolName];
             const title = tool?.version || tool?.error || t("common.unknown");
             const conflicts = toolDiagnostics[toolName];
@@ -1452,10 +1505,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                     isOutdated && hasForegroundUpdate(toolName) ? (
                       <span className="mt-1 shrink-0 rounded-full border border-yellow-500/20 bg-yellow-500/10 px-1.5 py-0.5 text-[10px] text-yellow-600 dark:text-yellow-400">
                         {t("settings.updateAvailableShort")}
-                      </span>
-                    ) : isOutdated && isAgyCli(toolName) ? (
-                      <span className="mt-1 shrink-0 rounded-full border border-blue-500/20 bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-600 dark:text-blue-400">
-                        {t("settings.antigravityCliAutoUpdatingShort")}
                       </span>
                     ) : (
                       <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-green-500" />
@@ -1570,11 +1619,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                     <span className="text-xs text-yellow-600 dark:text-yellow-400">
                       {t("settings.toolCheckEnv")}
                     </span>
-                  ) : isAgyCli(toolName) && tool?.version ? (
-                    <span className="text-right text-xs text-muted-foreground">
-                      {t("settings.antigravityCliAutoUpdate")}
-                    </span>
-                  ) : showGrokMigration || showOpenCodeMigration || showCodexMigration ? (
+                  ) : showGrokMigration ||
+                    showOpenCodeMigration ||
+                    showCodexMigration ||
+                    showAgyMigration ? (
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm"
@@ -1585,7 +1633,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                               ? selectGrokHomeForAction("migrate")
                               : showOpenCodeMigration
                                 ? selectOpenCodeHomeForAction("migrate")
-                                : selectCodexHomeForAction("migrate"))
+                                : showCodexMigration
+                                  ? selectCodexHomeForAction("migrate")
+                                  : selectAgyHomeForAction("migrate"))
                         }
                         disabled={isToolVersionLoading || isAnyBusy}
                       >
@@ -1709,7 +1759,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             ? "OpenCode"
             : pendingGrokMigration?.toolName === "codex"
               ? "Codex"
-            : "Grok Build"
+              : pendingGrokMigration?.toolName === "antigravity"
+                ? "agy"
+                : "Grok Build"
         }
         targetPath={pendingGrokMigration?.targetPath ?? ""}
         sourcePath={
@@ -1717,7 +1769,9 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             ? "%USERPROFILE%\\.config\\opencode + %USERPROFILE%\\.local\\share\\opencode"
             : pendingGrokMigration?.toolName === "codex"
               ? "%USERPROFILE%\\.codex"
-            : "%USERPROFILE%\\.grok"
+              : pendingGrokMigration?.toolName === "antigravity"
+                ? "%LOCALAPPDATA%\\agy"
+                : "%USERPROFILE%\\.grok"
         }
         destinationPath={
           pendingGrokMigration?.toolName === "opencode"

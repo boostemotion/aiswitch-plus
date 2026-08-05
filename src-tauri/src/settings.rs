@@ -428,6 +428,9 @@ pub struct AppSettings {
     /// Managed OpenCode storage root selected by the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opencode_home_dir: Option<String>,
+    /// Managed Antigravity CLI installation root selected by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opencode_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,6 +548,7 @@ impl Default for AppSettings {
             grok_config_dir: None,
             grok_home_dir: None,
             opencode_home_dir: None,
+            agy_home_dir: None,
             opencode_config_dir: None,
             openclaw_config_dir: None,
             hermes_config_dir: None,
@@ -613,6 +617,13 @@ impl AppSettings {
 
         self.grok_home_dir = self
             .grok_home_dir
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        self.agy_home_dir = self
+            .agy_home_dir
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -971,6 +982,19 @@ pub fn get_opencode_home_override_dir() -> Option<PathBuf> {
 pub fn set_opencode_home_override_dir(path: &Path) -> Result<(), AppError> {
     let path = path.to_string_lossy().to_string();
     mutate_settings(|settings| settings.opencode_home_dir = Some(path))
+}
+
+pub fn get_agy_home_override_dir() -> Option<PathBuf> {
+    let settings = settings_store().read().ok()?;
+    settings
+        .agy_home_dir
+        .as_ref()
+        .map(|p| resolve_override_path(p))
+}
+
+pub fn set_agy_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.agy_home_dir = Some(path))
 }
 
 pub fn get_opencode_override_dir() -> Option<PathBuf> {

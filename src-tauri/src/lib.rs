@@ -1,4 +1,5 @@
 mod accounts;
+mod agy_home;
 mod app_config;
 mod app_store;
 mod auto_launch;
@@ -1585,6 +1586,8 @@ pub fn run() {
             commands::prepare_codex_home,
             commands::get_opencode_home_status,
             commands::prepare_opencode_home,
+            commands::get_agy_home_status,
+            commands::prepare_agy_home,
             commands::preflight_tool_lifecycle_action,
             commands::run_tool_lifecycle_action,
             commands::probe_tool_installations,

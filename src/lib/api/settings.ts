@@ -310,6 +310,20 @@ export const settingsApi = {
     });
   },
 
+  async getAgyHomeStatus(): Promise<GrokHomeStatus> {
+    return await invoke("get_agy_home_status");
+  },
+
+  async prepareAgyHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_agy_home", {
+      targetDir,
+      confirmMigration,
+    });
+  },
+
   async runToolLifecycleAction(
     tools: string[],
     action: "install" | "update",

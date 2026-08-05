@@ -488,6 +488,51 @@ pub fn prepare_opencode_home(
 }
 
 #[tauri::command]
+pub fn get_agy_home_status() -> Result<GrokHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::agy_home::managed_agy_home_dir();
+        let needs_migration = crate::agy_home::managed_agy_home_requires_migration()?;
+        let managed = !needs_migration
+            && crate::agy_home::is_managed_agy_junction(
+                &crate::config::get_home_dir()
+                    .join("AppData")
+                    .join("Local")
+                    .join("agy"),
+            )?;
+        return Ok(GrokHomeStatus {
+            managed,
+            needs_migration,
+            target_dir: target.display().to_string(),
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(GrokHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_agy_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("agy_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        return crate::agy_home::prepare_managed_agy_home(Some(&target), confirm_migration)
+            .map(|path| path.display().to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("agy_home_unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
 pub async fn run_tool_lifecycle_action(
     tools: Vec<String>,
     action: String,
