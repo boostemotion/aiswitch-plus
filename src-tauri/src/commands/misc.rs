@@ -111,6 +111,218 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedHomeStatus {
+    pub managed: bool,
+    pub needs_migration: bool,
+    pub target_dir: String,
+}
+
+#[tauri::command]
+pub fn get_codex_home_status() -> Result<ManagedHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::codex_home::managed_codex_home_dir();
+        let needs_migration = crate::codex_home::managed_codex_home_requires_migration()?;
+        let managed = !needs_migration
+            && crate::codex_home::is_managed_codex_junction(
+                &crate::config::get_home_dir().join(".codex"),
+            )?;
+        Ok(ManagedHomeStatus {
+            managed,
+            needs_migration,
+            target_dir: target.display().to_string(),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(ManagedHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_codex_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("codex_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::codex_home::prepare_managed_codex_home(
+            Some(&PathBuf::from(target_dir)),
+            confirm_migration,
+        )
+        .map(|path| path.display().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("codex_home_unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
+pub fn get_agy_home_status() -> Result<ManagedHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::agy_home::managed_agy_home_dir();
+        let needs_migration = crate::agy_home::managed_agy_home_requires_migration()?;
+        let source = crate::config::get_home_dir()
+            .join("AppData")
+            .join("Local")
+            .join("agy");
+        let managed = !needs_migration && crate::agy_home::is_managed_agy_junction(&source)?;
+        Ok(ManagedHomeStatus {
+            managed,
+            needs_migration,
+            target_dir: target.display().to_string(),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(ManagedHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_agy_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("agy_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::agy_home::prepare_managed_agy_home(
+            Some(&PathBuf::from(target_dir)),
+            confirm_migration,
+        )
+        .map(|path| path.display().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("agy_home_unsupported_platform".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn managed_grok_paths(target: PathBuf) -> Vec<crate::managed_home::ManagedPath> {
+    let current_target = crate::settings::get_grok_home_override_dir()
+        .unwrap_or_else(|| PathBuf::from(r"D:\AI\grok"));
+    vec![crate::managed_home::ManagedPath {
+        source: crate::config::get_home_dir().join(".grok"),
+        current_target,
+        requested_target: target,
+    }]
+}
+
+#[tauri::command]
+pub fn get_grok_home_status() -> Result<ManagedHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::settings::get_grok_home_override_dir()
+            .unwrap_or_else(|| PathBuf::from(r"D:\AI\grok"));
+        let paths = managed_grok_paths(target.clone());
+        Ok(ManagedHomeStatus {
+            managed: crate::managed_home::is_managed(&paths)?,
+            needs_migration: crate::managed_home::requires_migration(&paths)?,
+            target_dir: target.display().to_string(),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(ManagedHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_grok_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("grok_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        crate::managed_home::prepare(&managed_grok_paths(target.clone()), confirm_migration)?;
+        crate::settings::set_grok_home_override_dir(&target)
+            .map_err(|error| format!("Unable to save Grok home setting: {error}"))?;
+        Ok(target.display().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("grok_home_unsupported_platform".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn managed_opencode_paths(target: PathBuf) -> Vec<crate::managed_home::ManagedPath> {
+    let current_target = crate::settings::get_opencode_home_override_dir()
+        .unwrap_or_else(|| PathBuf::from(r"D:\AI\opencode"));
+    let home = crate::config::get_home_dir();
+    vec![
+        crate::managed_home::ManagedPath {
+            source: home.join(".config").join("opencode"),
+            current_target: current_target.join("config"),
+            requested_target: target.join("config"),
+        },
+        crate::managed_home::ManagedPath {
+            source: home.join(".local").join("share").join("opencode"),
+            current_target: current_target.join("data"),
+            requested_target: target.join("data"),
+        },
+    ]
+}
+
+#[tauri::command]
+pub fn get_opencode_home_status() -> Result<ManagedHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::settings::get_opencode_home_override_dir()
+            .unwrap_or_else(|| PathBuf::from(r"D:\AI\opencode"));
+        let paths = managed_opencode_paths(target.clone());
+        Ok(ManagedHomeStatus {
+            managed: crate::managed_home::is_managed(&paths)?,
+            needs_migration: crate::managed_home::requires_migration(&paths)?,
+            target_dir: target.display().to_string(),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(ManagedHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_opencode_home(
+    target_dir: String,
+    confirm_migration: bool,
+) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("opencode_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        crate::managed_home::prepare(&managed_opencode_paths(target.clone()), confirm_migration)?;
+        crate::settings::set_opencode_home_override_dir(&target)
+            .map_err(|error| format!("Unable to save OpenCode home setting: {error}"))?;
+        Ok(target.display().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("opencode_home_unsupported_platform".to_string())
+    }
+}
+
 const VALID_TOOLS: [&str; 7] = [
     "claude", "codex", "gemini", "grok", "opencode", "openclaw", "hermes",
 ];

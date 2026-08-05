@@ -806,6 +806,12 @@
     "toolInstall": "安装",
     "toolUpdate": "升级",
     "toolReady": "已就绪",
+    "storageMigration": {
+      "action": "迁移",
+      "confirm": "将 {{tool}} 数据迁移到所选目录，并保留默认路径的 Junction 吗？",
+      "done": "{{tool}} 迁移完成",
+      "failed": "迁移失败"
+    },
     "toolActionDone": "{{count}} 个工具{{action}}完成",
     "toolActionPartial": "{{succeeded}} 个{{action}}成功，{{failed}} 个失败",
     "toolActionFailed": "安装/升级命令执行失败",

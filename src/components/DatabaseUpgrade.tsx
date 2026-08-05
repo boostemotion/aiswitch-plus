@@ -5,7 +5,6 @@ import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
 import {
   Database,
-  Download,
   RefreshCw,
   ExternalLink,
   FolderOpen,
@@ -13,6 +12,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { checkForUpdate } from "@/lib/updater";
 
 const RELEASES_URL = "https://github.com/farion1231/cc-switch/releases";
 
@@ -62,9 +62,9 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
     let cancelled = false;
     (async () => {
       try {
-        const version = await invoke<string | null>(
-          "check_app_update_available",
-        );
+        const result = await checkForUpdate();
+        const version =
+          result.status === "available" ? result.info.availableVersion : null;
         if (cancelled) return;
         if (version) {
           setAvailableVersion(version);
@@ -99,7 +99,8 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         (e) => setProgress(e.payload),
       );
       // 成功时后端会下载+安装+重启，不会返回；返回 false 表示无可用更新。
-      const updating = await invoke<boolean>("install_update_and_restart");
+      await invoke("open_external", { url: RELEASES_URL });
+      const updating = false;
       unlistenRef.current?.();
       unlistenRef.current = null;
       if (!updating) {
@@ -255,7 +256,7 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
               {phase === "error" ? (
                 <RefreshCw className="h-4 w-4" />
               ) : (
-                <Download className="h-4 w-4" />
+                <ExternalLink className="h-4 w-4" />
               )}
               {phase === "error"
                 ? t("dbUpgrade.retry", "重试升级")

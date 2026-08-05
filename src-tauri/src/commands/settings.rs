@@ -1,10 +1,10 @@
 #![allow(non_snake_case)]
 
-use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::UpdaterExt;
+use tauri::AppHandle;
 
 /// 应用更新下载进度（通过 `update-download-progress` 事件发给前端）。
 #[derive(Clone, serde::Serialize)]
+#[cfg(any())]
 struct UpdateDownloadProgress {
     downloaded: u64,
     total: Option<u64>,
@@ -194,6 +194,7 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
 /// macOS 更新会原地替换 `.app` bundle。如果先返回前端、再让旧 WebView 调
 /// `process.relaunch()`，旧进程可能已经处在 bundle 被替换后的不稳定窗口期。
 /// 这里把退出清理、安装和重启串在同一个后端流程中，避免依赖旧前端继续执行。
+#[cfg(any())]
 #[tauri::command]
 pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> {
     let updater = app
@@ -271,6 +272,7 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 /// 数据库版本过新的恢复界面用它判断：升级应用能否解决问题。若返回 None，说明
 /// 已是最新版本，但数据库仍不兼容（通常由第三方客户端或更高版本创建），应提示用户
 /// 升级无法解决，而不是让其反复尝试。
+#[cfg(any())]
 #[tauri::command]
 pub async fn check_app_update_available(app: AppHandle) -> Result<Option<String>, String> {
     let updater = app

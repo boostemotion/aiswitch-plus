@@ -806,6 +806,12 @@
     "toolInstall": "Install",
     "toolUpdate": "Update",
     "toolReady": "Ready",
+    "storageMigration": {
+      "action": "Migrate",
+      "confirm": "Move {{tool}} data to the selected directory and keep its default path as a Junction?",
+      "done": "{{tool}} migration completed",
+      "failed": "Migration failed"
+    },
     "toolActionDone": "{{action}} completed for {{count}} tool(s)",
     "toolActionPartial": "{{action}} succeeded for {{succeeded}}, failed for {{failed}}",
     "toolActionFailed": "Install/update command failed",

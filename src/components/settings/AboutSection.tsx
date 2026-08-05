@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowUpCircle,
+  ArrowRightLeft,
   ChevronDown,
   Stethoscope,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import { toast } from "sonner";
 import { getVersion } from "@tauri-apps/api/app";
 import { settingsApi } from "@/lib/api";
 import type {
+  ManagedHomeStatus,
   ToolInstallation,
   ToolInstallationReport,
 } from "@/lib/api/settings";
@@ -70,6 +72,7 @@ const TOOL_NAMES = [
 ] as const;
 type ToolName = (typeof TOOL_NAMES)[number];
 type ToolLifecycleAction = "install" | "update";
+type StorageTool = "grok" | "opencode" | "codex" | "agy";
 
 type WslShellPreference = {
   wslShell?: string | null;
@@ -221,7 +224,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   const [isLoadingVersion, setIsLoadingVersion] = useState(
     () => appVersionCache === null,
   );
-  const [isDownloading, setIsDownloading] = useState(false);
   const [toolVersions, setToolVersions] = useState<ToolVersion[]>(
     () => toolVersionsCache?.data ?? [],
   );
@@ -237,9 +239,12 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     null,
   );
   const [showInstallCommands, setShowInstallCommands] = useState(false);
+  const [managedHomes, setManagedHomes] = useState<
+    Partial<Record<StorageTool, ManagedHomeStatus>>
+  >({});
+  const [migratingHome, setMigratingHome] = useState<StorageTool | null>(null);
 
-  const { hasUpdate, updateInfo, checkUpdate, resetDismiss, isChecking } =
-    useUpdate();
+  const { hasUpdate, updateInfo, checkUpdate, isChecking } = useUpdate();
 
   const [wslShellByTool, setWslShellByTool] = useState<
     Record<string, WslShellPreference>
@@ -280,6 +285,28 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       }),
     [toolVersionByName],
   );
+
+  const refreshManagedHomes = useCallback(async () => {
+    if (!isWindows()) return;
+    const entries = await Promise.all(
+      ([
+        ["grok", () => settingsApi.getGrokHomeStatus()],
+        ["opencode", () => settingsApi.getOpenCodeHomeStatus()],
+        ["codex", () => settingsApi.getCodexHomeStatus()],
+        ["agy", () => settingsApi.getAgyHomeStatus()],
+      ] as const).map(async ([tool, load]) => {
+        try {
+          return [tool, await load()] as const;
+        } catch (error) {
+          console.error(`[AboutSection] Failed to inspect ${tool} storage`, error);
+          return null;
+        }
+      }),
+    );
+    setManagedHomes(
+      Object.fromEntries(entries.filter((entry): entry is readonly [StorageTool, ManagedHomeStatus] => entry !== null)),
+    );
+  }, []);
 
   const refreshToolVersions = useCallback(
     async (
@@ -415,6 +442,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
 
     void loadAppVersion();
     void loadAllToolVersions();
+    void refreshManagedHomes();
     return () => {
       active = false;
     };
@@ -452,40 +480,8 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   }, [t, updateInfo?.availableVersion, version]);
 
   const handleCheckUpdate = useCallback(async () => {
-    if (hasUpdate) {
-      if (isPortable) {
-        try {
-          await settingsApi.checkUpdates();
-        } catch (error) {
-          console.error("[AboutSection] Portable update failed", error);
-        }
-        return;
-      }
-
-      setIsDownloading(true);
-      try {
-        resetDismiss();
-        const installed = await settingsApi.installUpdateAndRestart();
-        if (!installed) {
-          toast.success(t("settings.upToDate"), { closeButton: true });
-        }
-      } catch (error) {
-        console.error("[AboutSection] Update failed", error);
-        toast.error(t("settings.updateFailed"), {
-          description: extractErrorMessage(error) || undefined,
-          closeButton: true,
-        });
-        try {
-          await settingsApi.checkUpdates();
-        } catch (fallbackError) {
-          console.error(
-            "[AboutSection] Failed to open fallback updater",
-            fallbackError,
-          );
-        }
-      } finally {
-        setIsDownloading(false);
-      }
+    if (hasUpdate && updateInfo) {
+      await settingsApi.openExternal(updateInfo.releaseUrl);
       return;
     }
 
@@ -498,7 +494,53 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       console.error("[AboutSection] Check update failed", error);
       toast.error(t("settings.checkUpdateFailed"));
     }
-  }, [checkUpdate, hasUpdate, isPortable, resetDismiss, t]);
+  }, [checkUpdate, hasUpdate, t, updateInfo]);
+
+  const handleMigrateHome = useCallback(
+    async (tool: StorageTool) => {
+      const defaults: Record<StorageTool, string> = {
+        grok: "D:\\AI\\grok",
+        opencode: "D:\\AI\\opencode",
+        codex: "D:\\AI\\codex\\home",
+        agy: "D:\\AI\\agy",
+      };
+      const names: Record<StorageTool, string> = {
+        grok: "Grok Build",
+        opencode: "OpenCode",
+        codex: "Codex",
+        agy: "agy",
+      };
+      try {
+        const targetDir = await settingsApi.pickDirectory(
+          managedHomes[tool]?.targetDir ?? defaults[tool],
+        );
+        if (!targetDir) return;
+        if (!window.confirm(t("settings.storageMigration.confirm", { tool: names[tool] }))) {
+          return;
+        }
+        setMigratingHome(tool);
+        const migrate = {
+          grok: settingsApi.prepareGrokHome,
+          opencode: settingsApi.prepareOpenCodeHome,
+          codex: settingsApi.prepareCodexHome,
+          agy: settingsApi.prepareAgyHome,
+        }[tool];
+        await migrate(targetDir, true);
+        await refreshManagedHomes();
+        toast.success(t("settings.storageMigration.done", { tool: names[tool] }), {
+          closeButton: true,
+        });
+      } catch (error) {
+        toast.error(t("settings.storageMigration.failed"), {
+          description: extractErrorMessage(error) || undefined,
+          closeButton: true,
+        });
+      } finally {
+        setMigratingHome(null);
+      }
+    },
+    [managedHomes, refreshManagedHomes, t],
+  );
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
@@ -901,17 +943,12 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
               type="button"
               size="sm"
               onClick={handleCheckUpdate}
-              disabled={isChecking || isDownloading}
+              disabled={isChecking}
               className="h-8 gap-1.5 text-xs"
             >
-              {isDownloading ? (
+              {hasUpdate ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {t("settings.updating")}
-                </>
-              ) : hasUpdate ? (
-                <>
-                  <Download className="h-3.5 w-3.5" />
+                  <ExternalLink className="h-3.5 w-3.5" />
                   {t("settings.updateTo", {
                     version: updateInfo?.availableVersion ?? "",
                   })}
@@ -1037,6 +1074,10 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             const runningAction = toolActions[toolName];
             const title = tool?.version || tool?.error || t("common.unknown");
             const conflicts = toolDiagnostics[toolName];
+            const managedTool: StorageTool | null =
+              toolName === "grok" || toolName === "opencode" || toolName === "codex"
+                ? toolName
+                : null;
 
             return (
               <motion.div
@@ -1175,7 +1216,23 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                   </div>
                 )}
 
-                <div className="mt-auto flex items-center justify-end">
+                <div className="mt-auto flex items-center justify-end gap-2">
+                  {isWindows() && managedTool && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1.5 text-xs"
+                      onClick={() => void handleMigrateHome(managedTool)}
+                      disabled={isAnyBusy || migratingHome === managedTool}
+                    >
+                      {migratingHome === managedTool ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                      )}
+                      {t("settings.storageMigration.action")}
+                    </Button>
+                  )}
                   {isToolVersionLoading ? (
                     <span className="text-xs text-muted-foreground">
                       {t("common.loading")}
@@ -1217,6 +1274,31 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           })}
         </div>
       </div>
+
+      {isWindows() && (
+        <div className="flex items-center justify-between gap-3 border border-border bg-card p-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">agy</div>
+            <div className="truncate text-xs text-muted-foreground" title={managedHomes.agy?.targetDir}>
+              {managedHomes.agy?.targetDir ?? "D:\\AI\\agy"}
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 shrink-0 gap-1.5 text-xs"
+            onClick={() => void handleMigrateHome("agy")}
+            disabled={isAnyBusy || migratingHome === "agy"}
+          >
+            {migratingHome === "agy" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+            )}
+            {t("settings.storageMigration.action")}
+          </Button>
+        </div>
+      )}
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}

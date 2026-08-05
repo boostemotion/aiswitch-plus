@@ -53,10 +53,6 @@ export const settingsApi = {
     return await invoke("restart_app");
   },
 
-  async installUpdateAndRestart(): Promise<boolean> {
-    return await invoke("install_update_and_restart");
-  },
-
   async checkUpdates(): Promise<void> {
     await invoke("check_for_updates");
   },
@@ -268,6 +264,38 @@ export const settingsApi = {
     });
   },
 
+  async getCodexHomeStatus(): Promise<ManagedHomeStatus> {
+    return await invoke("get_codex_home_status");
+  },
+
+  async prepareCodexHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+    return await invoke("prepare_codex_home", { targetDir, confirmMigration });
+  },
+
+  async getAgyHomeStatus(): Promise<ManagedHomeStatus> {
+    return await invoke("get_agy_home_status");
+  },
+
+  async prepareAgyHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+    return await invoke("prepare_agy_home", { targetDir, confirmMigration });
+  },
+
+  async getGrokHomeStatus(): Promise<ManagedHomeStatus> {
+    return await invoke("get_grok_home_status");
+  },
+
+  async prepareGrokHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+    return await invoke("prepare_grok_home", { targetDir, confirmMigration });
+  },
+
+  async getOpenCodeHomeStatus(): Promise<ManagedHomeStatus> {
+    return await invoke("get_opencode_home_status");
+  },
+
+  async prepareOpenCodeHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+    return await invoke("prepare_opencode_home", { targetDir, confirmMigration });
+  },
+
   /** 探测各工具安装分布：枚举所有安装、标记冲突、生成锚定升级命令。
    *  诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段。 */
   async probeToolInstallations(
@@ -309,6 +337,12 @@ export interface ToolInstallation {
   error: string | null;
   source: string;
   is_path_default: boolean;
+}
+
+export interface ManagedHomeStatus {
+  managed: boolean;
+  needsMigration: boolean;
+  targetDir: string;
 }
 
 /** 一次"探测工具安装分布"的结果。字段对应后端 ToolInstallationReport。 */

@@ -1,3 +1,4 @@
+mod agy_home;
 mod app_config;
 mod app_store;
 mod auto_launch;
@@ -6,6 +7,7 @@ mod claude_mcp;
 mod claude_plugin;
 mod codex_config;
 mod codex_history_migration;
+mod codex_home;
 mod codex_state_db;
 mod commands;
 mod config;
@@ -20,6 +22,7 @@ mod init_status;
 mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
+mod managed_home;
 mod mcp;
 mod model_capabilities;
 mod openclaw_config;
@@ -468,7 +471,7 @@ pub fn run() {
             set_windows_app_user_model_id(app.handle());
 
             // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
-            #[cfg(desktop)]
+            #[cfg(any())]
             {
                 if let Err(e) = app
                     .handle()
@@ -1362,8 +1365,6 @@ pub fn run() {
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
-            commands::install_update_and_restart,
-            commands::check_app_update_available,
             commands::check_for_updates,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
@@ -1555,6 +1556,14 @@ pub fn run() {
             commands::delete_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::get_codex_home_status,
+            commands::prepare_codex_home,
+            commands::get_agy_home_status,
+            commands::prepare_agy_home,
+            commands::get_grok_home_status,
+            commands::prepare_grok_home,
+            commands::get_opencode_home_status,
+            commands::prepare_opencode_home,
             commands::run_tool_lifecycle_action,
             commands::probe_tool_installations,
             // Provider terminal

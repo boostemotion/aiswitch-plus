@@ -806,6 +806,12 @@
     "toolInstall": "インストール",
     "toolUpdate": "更新",
     "toolReady": "準備完了",
+    "storageMigration": {
+      "action": "移行",
+      "confirm": "{{tool}} のデータを選択したディレクトリへ移行し、既定パスを Junction として維持しますか？",
+      "done": "{{tool}} の移行が完了しました",
+      "failed": "移行に失敗しました"
+    },
     "toolActionDone": "{{count}} 個のツールの{{action}}が完了しました",
     "toolActionPartial": "{{succeeded}} 個成功、{{failed}} 個失敗（{{action}}）",
     "toolActionFailed": "インストール/更新コマンドの実行に失敗しました",

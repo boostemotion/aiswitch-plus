@@ -1,0 +1,464 @@
+#[cfg(target_os = "windows")]
+use std::fs;
+#[cfg(target_os = "windows")]
+use std::path::{Path, PathBuf};
+
+/// One native application directory and the data directory it is managed into.
+/// The original location remains a Junction so the respective CLI always finds
+/// its default path after installation or self-update.
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+pub struct ManagedPath {
+    pub source: PathBuf,
+    pub current_target: PathBuf,
+    pub requested_target: PathBuf,
+}
+
+#[cfg(target_os = "windows")]
+pub fn requires_migration(paths: &[ManagedPath]) -> Result<bool, String> {
+    paths.iter().try_fold(false, |needs_migration, path| {
+        validate_target(&path.source, &path.current_target)?;
+        let source = inspect_source(&path.source, &path.current_target)?;
+        Ok(needs_migration
+            || source.has_data
+            || (source.is_current_junction
+                && !same_path(&path.current_target, &path.requested_target)))
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_managed(paths: &[ManagedPath]) -> Result<bool, String> {
+    paths.iter().try_fold(true, |managed, path| {
+        let source = inspect_source(&path.source, &path.current_target)?;
+        Ok(managed && source.is_current_junction)
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub fn prepare(paths: &[ManagedPath], confirm_migration: bool) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    let needs_migration = requires_migration(paths)?;
+    for path in paths {
+        validate_target(&path.source, &path.requested_target)?;
+        if path.requested_target.exists() && !directory_is_empty(&path.requested_target)? {
+            let source = inspect_source(&path.source, &path.current_target)?;
+            if !source.is_current_junction
+                || !same_path(&path.current_target, &path.requested_target)
+            {
+                return Err(format!(
+                    "Selected managed directory already contains data: {}",
+                    path.requested_target.display()
+                ));
+            }
+        }
+    }
+    if needs_migration && !confirm_migration {
+        return Err("managed_home:migration_confirmation_required".to_string());
+    }
+
+    for path in paths {
+        prepare_one(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+struct SourceState {
+    has_data: bool,
+    is_current_junction: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn inspect_source(source: &Path, current_target: &Path) -> Result<SourceState, String> {
+    if junction::exists(source).unwrap_or(false) {
+        if !junction_matches(source, current_target)? {
+            return Err(format!(
+                "Managed Junction points to an unexpected target: {}",
+                source.display()
+            ));
+        }
+        return Ok(SourceState {
+            has_data: !directory_is_empty(current_target)?,
+            is_current_junction: true,
+        });
+    }
+
+    let metadata = match fs::symlink_metadata(source) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SourceState {
+                has_data: false,
+                is_current_junction: false,
+            });
+        }
+        Err(error) => return Err(format!("Unable to inspect {}: {error}", source.display())),
+    };
+    if !metadata.is_dir() || is_reparse_point(&metadata) {
+        return Err(format!(
+            "Managed source is not a normal directory: {}",
+            source.display()
+        ));
+    }
+    Ok(SourceState {
+        has_data: !directory_is_empty(source)?,
+        is_current_junction: false,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn prepare_one(path: &ManagedPath) -> Result<(), String> {
+    let state = inspect_source(&path.source, &path.current_target)?;
+    if state.is_current_junction {
+        if same_path(&path.current_target, &path.requested_target) {
+            return Ok(());
+        }
+        return relocate_junction(&path.source, &path.current_target, &path.requested_target);
+    }
+
+    if state.has_data {
+        return migrate_default_directory(&path.source, &path.requested_target);
+    }
+
+    if path.source.exists() {
+        fs::remove_dir(&path.source).map_err(|error| {
+            format!(
+                "Unable to remove empty source {}: {error}",
+                path.source.display()
+            )
+        })?;
+    }
+    fs::create_dir_all(&path.requested_target).map_err(|error| {
+        format!(
+            "Unable to create managed directory {}: {error}",
+            path.requested_target.display()
+        )
+    })?;
+    create_junction(&path.source, &path.requested_target)
+}
+
+#[cfg(target_os = "windows")]
+fn migrate_default_directory(source: &Path, target: &Path) -> Result<(), String> {
+    let stage = copy_to_stage(source, target)?;
+    remove_empty_target(target)?;
+    fs::rename(&stage, target)
+        .map_err(|error| format!("Unable to promote managed migration: {error}"))?;
+
+    let backup = unique_sibling(source, ".aiswitch-backup")?;
+    if let Err(error) = fs::rename(source, &backup) {
+        let _ = fs::remove_dir_all(target);
+        return Err(format!("Unable to preserve original directory: {error}"));
+    }
+    if let Err(error) = create_junction(source, target) {
+        let _ = fs::remove_dir(source);
+        let _ = fs::rename(&backup, source);
+        return Err(error);
+    }
+    if let Err(error) = fs::remove_dir_all(&backup) {
+        log::warn!(
+            "Managed migration succeeded but could not remove {}: {error}",
+            backup.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn relocate_junction(
+    source: &Path,
+    current_target: &Path,
+    requested_target: &Path,
+) -> Result<(), String> {
+    let stage = copy_to_stage(current_target, requested_target)?;
+    remove_empty_target(requested_target)?;
+    fs::rename(&stage, requested_target)
+        .map_err(|error| format!("Unable to promote managed relocation: {error}"))?;
+    delete_junction(source)?;
+    if let Err(error) = create_junction(source, requested_target) {
+        let _ = junction::create(current_target, source);
+        return Err(error);
+    }
+    if let Err(error) = fs::remove_dir_all(current_target) {
+        log::warn!(
+            "Managed relocation succeeded but could not remove {}: {error}",
+            current_target.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn validate_target(source: &Path, target: &Path) -> Result<(), String> {
+    if !target.is_absolute() {
+        return Err(format!(
+            "Managed directory must be an absolute path: {}",
+            target.display()
+        ));
+    }
+    if same_path(source, target) || target.starts_with(source) {
+        return Err(format!(
+            "Managed directory must be outside its default path: {}",
+            source.display()
+        ));
+    }
+    if let Ok(metadata) = fs::symlink_metadata(target) {
+        if !metadata.is_dir() || is_reparse_point(&metadata) {
+            return Err(format!(
+                "Managed target is not a normal directory: {}",
+                target.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn copy_to_stage(source: &Path, target: &Path) -> Result<PathBuf, String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Managed target has no parent: {}", target.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Unable to create managed parent {}: {error}",
+            parent.display()
+        )
+    })?;
+    let stage = unique_sibling(target, ".aiswitch-stage")?;
+    fs::create_dir(&stage).map_err(|error| {
+        format!(
+            "Unable to create migration stage {}: {error}",
+            stage.display()
+        )
+    })?;
+    if let Err(error) = copy_directory_tree(source, &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+    Ok(stage)
+}
+
+#[cfg(target_os = "windows")]
+fn unique_sibling(path: &Path, prefix: &str) -> Result<PathBuf, String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Managed path has no parent: {}", path.display()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("Managed path has no name: {}", path.display()))?
+        .to_string_lossy();
+    for attempt in 0..100_u32 {
+        let candidate = parent.join(format!("{name}{prefix}-{}-{attempt}", std::process::id()));
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "Unable to allocate migration path under {}",
+        parent.display()
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(source)
+        .map_err(|error| format!("Unable to read {}: {error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| format!("Unable to read managed entry: {error}"))?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        let metadata = fs::symlink_metadata(&from)
+            .map_err(|error| format!("Unable to inspect {}: {error}", from.display()))?;
+        if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+            return Err(format!(
+                "Managed migration does not follow linked entries: {}",
+                from.display()
+            ));
+        }
+        if metadata.is_dir() {
+            fs::create_dir(&to)
+                .map_err(|error| format!("Unable to create {}: {error}", to.display()))?;
+            copy_directory_tree(&from, &to)?;
+        } else if metadata.is_file() {
+            fs::copy(&from, &to)
+                .map_err(|error| format!("Unable to copy {}: {error}", from.display()))?;
+        } else {
+            return Err(format!(
+                "Managed migration encountered unsupported entry: {}",
+                from.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn directory_is_empty(path: &Path) -> Result<bool, String> {
+    fs::read_dir(path)
+        .map_err(|error| format!("Unable to read {}: {error}", path.display()))
+        .map(|mut entries| entries.next().is_none())
+}
+
+#[cfg(target_os = "windows")]
+fn remove_empty_target(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        if !directory_is_empty(path)? {
+            return Err(format!(
+                "Selected managed directory already contains data: {}",
+                path.display()
+            ));
+        }
+        fs::remove_dir(path).map_err(|error| {
+            format!("Unable to remove empty target {}: {error}", path.display())
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn create_junction(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = source.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "Unable to create source parent {}: {error}",
+                parent.display()
+            )
+        })?;
+    }
+    junction::create(target, source).map_err(|error| {
+        format!(
+            "Unable to create Junction {} -> {}: {error}",
+            source.display(),
+            target.display()
+        )
+    })?;
+    if junction_matches(source, target)? {
+        Ok(())
+    } else {
+        Err(format!(
+            "Managed Junction resolved unexpectedly: {}",
+            source.display()
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn delete_junction(source: &Path) -> Result<(), String> {
+    junction::delete(source)
+        .map_err(|error| format!("Unable to remove Junction {}: {error}", source.display()))?;
+    if source.exists() {
+        fs::remove_dir(source).map_err(|error| {
+            format!(
+                "Unable to remove Junction directory {}: {error}",
+                source.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn junction_matches(source: &Path, target: &Path) -> Result<bool, String> {
+    if !target.is_dir() || !junction::exists(source).unwrap_or(false) {
+        return Ok(false);
+    }
+    let source_target = fs::canonicalize(source)
+        .map_err(|error| format!("Unable to resolve Junction {}: {error}", source.display()))?;
+    let expected_target = fs::canonicalize(target)
+        .map_err(|error| format!("Unable to resolve target {}: {error}", target.display()))?;
+    Ok(same_path(&source_target, &expected_target))
+}
+
+#[cfg(target_os = "windows")]
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.to_string_lossy()
+        .eq_ignore_ascii_case(&right.to_string_lossy())
+}
+
+#[cfg(target_os = "windows")]
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    fn mapping(source: PathBuf, current_target: PathBuf, requested_target: PathBuf) -> ManagedPath {
+        ManagedPath {
+            source,
+            current_target,
+            requested_target,
+        }
+    }
+
+    #[test]
+    fn first_migration_keeps_the_default_path_as_a_junction() {
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".grok");
+        let target = root.path().join("managed").join("grok");
+        fs::create_dir_all(source.join("sessions")).expect("create source");
+        fs::write(source.join("sessions").join("history.jsonl"), "history").expect("write source");
+
+        prepare(
+            &[mapping(source.clone(), target.clone(), target.clone())],
+            true,
+        )
+        .expect("migrate source");
+
+        assert!(junction::exists(&source).expect("inspect junction"));
+        assert!(junction_matches(&source, &target).expect("verify target"));
+        assert_eq!(
+            fs::read_to_string(target.join("sessions").join("history.jsonl")).expect("read target"),
+            "history"
+        );
+    }
+
+    #[test]
+    fn migration_can_be_repeated_for_a_new_directory() {
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".config").join("opencode");
+        let first = root.path().join("managed").join("first");
+        let second = root.path().join("managed").join("second");
+        fs::create_dir_all(&source).expect("create source");
+        fs::write(source.join("config.json"), "config").expect("write source");
+
+        prepare(
+            &[mapping(source.clone(), first.clone(), first.clone())],
+            true,
+        )
+        .expect("initial migration");
+        prepare(
+            &[mapping(source.clone(), first.clone(), second.clone())],
+            true,
+        )
+        .expect("repeat migration");
+
+        assert!(junction_matches(&source, &second).expect("verify second target"));
+        assert_eq!(
+            fs::read_to_string(second.join("config.json")).expect("read second target"),
+            "config"
+        );
+        assert!(!first.exists());
+    }
+
+    #[test]
+    fn migration_refuses_a_nonempty_selected_directory() {
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".grok");
+        let target = root.path().join("managed").join("grok");
+        fs::create_dir_all(&source).expect("create source");
+        fs::create_dir_all(&target).expect("create target");
+        fs::write(source.join("source.json"), "source").expect("write source");
+        fs::write(target.join("target.json"), "target").expect("write target");
+
+        assert!(prepare(&[mapping(source.clone(), target.clone(), target)], true).is_err());
+        assert_eq!(
+            fs::read_to_string(source.join("source.json")).expect("source remains"),
+            "source"
+        );
+    }
+}

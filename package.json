@@ -1,7 +1,7 @@
 {
-  "name": "cc-switch",
+  "name": "ai-switch",
   "version": "3.19.1",
-  "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI",
+  "description": "AIswitch+ desktop assistant for AI coding CLIs",
   "type": "module",
   "scripts": {
     "dev": "pnpm tauri dev",
@@ -70,7 +70,6 @@
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "@tauri-apps/plugin-log": "2.8.0",
     "@tauri-apps/plugin-process": "^2.0.0",
-    "@tauri-apps/plugin-updater": "^2.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
