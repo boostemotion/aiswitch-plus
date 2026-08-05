@@ -24,6 +24,17 @@
 
 `ccswitch://` 深链和旧 SQL 备份标头属于兼容输入，不是品牌回退理由；必须继续接受旧格式。
 
+### 1.1 Antigravity CLI (agy) 品牌兼容
+
+`gemini` 是现有配置、数据目录和协议的内部兼容 ID；它不代表工具管理界面仍应展示 Gemini CLI。同步上游时不得为了替换 CLI 而删除 Gemini 的模型、API 或协议支持。
+
+| 项目 | 预期 | 主要位置 | 验收方式 |
+| --- | --- | --- | --- |
+| 首页应用切换 | 内部 `gemini` ID 显示为 `Antigravity`，并使用正式 Antigravity 图标 | `src/components/AppSwitcher.tsx`、`src/config/appConfig.tsx` | 启动后检查应用切换器和使用统计页标题，不显示 Gemini 图标或名称 |
+| 图标资源 | `antigravity.png` 与 `AntigravityIcon` 必须同时存在；不得退化为字母 fallback | `src/assets/icons/antigravity.png`、`src/components/BrandIcons.tsx` | 打包后检查首页与设置卡片均渲染正式图标 |
+| 工具更新卡片 | 后端工具 ID 为 `agy`，卡片使用 `AntigravityIcon`；不得映射到 Hermes 或 `ProviderIcon` fallback | `src/components/settings/AboutSection.tsx` | 设置 - 关于 - 工具管理中检查 agy 卡片图标与名称 |
+| 协议兼容 | Gemini provider、模型、API 格式和现有用户配置继续保留 | `src/config/`、`src-tauri/src/`、Gemini 配置组件 | 现有 Gemini 配置可加载、编辑和保存；不因 agy 品牌显示变更而丢失 |
+
 ### 2. Windows CLI 数据迁移和 Junction
 
 | 项目 | 预期 | 主要位置 | 验收方式 |
@@ -83,19 +94,25 @@ rg -n 'AIswitch\+|WINDOWS_APP_USER_MODEL_ID|set_windows_main_window_icon' `
 
 rg -n 'UsagePage|showHeader|TabsTrigger value="usage"' `
   src/App.tsx src/components/usage src/components/settings/SettingsPage.tsx
+
+rg -n 'AntigravityIcon|antigravity.png|agy|gemini: "Antigravity"' `
+  src/components/AppSwitcher.tsx src/components/BrandIcons.tsx `
+  src/components/settings/AboutSection.tsx src/config/appConfig.tsx
 ```
 
 第二条命令的期望是：找到 `UsagePage` 和 `showHeader`，但不应找到 `TabsTrigger value="usage"`。
+第三条命令应找到 `AntigravityIcon`、`antigravity.png`、`agy` 和 `gemini: "Antigravity"`，以确认显示品牌、资源与工具管理没有被拆散或回退。
 
 ## Windows 发布前人工验收
 
 1. 使用新 EXE 覆盖当前 AIswitch+ 安装，确认卸载项、窗口标题、关于页和图标均为 AIswitch+。
 2. 完全退出旧进程后启动新版本，确认任务栏图标正确；若旧固定图标存在，取消固定后重新固定新实例。
 3. 确认首页图表按钮始终存在，点击后显示使用统计；设置页不出现重复标签。
-4. 对 Grok、OpenCode、Codex、agy 分别检查迁移入口、目录选择和重复迁移。
-5. 检查 Codex Store App、Codex CLI 和 `.codex` 历史数据仍正常；不迁移 Store App 本体。
-6. 对一个已迁移 CLI 执行升级，确认原默认路径 Junction 和 D 盘目标都保持可用。
-7. 确认上游更新只跳转发布页，未下载或安装任何更新。
+4. 确认首页应用切换器显示 Antigravity 正式图标和名称；设置工具更新中的 agy 卡片显示相同图标，且 Gemini 配置仍可用。
+5. 对 Grok、OpenCode、Codex、agy 分别检查迁移入口、目录选择和重复迁移。
+6. 检查 Codex Store App、Codex CLI 和 `.codex` 历史数据仍正常；不迁移 Store App 本体。
+7. 对一个已迁移 CLI 执行升级，确认原默认路径 Junction 和 D 盘目标都保持可用。
+8. 确认上游更新只跳转发布页，未下载或安装任何更新。
 
 ## 同步记录要求
 
