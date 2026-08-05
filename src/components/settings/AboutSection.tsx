@@ -44,7 +44,7 @@ import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
 import { ToolUpgradeConfirmDialog } from "./ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "./ToolInstallRow";
-import { ProviderIcon } from "@/components/ProviderIcon";
+import { AntigravityIcon } from "@/components/BrandIcons";
 
 interface AboutSectionProps {
   isPortable: boolean;
@@ -179,15 +179,26 @@ function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
 }
 
-const TOOL_APP_IDS: Record<ToolName, AppId> = {
+const TOOL_APP_IDS: Record<Exclude<ToolName, "agy">, AppId> = {
   claude: "claude",
   codex: "codex",
-  agy: "hermes",
   grok: "grokbuild",
   opencode: "opencode",
   openclaw: "openclaw",
   hermes: "hermes",
 };
+
+function toolIcon(toolName: ToolName) {
+  if (toolName === "agy") {
+    return <AntigravityIcon size={14} />;
+  }
+
+  return (
+    APP_ICON_MAP[TOOL_APP_IDS[toolName]]?.icon ?? (
+      <Terminal className="h-4 w-4" />
+    )
+  );
+}
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
 // 设置页用 Radix Tabs，非激活 Tab 会被卸载——每次切回「关于」都重挂 AboutSection，若都
@@ -1063,17 +1074,6 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         <div className="grid gap-3 px-1 sm:grid-cols-2 xl:grid-cols-3">
           {TOOL_NAMES.map((toolName, index) => {
             const tool = toolVersionByName.get(toolName);
-            const appConfig =
-              toolName === "agy"
-                ? {
-                    label: "agy",
-                    icon: <ProviderIcon name="agy" size={14} />,
-                    activeClass:
-                      "bg-slate-500/10 ring-1 ring-slate-500/20 hover:bg-slate-500/20 text-slate-600 dark:text-slate-400",
-                    badgeClass:
-                      "bg-slate-500/10 text-slate-700 dark:text-slate-300 hover:bg-slate-500/20 border-0 gap-1.5",
-                  }
-                : APP_ICON_MAP[TOOL_APP_IDS[toolName]];
             const displayName = TOOL_DISPLAY_NAMES[toolName];
             // 单卡片 loading 用「结果是否已到」而非「整批是否结束」驱动，实现渐进式刷新：
             //   - loadingTools[t]：本工具探测在途（首次加载或单工具刷新）；
@@ -1121,7 +1121,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-background/80 text-muted-foreground">
-                      {appConfig?.icon ?? <Terminal className="h-4 w-4" />}
+                      {toolIcon(toolName)}
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">

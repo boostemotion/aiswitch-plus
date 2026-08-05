@@ -1,5 +1,6 @@
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
+import { AntigravityIcon } from "@/components/BrandIcons";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { cn } from "@/lib/utils";
 import { Monitor, Terminal } from "lucide-react";
@@ -54,7 +55,9 @@ export function AppSwitcher({
     claude: "Claude Code",
     "claude-desktop": "Claude Desktop",
     codex: "Codex",
-    gemini: "Gemini",
+    // The internal config identifier remains "gemini" for compatibility, but
+    // the managed CLI is Antigravity.
+    gemini: "Antigravity",
     grokbuild: "Grok Build",
     opencode: "OpenCode",
     openclaw: "OpenClaw",
@@ -88,11 +91,15 @@ export function AppSwitcher({
             )}
           >
             <span className="relative inline-flex shrink-0">
-              <ProviderIcon
-                icon={appIconName[app]}
-                name={appDisplayName[app]}
-                size={iconSize}
-              />
+              {app === "gemini" ? (
+                <AntigravityIcon size={iconSize} />
+              ) : (
+                <ProviderIcon
+                  icon={appIconName[app]}
+                  name={appDisplayName[app]}
+                  size={iconSize}
+                />
+              )}
               {BadgeIcon && (
                 <span
                   className={cn(
