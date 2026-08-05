@@ -82,9 +82,14 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 #[cfg(target_os = "windows")]
-fn set_windows_app_user_model_id(app: &tauri::AppHandle) {
-    let app_id = app.config().identifier.clone();
-    let wide_app_id: Vec<u16> = app_id.encode_utf16().chain(std::iter::once(0)).collect();
+const WINDOWS_APP_USER_MODEL_ID: &str = "com.aiswitch.plus.desktop";
+
+#[cfg(target_os = "windows")]
+fn set_windows_app_user_model_id() {
+    let wide_app_id: Vec<u16> = WINDOWS_APP_USER_MODEL_ID
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     let result = unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide_app_id.as_ptr())
@@ -93,7 +98,26 @@ fn set_windows_app_user_model_id(app: &tauri::AppHandle) {
     if result < 0 {
         log::warn!("设置 Windows AppUserModelID 失败: 0x{result:08X}");
     } else {
-        log::debug!("Windows AppUserModelID 已设置为 {app_id}");
+        log::debug!("Windows AppUserModelID 已设置为 {WINDOWS_APP_USER_MODEL_ID}");
+    }
+}
+
+/// The taskbar uses the live HWND icon rather than the executable resource.
+/// Apply Tauri's configured default icon to the main window explicitly so the
+/// live Windows taskbar icon stays aligned with the bundled AIswitch+ artwork.
+#[cfg(target_os = "windows")]
+pub(crate) fn set_windows_main_window_icon(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        log::warn!("未找到主窗口，跳过 Windows 窗口图标设置");
+        return;
+    };
+    let Some(icon) = app.default_window_icon() else {
+        log::warn!("未找到默认窗口图标，跳过 Windows 窗口图标设置");
+        return;
+    };
+
+    if let Err(error) = window.set_icon(icon.clone()) {
+        log::warn!("设置 Windows 主窗口图标失败: {error}");
     }
 }
 
@@ -468,7 +492,10 @@ pub fn run() {
             let _ = app_store::refresh_app_config_dir_override(app.handle());
 
             #[cfg(target_os = "windows")]
-            set_windows_app_user_model_id(app.handle());
+            {
+                set_windows_app_user_model_id();
+                set_windows_main_window_icon(app.handle());
+            }
 
             // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
             #[cfg(any())]
