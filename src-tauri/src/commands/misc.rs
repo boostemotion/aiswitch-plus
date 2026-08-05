@@ -1011,7 +1011,7 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@anthropic-ai/claude-code", tool, local).await
         }
         "codex" => fetch_npm_latest_for_tool(&client, "@openai/codex", tool, local).await,
-        "agy" => None,
+        "agy" => fetch_agy_latest_version().await,
         "grok" => fetch_npm_latest_for_tool(&client, "@xai-official/grok", tool, local).await,
         "opencode" => {
             if let Some(version) =
@@ -1165,6 +1165,140 @@ async fn fetch_npm_latest_for_tool(
 ) -> Option<String> {
     let dist_tags = fetch_npm_dist_tags(client, package).await?;
     pick_latest_version(&dist_tags, npm_prerelease_tags(tool), local_version)
+}
+
+// Fixed publisher-owned release feed for the agy CLI. It is intentionally
+// separate from Antigravity desktop application release feeds.
+const AGY_CLI_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
+const AGY_CLI_LATEST_RELEASE_WEB_URL: &str =
+    "https://github.com/google-antigravity/antigravity-cli/releases/latest";
+const AGY_CLI_RELEASE_TAG_PATH_PREFIX: &str = "/google-antigravity/antigravity-cli/releases/tag/";
+
+fn parse_agy_latest_release(json: &serde_json::Value) -> Option<String> {
+    let tag = json.get("tag_name")?.as_str()?.trim();
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    strict_semver_version(version).then(|| version.to_string())
+}
+
+fn parse_agy_latest_redirect(location: &str) -> Option<String> {
+    let base = reqwest::Url::parse(AGY_CLI_LATEST_RELEASE_WEB_URL).ok()?;
+    let url = match reqwest::Url::parse(location) {
+        Ok(url) => url,
+        Err(_) => base.join(location).ok()?,
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+
+    let tag = url.path().strip_prefix(AGY_CLI_RELEASE_TAG_PATH_PREFIX)?;
+    if tag.is_empty() || tag.contains('/') || tag.contains('%') {
+        return None;
+    }
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    strict_semver_version(version).then(|| version.to_string())
+}
+
+fn strict_semver_version(version: &str) -> bool {
+    let (core_and_prerelease, build) = match version.split_once('+') {
+        Some((left, right)) if !right.is_empty() && !right.contains('+') => (left, Some(right)),
+        Some(_) => return false,
+        None => (version, None),
+    };
+    let (core, prerelease) = match core_and_prerelease.split_once('-') {
+        Some((left, right)) if !right.is_empty() => (left, Some(right)),
+        Some(_) => return false,
+        None => (core_and_prerelease, None),
+    };
+    let mut core_parts = core.split('.');
+    let core_is_valid = (0..3).all(|_| {
+        core_parts
+            .next()
+            .is_some_and(valid_semver_numeric_identifier)
+    }) && core_parts.next().is_none();
+
+    core_is_valid
+        && prerelease.is_none_or(|value| {
+            value
+                .split('.')
+                .all(|part| valid_semver_identifier(part, false))
+        })
+        && build.is_none_or(|value| {
+            value
+                .split('.')
+                .all(|part| valid_semver_identifier(part, true))
+        })
+}
+
+fn valid_semver_numeric_identifier(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        && (identifier == "0" || !identifier.starts_with('0'))
+}
+
+fn valid_semver_identifier(identifier: &str, allow_numeric_leading_zero: bool) -> bool {
+    !identifier.is_empty()
+        && identifier
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && (allow_numeric_leading_zero
+            || !identifier
+                .chars()
+                .all(|character| character.is_ascii_digit())
+            || identifier == "0"
+            || !identifier.starts_with('0'))
+}
+
+// Version detection reads release metadata only. It never downloads or runs an update.
+async fn fetch_agy_latest_version() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?;
+
+    if let Ok(response) = client
+        .get(AGY_CLI_LATEST_RELEASE_URL)
+        .header("User-Agent", "AIswitch+")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        if response.status().is_success() && response.url().as_str() == AGY_CLI_LATEST_RELEASE_URL {
+            if let Ok(json) = response.json::<serde_json::Value>().await {
+                if let Some(version) = parse_agy_latest_release(&json) {
+                    return Some(version);
+                }
+            }
+        }
+    }
+
+    let response = client
+        .get(AGY_CLI_LATEST_RELEASE_WEB_URL)
+        .header("User-Agent", "AIswitch+")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_redirection()
+        || response.url().as_str() != AGY_CLI_LATEST_RELEASE_WEB_URL
+    {
+        return None;
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
+    parse_agy_latest_redirect(location)
 }
 
 /// Helper function to fetch latest version from GitHub releases
@@ -4177,6 +4311,65 @@ mod tests {
         );
         // 无法解析返回 None（gemini 的 `false` 脏 tag）
         assert_eq!(compare_semver("false", "1.0.0"), None);
+    }
+
+    #[test]
+    fn agy_latest_release_requires_a_strict_tag_name() {
+        use serde_json::json;
+
+        assert_eq!(
+            parse_agy_latest_release(&json!({"tag_name": "v1.1.10"})),
+            Some("1.1.10".to_string())
+        );
+        assert_eq!(
+            parse_agy_latest_release(&json!({"tag_name": "1.1.11-rc.1"})),
+            Some("1.1.11-rc.1".to_string())
+        );
+        assert_eq!(
+            parse_agy_latest_release(&json!({"tag_name": "1.1.10+invalid!"})),
+            None
+        );
+        assert_eq!(
+            parse_agy_latest_release(&json!({"tag_name": "01.1.10"})),
+            None
+        );
+        assert_eq!(
+            parse_agy_latest_release(&json!({"tag_name": "latest"})),
+            None
+        );
+        assert_eq!(parse_agy_latest_release(&json!({"name": "1.1.10"})), None);
+    }
+
+    #[test]
+    fn agy_latest_redirect_requires_the_official_release_path() {
+        assert_eq!(
+            parse_agy_latest_redirect(
+                "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10"
+            ),
+            Some("1.1.10".to_string())
+        );
+        assert_eq!(
+            parse_agy_latest_redirect(
+                "/google-antigravity/antigravity-cli/releases/tag/1.1.11-rc.1"
+            ),
+            Some("1.1.11-rc.1".to_string())
+        );
+        for location in [
+            "https://example.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10",
+            "http://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10",
+            "https://github.com/google-antigravity/other/releases/tag/v1.1.10",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/latest",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v01.1.10",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10/extra",
+            "https://github.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10?x=1",
+            "//example.com/google-antigravity/antigravity-cli/releases/tag/v1.1.10",
+        ] {
+            assert_eq!(
+                parse_agy_latest_redirect(location),
+                None,
+                "redirect should be rejected: {location}"
+            );
+        }
     }
 
     #[test]
