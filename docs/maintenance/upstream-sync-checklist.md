@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | 应用名称 | 窗口、顶部标题、关于页、托盘提示和本地化文案显示 `AIswitch+` | `src/App.tsx`、`src-tauri/tauri.windows.conf.json`、`src/components/settings/AboutSection.tsx`、`src/i18n/locales/*.json` | 启动后检查窗口标题、顶部和关于页 |
 | 图标资源 | 使用 AIswitch+ 图标，不得回退到 CC Switch 图标 | `src-tauri/icons/`、`src/assets/icons/app-icon.png` | 检查 EXE、窗口、托盘和任务栏 |
-| 任务栏图标 | Windows 启动时必须设置独立 AppUserModelID，并将默认图标绑定到主窗口 HWND | `src-tauri/src/lib.rs` | 退出旧实例，启动新包；任务栏显示 AIswitch+ 图标 |
+| 任务栏图标 | Windows 启动时必须设置 AppUserModelID，并将默认图标绑定到主窗口 HWND | `src-tauri/src/lib.rs`、`src-tauri/tauri.conf.json`、`src-tauri/wix/per-user-main.wxs` | runtime AUMID 必须与 `identifier` 和快捷方式 `System.AppUserModel.ID` 完全一致；退出旧实例后启动新包，任务栏显示 AIswitch+ 图标 |
 | 原生元数据 | `productName` 为 `AIswitch+`，标识符保持 `com.aiswitch.desktop` | `src-tauri/tauri.conf.json` | 检查安装器显示名和安装目录 |
 
 `ccswitch://` 深链和旧 SQL 备份标头属于兼容输入，不是品牌回退理由；必须继续接受旧格式。
@@ -71,6 +71,18 @@
 ### 5. 上游安全修复
 
 同步时默认接入上游安全修复，尤其是：深链校验、密钥脱敏、压缩包路径校验、SQL 导入限制和崩溃防护。不得为了回填 AIswitch+ 定制而回退这些修复。
+
+### 6. 3.18 功能回归闸门
+
+上游删除文件不代表功能可以删除。每次同步必须为每个删除项提供“上游等价替代”证据；否则按回归处理，先恢复功能再继续发布。
+
+| 项目 | 预期 | 主要位置 | 自动/人工验收 |
+| --- | --- | --- | --- |
+| 账号目录入口 | 认证设置中仍可导入、预览、确认和删除账号 | src/components/settings/AuthCenterPanel.tsx、AccountCatalogPanel.tsx | 前端目录组件测试；设置页人工检查 |
+| 加密凭据 | 原始凭据只在后端短时内存中处理，数据库保存系统凭据库保护的加密内容 | src-tauri/src/accounts/crypto.rs、import.rs | Rust 加密、导入限制和错误路径测试 |
+| 账号健康检查 | 仅用户主动触发；禁止重定向、代理、私网地址和响应体读取 | src-tauri/src/accounts/health.rs | Rust endpoint/IP 安全测试 |
+| 数据库升级 | 3.18 的 v17 数据库可直接打开；低版本按 v13-v17 顺序迁移 | src-tauri/src/database/schema.rs | 数据库迁移测试 |
+| 删除项替代证明 | Prompt、Repo、熔断器等上游删除项必须能指向当前替代组件；无替代证明不得删除 | 对应 src/components/、src-tauri/src/ | 同步审计记录 |
 
 ## 自动验证
 

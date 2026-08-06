@@ -1,3 +1,4 @@
+mod accounts;
 mod agy_home;
 mod app_config;
 mod app_store;
@@ -82,7 +83,10 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 #[cfg(target_os = "windows")]
-const WINDOWS_APP_USER_MODEL_ID: &str = "com.aiswitch.plus.desktop";
+// Keep this equal to tauri.conf.json's identifier. The Windows installer writes
+// the same value to its shortcuts, so a matching runtime ID keeps taskbar icon
+// association stable across upgrades.
+const WINDOWS_APP_USER_MODEL_ID: &str = "com.aiswitch.desktop";
 
 #[cfg(target_os = "windows")]
 fn set_windows_app_user_model_id() {
@@ -1118,6 +1122,8 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(crate::accounts::AccountFileSelectionState::default());
+            app.manage(crate::accounts::AccountPreviewState::default());
 
             // 初始化 SkillService
             let skill_service = SkillService::new();
@@ -1646,6 +1652,14 @@ pub fn run() {
             commands::auth_remove_account,
             commands::auth_set_default_account,
             commands::auth_logout,
+            // Secure account catalog import and manual health checks
+            commands::account_select_import_file,
+            commands::account_preview_import,
+            commands::account_cancel_import,
+            commands::account_confirm_import,
+            commands::account_list,
+            commands::account_remove,
+            commands::account_check_health,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_start_device_flow,
             commands::copilot_poll_for_auth,
@@ -2251,6 +2265,12 @@ pub fn restart_process(app_handle: &tauri::AppHandle) -> ! {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_app_user_model_id_matches_bundle_identifier() {
+        assert_eq!(super::WINDOWS_APP_USER_MODEL_ID, "com.aiswitch.desktop");
+    }
+
     use super::{
         classify_exit_request, enabled_proxy_apps_on_startup, redact_url_for_log,
         redact_url_for_log_with_secrets, redact_url_origin_for_log, runtime_log_level_allows,

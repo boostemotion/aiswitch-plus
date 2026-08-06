@@ -318,6 +318,10 @@
       "confirm": "Got it"
     }
   },
+  "accounts": {
+    "title": "Accounts",
+    "description": "Manage imported accounts and provider-bound OAuth accounts."
+  },
   "settings": {
     "title": "Settings",
     "general": "General",
@@ -331,6 +335,46 @@
       "beta": "Beta",
       "copilotDescription": "Manage GitHub Copilot accounts",
       "codexOauthDescription": "Manage ChatGPT accounts",
+      "accountCatalog": {
+        "title": "Imported account catalog",
+        "description": "Import accounts you own or are explicitly authorized to manage. Credentials remain encrypted locally and are never displayed.",
+        "import": "Import accounts",
+        "safetyNotice": "Only authorized accounts are allowed. Import previews are redacted, and checks are manual and limited to one account at a time.",
+        "importedAccounts": "Imported accounts",
+        "empty": "No imported accounts yet.",
+        "account": "Account",
+        "credential": "Credential type",
+        "lastCheck": "Last manual check",
+        "customEndpoint": "configured endpoint",
+        "notChecked": "Not checked",
+        "healthUnavailable": "Manual check unavailable for this credential",
+        "check": "Check",
+        "checkOne": "Manually check {{name}}",
+        "remove": "Remove {{name}}",
+        "removeConfirm": "Remove {{name}} and its encrypted local credential? This cannot be undone.",
+        "previewTitle": "Review account import",
+        "previewDescription": "Only redacted account metadata is shown here. Credentials are not displayed.",
+        "validCount": "{{count}} ready",
+        "invalidCount": "{{count}} invalid",
+        "duplicateCount": "{{count}} duplicate",
+        "row": "Row",
+        "status": "Status",
+        "duplicate": "Already imported",
+        "ready": "Ready to import",
+        "invalidRecord": "Invalid import record",
+        "attestation": "I own these accounts or have explicit authorization to manage them.",
+        "confirmImport": "Confirm encrypted import",
+        "previewExpired": "The import preview expired. Please choose the file again.",
+        "operationFailed": "The account action could not be completed. No credential details are shown.",
+        "health": {
+          "authenticated": "Authenticated response",
+          "authentication_rejected": "Authentication rejected",
+          "transport_failure": "Transport failure",
+          "policy_blocked": "Blocked by endpoint policy",
+          "endpoint_unsupported": "Endpoint unsupported",
+          "unexpected_response": "Unexpected response"
+        }
+      },
       "xaiOauthDescription": "Manage xAI / Grok accounts"
     },
     "advanced": {
@@ -808,6 +852,7 @@
     "toolReady": "Ready",
     "storageMigration": {
       "action": "Migrate",
+      "managed": "Junction managed",
       "confirm": "Move {{tool}} data to the selected directory and keep its default path as a Junction?",
       "done": "{{tool}} migration completed",
       "failed": "Migration failed"
@@ -890,6 +935,7 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",

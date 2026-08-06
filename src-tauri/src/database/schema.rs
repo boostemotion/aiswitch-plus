@@ -402,6 +402,76 @@ impl Database {
             [],
         );
 
+        Self::create_account_tables(conn)?;
+        Ok(())
+    }
+
+    fn create_account_tables(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS account_import_sources (
+                id TEXT PRIMARY KEY,
+                source_label TEXT NOT NULL,
+                source_format TEXT NOT NULL,
+                imported_at INTEGER NOT NULL
+            )",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS accounts (
+                id TEXT PRIMARY KEY,
+                app_type TEXT NOT NULL,
+                credential_kind TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                identifier_hint TEXT,
+                endpoint_url TEXT,
+                duplicate_key TEXT NOT NULL UNIQUE,
+                ownership_attested INTEGER NOT NULL CHECK (ownership_attested IN (0, 1)),
+                source_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY (source_id) REFERENCES account_import_sources(id) ON DELETE RESTRICT
+            )",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS account_secrets (
+                account_id TEXT PRIMARY KEY,
+                cipher_version INTEGER NOT NULL,
+                key_version INTEGER NOT NULL,
+                nonce BLOB NOT NULL,
+                ciphertext BLOB NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+            )",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS account_health_checks (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                http_status INTEGER,
+                duration_ms INTEGER,
+                checked_at INTEGER NOT NULL,
+                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+            )",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_accounts_created_at ON accounts(created_at DESC)",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_health_account_time
+             ON account_health_checks(account_id, checked_at DESC)",
+            [],
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
         Ok(())
     }
 
@@ -497,19 +567,24 @@ impl Database {
                         Self::set_user_version(conn, 13)?;
                     }
                     13 => {
-                        log::info!("迁移数据库从 v13 到 v14（添加 Grok Build 代理配置）");
+                        log::info!("迁移数据库从 v13 到 v14（安全账号目录）");
                         Self::migrate_v13_to_v14(conn)?;
                         Self::set_user_version(conn, 14)?;
                     }
                     14 => {
-                        log::info!("迁移数据库从 v14 到 v15（Skills/MCP 添加 Grok Build 支持）");
+                        log::info!("迁移数据库从 v14 到 v15（添加 Grok Build 代理配置）");
                         Self::migrate_v14_to_v15(conn)?;
                         Self::set_user_version(conn, 15)?;
                     }
                     15 => {
-                        log::info!("迁移数据库从 v15 到 v16（重建 Codex 会话用量）");
+                        log::info!("迁移数据库从 v15 到 v16（Skills/MCP 添加 Grok Build 支持）");
                         Self::migrate_v15_to_v16(conn)?;
                         Self::set_user_version(conn, 16)?;
+                    }
+                    16 => {
+                        log::info!("迁移数据库从 v16 到 v17（重建 Codex 会话用量）");
+                        Self::migrate_v16_to_v17(conn)?;
+                        Self::set_user_version(conn, 17)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -1394,8 +1469,13 @@ impl Database {
         Ok(())
     }
 
-    /// v13 -> v14: allow Grok Build to own an independent proxy configuration row.
+    /// v13 -> v14: create the secure account catalog tables.
     fn migrate_v13_to_v14(conn: &Connection) -> Result<(), AppError> {
+        Self::create_account_tables(conn)
+    }
+
+    /// v14 -> v15: allow Grok Build to own an independent proxy configuration row.
+    fn migrate_v14_to_v15(conn: &Connection) -> Result<(), AppError> {
         if !Self::table_exists(conn, "proxy_config")? {
             return Ok(());
         }
@@ -1494,8 +1574,8 @@ impl Database {
         Ok(())
     }
 
-    /// v14 -> v15: persist Grok Build enablement for unified Skills and MCP.
-    fn migrate_v14_to_v15(conn: &Connection) -> Result<(), AppError> {
+    /// v15 -> v16: persist Grok Build enablement for unified Skills and MCP.
+    fn migrate_v15_to_v16(conn: &Connection) -> Result<(), AppError> {
         if Self::table_exists(conn, "mcp_servers")? {
             Self::add_column_if_missing(
                 conn,
@@ -1515,10 +1595,10 @@ impl Database {
         Ok(())
     }
 
-    /// v15 -> v16: remove Codex session rows and cursors so startup sync can
+    /// v16 -> v17: remove Codex session rows and cursors so startup sync can
     /// rebuild them with fork-history alignment. Must stay connection-level:
     /// schema migration already owns the Database connection mutex.
-    fn migrate_v15_to_v16(conn: &Connection) -> Result<(), AppError> {
+    fn migrate_v16_to_v17(conn: &Connection) -> Result<(), AppError> {
         let codex_dir = crate::codex_config::get_codex_config_dir();
         crate::services::session_usage_codex::reset_codex_usage_on_conn(conn, &codex_dir)
     }
@@ -3119,7 +3199,33 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v13_to_v14_adds_grokbuild_proxy_row_and_preserves_values() -> Result<(), AppError> {
+    fn migrate_v13_to_v14_restores_account_catalog_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "DROP TABLE account_health_checks;
+             DROP TABLE account_secrets;
+             DROP TABLE accounts;
+             DROP TABLE account_import_sources;",
+        )?;
+        Database::set_user_version(&conn, 13)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for table in [
+            "account_import_sources",
+            "accounts",
+            "account_secrets",
+            "account_health_checks",
+        ] {
+            assert!(Database::table_exists(&conn, table)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v14_to_v15_adds_grokbuild_proxy_row_and_preserves_values() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&conn)?;
         conn.execute("DELETE FROM proxy_config WHERE app_type = 'grokbuild'", [])?;
@@ -3149,7 +3255,7 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v14_to_v15_adds_grokbuild_skill_and_mcp_flags() -> Result<(), AppError> {
+    fn migrate_v15_to_v16_adds_grokbuild_skill_and_mcp_flags() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(
             "CREATE TABLE mcp_servers (
@@ -3197,7 +3303,7 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v15_to_v16_resets_only_codex_session_usage() -> Result<(), AppError> {
+    fn migrate_v16_to_v17_resets_only_codex_session_usage() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&conn)?;
         conn.execute_batch(
@@ -3218,11 +3324,11 @@ mod tests {
                 ('/old/sessions/rollout-old-00000000-0000-4000-8000-000000000001.jsonl', 1, 1, 1),
                 ('/gemini/tmp/session-123.json', 1, 1, 1);",
         )?;
-        Database::set_user_version(&conn, 15)?;
+        Database::set_user_version(&conn, 16)?;
 
         Database::apply_schema_migrations_on_conn(&conn)?;
 
-        assert_eq!(Database::get_user_version(&conn)?, 16);
+        assert_eq!(Database::get_user_version(&conn)?, 17);
         let counts: (i64, i64, i64, i64) = conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM proxy_request_logs WHERE data_source = 'codex_session'),

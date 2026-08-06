@@ -22,6 +22,7 @@ import {
   Search,
   FolderOpen,
   KeyRound,
+  Users,
   Shield,
   Cpu,
   LayoutDashboard,
@@ -63,6 +64,7 @@ import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { AccountsPage } from "@/components/accounts/AccountsPage";
 import { UsagePage } from "@/components/usage/UsagePage";
 import { UpdateBadge } from "@/components/UpdateBadge";
 import { EnvWarningBanner } from "@/components/env/EnvWarningBanner";
@@ -99,6 +101,7 @@ import HermesMemoryPanel from "@/components/hermes/HermesMemoryPanel";
 type View =
   | "providers"
   | "settings"
+  | "accounts"
   | "usage"
   | "prompts"
   | "skills"
@@ -146,6 +149,8 @@ const VIEW_STORAGE_KEY = "cc-switch-last-view";
 const VALID_VIEWS: View[] = [
   "providers",
   "settings",
+  "accounts",
+  "usage",
   "prompts",
   "skills",
   "skillsDiscovery",
@@ -903,6 +908,8 @@ function App() {
               defaultTab={settingsDefaultTab}
             />
           );
+        case "accounts":
+          return <AccountsPage />;
         case "usage":
           return <UsagePage />;
         case "prompts":
@@ -1172,6 +1179,7 @@ function App() {
                 </Button>
                 <h1 className="text-lg font-semibold">
                   {currentView === "settings" && t("settings.title")}
+                  {currentView === "accounts" && t("accounts.title")}
                   {currentView === "usage" && t("usage.title")}
                   {currentView === "prompts" &&
                     t("prompts.title", {
@@ -1219,6 +1227,15 @@ function App() {
                   className="hover:bg-black/5 dark:hover:bg-white/5"
                 >
                   <Settings className="w-4 h-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setCurrentView("accounts")}
+                  title={t("accounts.title")}
+                  className="hover:bg-black/5 dark:hover:bg-white/5"
+                >
+                  <Users className="w-4 h-4" />
                 </Button>
                 <UpdateBadge
                   onClick={() => {

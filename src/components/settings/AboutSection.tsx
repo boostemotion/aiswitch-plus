@@ -519,7 +519,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   }, [checkUpdate, hasUpdate, t, updateInfo]);
 
   const handleMigrateHome = useCallback(
-    async (tool: StorageTool) => {
+    async (tool: StorageTool): Promise<boolean> => {
       const defaults: Record<StorageTool, string> = {
         grok: "D:\\AI\\grok",
         opencode: "D:\\AI\\opencode",
@@ -536,13 +536,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         const targetDir = await settingsApi.pickDirectory(
           managedHomes[tool]?.targetDir ?? defaults[tool],
         );
-        if (!targetDir) return;
+        if (!targetDir) return false;
         if (
           !window.confirm(
             t("settings.storageMigration.confirm", { tool: names[tool] }),
           )
         ) {
-          return;
+          return false;
         }
         setMigratingHome(tool);
         const migrate = {
@@ -559,11 +559,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             closeButton: true,
           },
         );
+        return true;
       } catch (error) {
         toast.error(t("settings.storageMigration.failed"), {
           description: extractErrorMessage(error) || undefined,
           closeButton: true,
         });
+        return false;
       } finally {
         setMigratingHome(null);
       }
@@ -655,6 +657,19 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       let succeeded = 0;
 
       for (const toolName of toolNames) {
+        const managedTool: StorageTool | null =
+          toolName === "grok" ||
+          toolName === "opencode" ||
+          toolName === "codex" ||
+          toolName === "agy"
+            ? toolName
+            : null;
+        if (managedTool && !managedHomes[managedTool]?.managed) {
+          // Keep the 3.18 contract: install and upgrade must use the selected
+          // managed root so a CLI action cannot silently write back to C:.
+          const migrated = await handleMigrateHome(managedTool);
+          if (!migrated) return;
+        }
         setToolActions((prev) => ({ ...prev, [toolName]: action }));
         try {
           const previousTool = toolVersionByName.get(toolName);
@@ -804,6 +819,8 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
       toolVersionByName,
       refreshToolVersions,
       diagnoseToolSilently,
+      handleMigrateHome,
+      managedHomes,
     ],
   );
 
@@ -1249,20 +1266,31 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
 
                 <div className="mt-auto flex items-center justify-end gap-2">
                   {isWindows() && managedTool && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 gap-1.5 text-xs"
-                      onClick={() => void handleMigrateHome(managedTool)}
-                      disabled={isAnyBusy || migratingHome === managedTool}
-                    >
-                      {migratingHome === managedTool ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                    <>
+                      {managedHomes[managedTool]?.managed && (
+                        <Badge
+                          variant="secondary"
+                          className="h-7 gap-1.5 px-2 text-[10px]"
+                        >
+                          <CheckCircle2 className="h-3 w-3 text-green-500" />
+                          {t("settings.storageMigration.managed")}
+                        </Badge>
                       )}
-                      {t("settings.storageMigration.action")}
-                    </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 gap-1.5 text-xs"
+                        onClick={() => void handleMigrateHome(managedTool)}
+                        disabled={isAnyBusy || migratingHome === managedTool}
+                      >
+                        {migratingHome === managedTool ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                        )}
+                        {t("settings.storageMigration.action")}
+                      </Button>
+                    </>
                   )}
                   {isToolVersionLoading ? (
                     <span className="text-xs text-muted-foreground">

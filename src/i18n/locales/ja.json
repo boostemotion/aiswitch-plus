@@ -318,6 +318,10 @@
       "confirm": "わかりました"
     }
   },
+  "accounts": {
+    "title": "アカウント管理",
+    "description": "インポートしたアカウントとプロバイダーに紐づく OAuth アカウントを管理します。"
+  },
   "settings": {
     "title": "設定",
     "general": "一般",
@@ -331,6 +335,46 @@
       "beta": "Beta",
       "copilotDescription": "GitHub Copilot アカウントを管理します",
       "codexOauthDescription": "ChatGPT アカウントを管理します",
+      "accountCatalog": {
+        "title": "インポート済みアカウント",
+        "description": "所有または明示的に管理を許可されたアカウントをインポートします。認証情報はローカルで暗号化され、表示されません。",
+        "import": "アカウントをインポート",
+        "safetyNotice": "許可されたアカウントだけを扱えます。プレビューはマスクされ、確認は一度に1アカウントずつ手動で行います。",
+        "importedAccounts": "インポート済みアカウント",
+        "empty": "インポート済みアカウントはありません。",
+        "account": "アカウント",
+        "credential": "認証情報の種類",
+        "lastCheck": "前回の手動確認",
+        "customEndpoint": "設定済みエンドポイント",
+        "notChecked": "未確認",
+        "healthUnavailable": "この認証情報では手動確認を利用できません",
+        "check": "確認",
+        "checkOne": "{{name}} を手動で確認",
+        "remove": "{{name}} を削除",
+        "removeConfirm": "{{name}} とローカル暗号化認証情報を削除しますか？この操作は元に戻せません。",
+        "previewTitle": "アカウントのインポートを確認",
+        "previewDescription": "ここにはマスク済みのアカウント情報だけが表示されます。認証情報は表示されません。",
+        "validCount": "{{count}} 件をインポート可能",
+        "invalidCount": "{{count}} 件が無効",
+        "duplicateCount": "{{count}} 件が重複",
+        "row": "行",
+        "status": "状態",
+        "duplicate": "すでにインポート済み",
+        "ready": "インポート可能",
+        "invalidRecord": "無効なインポートレコード",
+        "attestation": "これらのアカウントを所有しているか、管理する明示的な許可を得ています。",
+        "confirmImport": "暗号化してインポート",
+        "previewExpired": "インポートプレビューの有効期限が切れました。ファイルをもう一度選択してください。",
+        "operationFailed": "アカウント操作を完了できませんでした。認証情報を保護するため詳細は表示されません。",
+        "health": {
+          "authenticated": "認証済み応答",
+          "authentication_rejected": "認証が拒否されました",
+          "transport_failure": "通信に失敗しました",
+          "policy_blocked": "エンドポイントポリシーでブロックされました",
+          "endpoint_unsupported": "未対応のエンドポイント",
+          "unexpected_response": "予期しない応答"
+        }
+      },
       "xaiOauthDescription": "xAI / Grok アカウントを管理します"
     },
     "advanced": {
@@ -808,6 +852,7 @@
     "toolReady": "準備完了",
     "storageMigration": {
       "action": "移行",
+      "managed": "Junction 管理済み",
       "confirm": "{{tool}} のデータを選択したディレクトリへ移行し、既定パスを Junction として維持しますか？",
       "done": "{{tool}} の移行が完了しました",
       "failed": "移行に失敗しました"
@@ -890,6 +935,7 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",

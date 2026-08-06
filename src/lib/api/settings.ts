@@ -268,7 +268,10 @@ export const settingsApi = {
     return await invoke("get_codex_home_status");
   },
 
-  async prepareCodexHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+  async prepareCodexHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
     return await invoke("prepare_codex_home", { targetDir, confirmMigration });
   },
 
@@ -276,7 +279,10 @@ export const settingsApi = {
     return await invoke("get_agy_home_status");
   },
 
-  async prepareAgyHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+  async prepareAgyHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
     return await invoke("prepare_agy_home", { targetDir, confirmMigration });
   },
 
@@ -284,7 +290,10 @@ export const settingsApi = {
     return await invoke("get_grok_home_status");
   },
 
-  async prepareGrokHome(targetDir: string, confirmMigration: boolean): Promise<string> {
+  async prepareGrokHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
     return await invoke("prepare_grok_home", { targetDir, confirmMigration });
   },
 
@@ -292,8 +301,14 @@ export const settingsApi = {
     return await invoke("get_opencode_home_status");
   },
 
-  async prepareOpenCodeHome(targetDir: string, confirmMigration: boolean): Promise<string> {
-    return await invoke("prepare_opencode_home", { targetDir, confirmMigration });
+  async prepareOpenCodeHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_opencode_home", {
+      targetDir,
+      confirmMigration,
+    });
   },
 
   /** 探测各工具安装分布：枚举所有安装、标记冲突、生成锚定升级命令。

@@ -163,6 +163,7 @@ const renderApp = (AppComponent: ComponentType) => {
 describe("App integration with MSW", () => {
   beforeEach(() => {
     resetProviderState();
+    localStorage.removeItem("cc-switch-last-view");
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
   });

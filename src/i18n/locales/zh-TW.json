@@ -318,6 +318,10 @@
       "confirm": "我了解了"
     }
   },
+  "accounts": {
+    "title": "帳號管理",
+    "description": "管理匯入帳號和已繫結至供應商的 OAuth 帳號。"
+  },
   "settings": {
     "title": "設定",
     "general": "通用",
@@ -331,6 +335,46 @@
       "beta": "Beta",
       "copilotDescription": "管理 GitHub Copilot 帳號",
       "codexOauthDescription": "管理 ChatGPT 帳號",
+      "accountCatalog": {
+        "title": "匯入帳號目錄",
+        "description": "匯入您擁有或已獲明確授權管理的帳號。憑證僅加密保存在本機，絕不會顯示。",
+        "import": "匯入帳號",
+        "safetyNotice": "僅允許處理已授權帳號。預覽會去識別化，檢測必須逐一手動發起。",
+        "importedAccounts": "已匯入帳號",
+        "empty": "尚未匯入帳號。",
+        "account": "帳號",
+        "credential": "憑證類型",
+        "lastCheck": "最近手動檢測",
+        "customEndpoint": "已設定端點",
+        "notChecked": "未檢測",
+        "healthUnavailable": "此憑證暫不支援手動檢測",
+        "check": "檢測",
+        "checkOne": "手動檢測 {{name}}",
+        "remove": "移除 {{name}}",
+        "removeConfirm": "移除 {{name}} 及其本機加密憑證？此操作無法復原。",
+        "previewTitle": "確認帳號匯入",
+        "previewDescription": "此處僅顯示去識別化帳號中繼資料，不會顯示憑證。",
+        "validCount": "{{count}} 筆可匯入",
+        "invalidCount": "{{count}} 筆無效",
+        "duplicateCount": "{{count}} 筆重複",
+        "row": "列",
+        "status": "狀態",
+        "duplicate": "已匯入",
+        "ready": "可匯入",
+        "invalidRecord": "無效的匯入記錄",
+        "attestation": "我擁有這些帳號，或已取得明確授權來管理它們。",
+        "confirmImport": "確認加密匯入",
+        "previewExpired": "匯入預覽已過期，請重新選擇檔案。",
+        "operationFailed": "帳號操作未能完成；為保護憑證，不會顯示詳細資訊。",
+        "health": {
+          "authenticated": "已獲驗證回應",
+          "authentication_rejected": "驗證被拒絕",
+          "transport_failure": "傳輸失敗",
+          "policy_blocked": "被端點政策封鎖",
+          "endpoint_unsupported": "端點不受支援",
+          "unexpected_response": "回應異常"
+        }
+      },
       "xaiOauthDescription": "管理 xAI / Grok 帳號"
     },
     "advanced": {
@@ -809,6 +853,7 @@
     "toolReady": "已就緒",
     "storageMigration": {
       "action": "遷移",
+      "managed": "Junction 已管理",
       "confirm": "要將 {{tool}} 資料遷移到所選目錄，並保留預設路徑的 Junction 嗎？",
       "done": "{{tool}} 遷移完成",
       "failed": "遷移失敗"
@@ -891,6 +936,7 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",

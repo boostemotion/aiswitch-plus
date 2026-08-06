@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleRow } from "@/components/ui/toggle-row";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { AntigravityIcon } from "@/components/BrandIcons";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import type { VisibleApps } from "@/types";
 import type { AppId } from "@/lib/api";
@@ -15,7 +17,7 @@ interface AppVisibilitySettingsProps {
 
 const APP_CONFIG: Array<{
   id: AppId;
-  icon: string;
+  icon: string | ReactNode;
   nameKey: string;
 }> = [
   { id: "claude", icon: "claude", nameKey: "apps.claudeCode" },
@@ -25,7 +27,11 @@ const APP_CONFIG: Array<{
     nameKey: "apps.claudeDesktop",
   },
   { id: "codex", icon: "openai", nameKey: "apps.codex" },
-  { id: "gemini", icon: "gemini", nameKey: "apps.gemini" },
+  {
+    id: "gemini",
+    icon: <AntigravityIcon size={14} />,
+    nameKey: "apps.antigravity",
+  },
   { id: "grokbuild", icon: "grok", nameKey: "apps.grokbuild" },
   { id: "opencode", icon: "opencode", nameKey: "apps.opencode" },
   { id: "openclaw", icon: "openclaw", nameKey: "apps.openclaw" },
@@ -110,7 +116,7 @@ interface AppButtonProps {
   active: boolean;
   disabled?: boolean;
   onClick: () => void;
-  icon: string;
+  icon: string | ReactNode;
   name: string;
   children: React.ReactNode;
 }
@@ -137,7 +143,11 @@ function AppButton({
           : "text-muted-foreground hover:text-foreground hover:bg-muted",
       )}
     >
-      <ProviderIcon icon={icon} name={name} size={14} />
+      {typeof icon === "string" ? (
+        <ProviderIcon icon={icon} name={name} size={14} />
+      ) : (
+        icon
+      )}
       {children}
     </Button>
   );

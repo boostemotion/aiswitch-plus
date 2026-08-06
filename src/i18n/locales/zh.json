@@ -318,6 +318,10 @@
       "confirm": "我知道了"
     }
   },
+  "accounts": {
+    "title": "账号管理",
+    "description": "管理导入账号和已绑定到供应商的 OAuth 账号。"
+  },
   "settings": {
     "title": "设置",
     "general": "通用",
@@ -331,6 +335,46 @@
       "beta": "Beta",
       "copilotDescription": "管理 GitHub Copilot 账号",
       "codexOauthDescription": "管理 ChatGPT 账号",
+      "accountCatalog": {
+        "title": "导入账号目录",
+        "description": "导入您拥有或获得明确授权管理的账号。凭据仅加密保存在本地，绝不会显示。",
+        "import": "导入账号",
+        "safetyNotice": "仅允许处理已授权账号。预览会脱敏，检测需要手动逐个发起。",
+        "importedAccounts": "已导入账号",
+        "empty": "尚未导入账号。",
+        "account": "账号",
+        "credential": "凭据类型",
+        "lastCheck": "最近手动检测",
+        "customEndpoint": "已配置端点",
+        "notChecked": "未检测",
+        "healthUnavailable": "此凭据暂不支持手动检测",
+        "check": "检测",
+        "checkOne": "手动检测 {{name}}",
+        "remove": "移除 {{name}}",
+        "removeConfirm": "移除 {{name}} 及其本地加密凭据？此操作无法撤销。",
+        "previewTitle": "确认账号导入",
+        "previewDescription": "此处仅显示脱敏账号元数据，不会显示凭据。",
+        "validCount": "{{count}} 条可导入",
+        "invalidCount": "{{count}} 条无效",
+        "duplicateCount": "{{count}} 条重复",
+        "row": "行",
+        "status": "状态",
+        "duplicate": "已导入",
+        "ready": "可导入",
+        "invalidRecord": "无效的导入记录",
+        "attestation": "我拥有这些账号，或已获得明确授权来管理它们。",
+        "confirmImport": "确认加密导入",
+        "previewExpired": "导入预览已过期，请重新选择文件。",
+        "operationFailed": "账号操作未能完成；为保护凭据，不会显示详细信息。",
+        "health": {
+          "authenticated": "已获认证响应",
+          "authentication_rejected": "认证被拒绝",
+          "transport_failure": "传输失败",
+          "policy_blocked": "被端点策略阻止",
+          "endpoint_unsupported": "端点不受支持",
+          "unexpected_response": "响应异常"
+        }
+      },
       "xaiOauthDescription": "管理 xAI / Grok 账号"
     },
     "advanced": {
@@ -808,6 +852,7 @@
     "toolReady": "已就绪",
     "storageMigration": {
       "action": "迁移",
+      "managed": "Junction 已管理",
       "confirm": "将 {{tool}} 数据迁移到所选目录，并保留默认路径的 Junction 吗？",
       "done": "{{tool}} 迁移完成",
       "failed": "迁移失败"
@@ -890,6 +935,7 @@
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",

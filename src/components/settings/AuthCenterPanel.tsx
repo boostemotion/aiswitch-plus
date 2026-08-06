@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { CodexIcon } from "@/components/BrandIcons";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
+import { AccountCatalogPanel } from "./AccountCatalogPanel";
 import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
 import { ProviderIcon } from "@/components/ProviderIcon";
 
@@ -35,6 +36,8 @@ export function AuthCenterPanel() {
           </Badge>
         </div>
       </section>
+
+      <AccountCatalogPanel />
 
       <section className="rounded-xl border border-border/60 bg-card/60 p-6">
         <div className="mb-4 flex items-center gap-3">

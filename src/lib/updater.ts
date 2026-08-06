@@ -58,8 +58,13 @@ export async function checkForUpdate(
     window.clearTimeout(timeout);
   }
   const availableVersion =
-    typeof release.tag_name === "string" ? release.tag_name.replace(/^v/, "") : "";
-  if (!availableVersion || !isUpdateAvailable(currentVersion, availableVersion)) {
+    typeof release.tag_name === "string"
+      ? release.tag_name.replace(/^v/, "")
+      : "";
+  if (
+    !availableVersion ||
+    !isUpdateAvailable(currentVersion, availableVersion)
+  ) {
     return { status: "up-to-date" };
   }
 
