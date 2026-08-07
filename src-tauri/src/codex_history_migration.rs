@@ -27,6 +27,7 @@ use toml_edit::DocumentMut;
 
 const MIGRATION_NAME: &str = "codex-history-provider-migration-v1";
 const OFFICIAL_UNIFY_MIGRATION_NAME: &str = "codex-official-history-unify-v1";
+const VISIBILITY_REPAIR_MIGRATION_NAME: &str = "codex-session-visibility-repair-v1";
 /// 还原操作自身的备份目录（与迁移备份分开，保持迁移账本目录纯净）。
 const OFFICIAL_UNIFY_RESTORE_BACKUP_NAME: &str = "codex-official-history-unify-restore-v1";
 /// SQLite 变量上限保守值，IN 列表按此分块。
@@ -36,7 +37,11 @@ const STATE_DB_ID_CHUNK: usize = 500;
 /// 关闭还原可能在毫秒级先后被触发，对同一批 jsonl / state DB 双向改写。
 static CODEX_OFFICIAL_HISTORY_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn lock_codex_official_history_op() -> std::sync::MutexGuard<'static, ()> {
+/// Serializes every operation that mutates Codex history files or metadata.
+///
+/// Import/export has its own UI state, but it must also coordinate with the
+/// existing history migrations because they rewrite the same rollout files.
+pub(crate) fn lock_codex_history_operation() -> std::sync::MutexGuard<'static, ()> {
     CODEX_OFFICIAL_HISTORY_OP_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -106,6 +111,17 @@ pub struct CodexHistoryProviderBucketMigrationOutcome {
     pub skipped_reason: Option<String>,
 }
 
+/// Result of repairing local Codex history visibility for the currently active
+/// model provider. The operation changes only provider metadata, never the
+/// conversation payload or authentication material.
+#[derive(Debug, Clone, Default)]
+pub struct CodexSessionVisibilityRepairOutcome {
+    pub target_provider_id: String,
+    pub repaired_jsonl_files: usize,
+    pub repaired_state_rows: usize,
+    pub backup_dir: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CodexProviderTemplateBucketMigrationOutcome {
     pub migrated_provider_ids: Vec<String>,
@@ -167,6 +183,183 @@ pub fn maybe_migrate_codex_third_party_history_provider_bucket(
     })
 }
 
+/// Make the local Codex session history visible to whichever provider is
+/// currently configured. Codex filters both rollout metadata and `threads`
+/// rows by `model_provider`, so both stores must be repaired together.
+///
+/// Every changed file and database is backed up before it is written. This is
+/// intentionally an explicit action rather than an automatic switch hook: an
+/// old session may not be resumable by a different provider even when it is
+/// visible in the history list.
+pub fn repair_codex_session_visibility() -> Result<CodexSessionVisibilityRepairOutcome, AppError> {
+    let _op_guard = lock_codex_history_operation();
+    let codex_dir = get_codex_config_dir();
+    let config_text = read_codex_config_text().unwrap_or_default();
+    let backup_root = migration_backup_root(VISIBILITY_REPAIR_MIGRATION_NAME);
+    repair_codex_session_visibility_inner(&codex_dir, &config_text, &backup_root)
+}
+
+fn repair_codex_session_visibility_inner(
+    codex_dir: &Path,
+    config_text: &str,
+    backup_root: &Path,
+) -> Result<CodexSessionVisibilityRepairOutcome, AppError> {
+    let target_provider_id = current_codex_model_provider_id(config_text)?;
+    let repaired_jsonl_files =
+        repair_codex_jsonl_visibility(codex_dir, &target_provider_id, backup_root)?;
+    let repaired_state_rows =
+        repair_codex_state_db_visibility(codex_dir, config_text, &target_provider_id, backup_root)?;
+
+    let backup_dir = if repaired_jsonl_files > 0 || repaired_state_rows > 0 {
+        write_backup_generation_meta(backup_root, &canonical_dir_string(codex_dir))?;
+        Some(backup_root.to_path_buf())
+    } else {
+        None
+    };
+
+    Ok(CodexSessionVisibilityRepairOutcome {
+        target_provider_id,
+        repaired_jsonl_files,
+        repaired_state_rows,
+        backup_dir,
+    })
+}
+
+pub(crate) fn current_codex_model_provider_id(config_text: &str) -> Result<String, AppError> {
+    let config_text = config_text.trim();
+    if config_text.is_empty() {
+        return Ok(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID.to_string());
+    }
+    let doc = config_text.parse::<DocumentMut>().map_err(|error| {
+        AppError::Message(format!("Failed to parse Codex config.toml: {error}"))
+    })?;
+    let provider_id = doc
+        .get("model_provider")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID);
+    if provider_id.len() > 200 || provider_id.chars().any(char::is_control) {
+        return Err(AppError::Message(
+            "Current Codex model provider ID is invalid".to_string(),
+        ));
+    }
+    Ok(provider_id.to_string())
+}
+
+fn repair_codex_jsonl_visibility(
+    codex_dir: &Path,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    let mut files = Vec::new();
+    collect_jsonl_files(&codex_dir.join("sessions"), &mut files, 0, 8);
+    collect_jsonl_files(&codex_dir.join("archived_sessions"), &mut files, 0, 4);
+
+    let mut repaired = 0;
+    for file_path in files {
+        if rewrite_codex_session_file_lines(&file_path, codex_dir, backup_root, |line| {
+            rewrite_codex_session_meta_line_for_visibility_repair(line, target_provider_id)
+        })? {
+            repaired += 1;
+        }
+    }
+    Ok(repaired)
+}
+
+fn rewrite_codex_session_meta_line_for_visibility_repair(
+    line: &str,
+    target_provider_id: &str,
+) -> Option<String> {
+    if !line.contains("\"session_meta\"") {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(line).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some("session_meta") {
+        return None;
+    }
+    let payload = value.get_mut("payload")?.as_object_mut()?;
+    let current_provider_id = payload
+        .get("model_provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID);
+    if current_provider_id == target_provider_id {
+        return None;
+    }
+    payload.insert(
+        "model_provider".to_string(),
+        Value::String(target_provider_id.to_string()),
+    );
+    serde_json::to_string(&value).ok()
+}
+
+fn repair_codex_state_db_visibility(
+    codex_dir: &Path,
+    config_text: &str,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    let mut repaired = 0;
+    for db_path in codex_state_db_paths(codex_dir, config_text) {
+        repaired += repair_codex_state_db_visibility_for_path(
+            &db_path,
+            codex_dir,
+            target_provider_id,
+            backup_root,
+        )?;
+    }
+    Ok(repaired)
+}
+
+fn repair_codex_state_db_visibility_for_path(
+    db_path: &Path,
+    codex_dir: &Path,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let mut conn = Connection::open(db_path)
+        .map_err(|e| AppError::Database(format!("Failed to open Codex state DB: {e}")))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| AppError::Database(format!("Failed to set Codex state DB timeout: {e}")))?;
+
+    if !Database::table_exists(&conn, "threads")?
+        || !Database::has_column(&conn, "threads", "model_provider")?
+    {
+        return Ok(0);
+    }
+
+    let changed_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM threads WHERE COALESCE(NULLIF(model_provider, ''), 'openai') <> ?1",
+            [target_provider_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| AppError::Database(format!("Failed to inspect Codex session visibility: {e}")))?;
+    if changed_rows == 0 {
+        return Ok(0);
+    }
+
+    backup_codex_state_db(db_path, codex_dir, backup_root, &conn)?;
+    let transaction = conn
+        .transaction()
+        .map_err(|e| AppError::Database(format!("Failed to begin Codex visibility repair: {e}")))?;
+    let repaired = transaction
+        .execute(
+            "UPDATE threads SET model_provider = ?1 WHERE COALESCE(NULLIF(model_provider, ''), 'openai') <> ?1",
+            [target_provider_id],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to repair Codex session visibility: {e}")))?;
+    transaction.commit().map_err(|e| {
+        AppError::Database(format!("Failed to commit Codex visibility repair: {e}"))
+    })?;
+    Ok(repaired)
+}
+
 pub fn maybe_migrate_codex_provider_template_bucket(
     db: &Database,
 ) -> Result<CodexProviderTemplateBucketMigrationOutcome, AppError> {
@@ -209,7 +402,7 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
             ..Default::default()
         });
     }
-    let _op_guard = lock_codex_official_history_op();
+    let _op_guard = lock_codex_history_operation();
     let codex_dir = get_codex_config_dir();
     // marker 绑定迁移时的 Codex 目录：切换 codex_config_dir 后旧 marker 不再
     // 挡住新目录的迁移（迁移幂等，重跑无害）。
@@ -353,7 +546,7 @@ fn has_official_history_unify_backup_for_dir(ledger_parent: &Path, codex_dir_key
 /// 且只改写当前仍为 custom 的目标，重复执行无害。
 pub fn restore_codex_official_history_from_backups(
 ) -> Result<CodexOfficialHistoryRestoreOutcome, AppError> {
-    let _op_guard = lock_codex_official_history_op();
+    let _op_guard = lock_codex_history_operation();
     // 开关已（重新）开启时拒绝还原：live 正路由 custom，把账本会话翻回
     // openai 桶等于亲手制造分裂。覆盖"关闭保存成功后用户立刻重新开启，
     // 还原排在重开迁移之后才拿到 op lock"的时序。
@@ -1356,6 +1549,105 @@ base_url = "https://aihubmix.example/v1"
         let outcome = migrate_codex_provider_templates_to_custom(db, backup_dir.path())
             .expect("migrate template");
         (outcome, backup_dir)
+    }
+
+    #[test]
+    fn repairs_codex_session_visibility_and_backs_up_changed_data() {
+        let dir = tempdir().expect("tempdir");
+        let codex_dir = dir.path().join(".codex");
+        let backup_root = dir.path().join("backup");
+        let session_path = codex_dir.join("sessions/2026/08/06/history.jsonl");
+        fs::create_dir_all(session_path.parent().expect("session parent"))
+            .expect("create session directory");
+        fs::write(
+            &session_path,
+            concat!(
+                "{\"type\":\"session_meta\",\"payload\":{\"id\":\"missing-provider\"}}\n",
+                "{\"type\":\"session_meta\",\"payload\":{\"id\":\"openai-provider\",\"model_provider\":\"openai\"}}\n",
+                "{\"type\":\"response_item\",\"payload\":{\"text\":\"unchanged\"}}\n",
+            ),
+        )
+        .expect("write session");
+
+        let state_db_path = codex_dir.join(CODEX_STATE_DB_FILENAME);
+        let conn = Connection::open(&state_db_path).expect("open state db");
+        conn.execute_batch(
+            "CREATE TABLE threads (id TEXT PRIMARY KEY, model_provider TEXT);
+             INSERT INTO threads (id, model_provider) VALUES
+                ('openai-thread', 'openai'),
+                ('missing-thread', NULL),
+                ('custom-thread', 'custom');",
+        )
+        .expect("seed state db");
+        drop(conn);
+
+        let outcome = repair_codex_session_visibility_inner(
+            &codex_dir,
+            "model_provider = \"custom\"\n",
+            &backup_root,
+        )
+        .expect("repair visibility");
+
+        assert_eq!(outcome.target_provider_id, "custom");
+        assert_eq!(outcome.repaired_jsonl_files, 1);
+        assert_eq!(outcome.repaired_state_rows, 2);
+        assert_eq!(outcome.backup_dir.as_deref(), Some(backup_root.as_path()));
+
+        let repaired_lines: Vec<Value> = fs::read_to_string(&session_path)
+            .expect("read repaired session")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("valid session line"))
+            .collect();
+        for line in repaired_lines.iter().take(2) {
+            assert_eq!(
+                line.pointer("/payload/model_provider")
+                    .and_then(Value::as_str),
+                Some("custom")
+            );
+        }
+        assert!(repaired_lines[2].get("model_provider").is_none());
+
+        let conn = Connection::open(&state_db_path).expect("reopen state db");
+        let custom_thread_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM threads WHERE model_provider = 'custom'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count custom threads");
+        assert_eq!(custom_thread_count, 3);
+        drop(conn);
+
+        assert!(backup_root
+            .join("jsonl/sessions/2026/08/06/history.jsonl")
+            .exists());
+        assert!(backup_root
+            .join("state")
+            .join(CODEX_STATE_DB_FILENAME)
+            .exists());
+        assert!(backup_root.join("meta.json").exists());
+
+        let no_change_dir = tempdir().expect("no-change tempdir");
+        let no_change_codex_dir = no_change_dir.path().join(".codex");
+        let no_change_backup_root = no_change_dir.path().join("backup");
+        fs::create_dir_all(no_change_codex_dir.join("sessions"))
+            .expect("create no-change session directory");
+        fs::write(
+            no_change_codex_dir.join("sessions/current.jsonl"),
+            "{\"type\":\"session_meta\",\"payload\":{\"model_provider\":\"custom\"}}\n",
+        )
+        .expect("write no-change session");
+
+        let no_change_outcome = repair_codex_session_visibility_inner(
+            &no_change_codex_dir,
+            "model_provider = \"custom\"\n",
+            &no_change_backup_root,
+        )
+        .expect("no-change repair");
+        assert_eq!(no_change_outcome.repaired_jsonl_files, 0);
+        assert_eq!(no_change_outcome.repaired_state_rows, 0);
+        assert!(no_change_outcome.backup_dir.is_none());
+        assert!(!no_change_backup_root.exists());
     }
 
     #[test]

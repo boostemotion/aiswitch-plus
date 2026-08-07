@@ -26,6 +26,28 @@ export interface CodexUnifyHistoryRestoreResult {
   skippedReason?: string;
 }
 
+export interface CodexSessionVisibilityRepairResult {
+  targetProviderId: string;
+  repairedJsonlFiles: number;
+  repairedStateRows: number;
+  backupDir?: string;
+}
+
+export interface CodexHistoryExportResult {
+  exportedSessionCount: number;
+  skippedSessionFileCount: number;
+  exportPath: string;
+}
+
+export interface CodexHistoryImportResult {
+  importedSessionCount: number;
+  skippedSessionCount: number;
+  backupDir?: string;
+  targetProviderId: string;
+  metadataRebuilt: boolean;
+  metadataRebuildError?: string;
+}
+
 export interface WebDavSyncResult {
   status: string;
 }
@@ -47,6 +69,19 @@ export const settingsApi = {
   /** 按迁移备份账本把当时迁入共享桶的官方会话还原回 openai 桶（幂等） */
   async restoreCodexUnifiedHistory(): Promise<CodexUnifyHistoryRestoreResult> {
     return await invoke("restore_codex_unified_history");
+  },
+
+  /** Repairs provider metadata for the currently selected Codex login mode. */
+  async repairCodexSessionVisibility(): Promise<CodexSessionVisibilityRepairResult> {
+    return await invoke("repair_codex_session_visibility");
+  },
+
+  async exportCodexHistory(filePath: string): Promise<CodexHistoryExportResult> {
+    return await invoke("export_codex_history", { filePath });
+  },
+
+  async importCodexHistory(filePath: string): Promise<CodexHistoryImportResult> {
+    return await invoke("import_codex_history", { filePath });
   },
 
   async restart(): Promise<boolean> {
@@ -116,8 +151,16 @@ export const settingsApi = {
     return await invoke("save_file_dialog", { defaultName });
   },
 
+  async saveZipFileDialog(defaultName: string): Promise<string | null> {
+    return await invoke("save_zip_file_dialog", { defaultName });
+  },
+
   async openFileDialog(): Promise<string | null> {
     return await invoke("open_file_dialog");
+  },
+
+  async openZipFileDialog(): Promise<string | null> {
+    return await invoke("open_zip_file_dialog");
   },
 
   async exportConfigToFile(filePath: string): Promise<ConfigTransferResult> {

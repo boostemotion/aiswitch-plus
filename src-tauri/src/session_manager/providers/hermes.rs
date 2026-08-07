@@ -485,6 +485,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
 }
 
 /// Delete a Hermes JSONL session file.
+#[allow(dead_code)] // Kept for provider-level deletion regression tests.
 pub fn delete_session(_root: &Path, path: &Path, _session_id: &str) -> Result<bool, String> {
     std::fs::remove_file(path).map_err(|e| {
         format!(

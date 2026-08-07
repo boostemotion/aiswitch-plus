@@ -10,6 +10,8 @@ import {
   Search,
   Play,
   Trash2,
+  History,
+  RotateCcw,
   MessageSquare,
   Clock,
   FolderOpen,
@@ -29,6 +31,7 @@ import {
 } from "@/lib/query";
 import { sessionsApi } from "@/lib/api";
 import type { SessionMeta } from "@/types";
+import type { TrashedSession } from "@/lib/api/sessions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -48,6 +51,13 @@ import {
 } from "@/components/ui/collapsible";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -56,6 +66,7 @@ import {
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isMac } from "@/lib/platform";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { CodexHistoryTransferActions } from "./CodexHistoryTransferActions";
 import { SessionItem } from "./SessionItem";
 import { SessionMessageItem } from "./SessionMessageItem";
 import { SessionTocDialog, SessionTocSidebar } from "./SessionToc";
@@ -206,6 +217,13 @@ export function SessionManagerPage({ appId }: { appId: string }) {
   );
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashedSessions, setTrashedSessions] = useState<TrashedSession[]>([]);
+  const [isLoadingTrash, setIsLoadingTrash] = useState(false);
+  const [isRestoringTrash, setIsRestoringTrash] = useState(false);
+  const [selectedTrashIds, setSelectedTrashIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [search, setSearch] = useState("");
@@ -544,6 +562,70 @@ export function SessionManagerPage({ appId }: { appId: string }) {
     }
   };
 
+  const loadTrash = useCallback(async () => {
+    setIsLoadingTrash(true);
+    try {
+      const entries = await sessionsApi.listTrash();
+      setTrashedSessions(entries);
+      setSelectedTrashIds((current) => {
+        const availableIds = new Set(entries.map((entry) => entry.id));
+        return new Set([...current].filter((id) => availableIds.has(id)));
+      });
+    } catch (error) {
+      toast.error(
+        extractErrorMessage(error) ||
+          t("sessionManager.trashLoadFailed", {
+            defaultValue: "Failed to load session trash",
+          }),
+      );
+    } finally {
+      setIsLoadingTrash(false);
+    }
+  }, [t]);
+
+  const openTrash = () => {
+    setTrashOpen(true);
+    void loadTrash();
+  };
+
+  const handleRestoreTrash = async () => {
+    if (selectedTrashIds.size === 0 || isRestoringTrash) return;
+    setIsRestoringTrash(true);
+    try {
+      const results = await sessionsApi.restoreMany([...selectedTrashIds]);
+      const restored = results.filter((result) => result.success);
+      const failures = results.filter((result) => !result.success);
+      if (restored.length > 0) {
+        await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        toast.success(
+          t("sessionManager.restoreSuccess", {
+            defaultValue: "Restored {{count}} sessions",
+            count: restored.length,
+          }),
+        );
+      }
+      if (failures.length > 0) {
+        toast.error(
+          t("sessionManager.restoreFailed", {
+            defaultValue: "{{count}} sessions could not be restored",
+            count: failures.length,
+          }),
+          { description: failures[0].error },
+        );
+      }
+      await loadTrash();
+    } catch (error) {
+      toast.error(
+        extractErrorMessage(error) ||
+          t("sessionManager.restoreRequestFailed", {
+            defaultValue: "Failed to restore sessions. Please try again later.",
+          }),
+      );
+    } finally {
+      setIsRestoringTrash(false);
+    }
+  };
+
   const deletableFilteredSessions = useMemo(
     () => filteredSessions.filter((session) => Boolean(session.sourcePath)),
     [filteredSessions],
@@ -794,6 +876,11 @@ export function SessionManagerPage({ appId }: { appId: string }) {
         onWheel={(e) => e.stopPropagation()}
       >
         <div className="flex-1 overflow-hidden flex flex-col gap-4">
+          <CodexHistoryTransferActions
+            onImportComplete={() =>
+              queryClient.invalidateQueries({ queryKey: ["sessions"] })
+            }
+          />
           {/* 主内容区域 - 左右分栏 */}
           <div className="flex-1 overflow-hidden grid gap-4 md:grid-cols-[320px_1fr]">
             {/* 左侧会话列表 */}
@@ -872,6 +959,26 @@ export function SessionManagerPage({ appId }: { appId: string }) {
                         </Badge>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              aria-label={t("sessionManager.openTrash", {
+                                defaultValue: "Session trash",
+                              })}
+                              onClick={openTrash}
+                            >
+                              <History className="size-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {t("sessionManager.openTrash", {
+                              defaultValue: "Session trash",
+                            })}
+                          </TooltipContent>
+                        </Tooltip>
                         {(selectionMode ||
                           deletableFilteredSessions.length > 0) && (
                           <Tooltip>
@@ -1748,6 +1855,98 @@ export function SessionManagerPage({ appId }: { appId: string }) {
           }
         }}
       />
+      <Dialog
+        open={trashOpen}
+        onOpenChange={(open) => {
+          if (!isRestoringTrash) setTrashOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-lg" zIndex="top">
+          <DialogHeader>
+            <DialogTitle>
+              {t("sessionManager.trashTitle", {
+                defaultValue: "Session trash",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("sessionManager.trashDescription", {
+                defaultValue:
+                  "Deleted sessions can be restored to their original location. Existing files are never overwritten.",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-80 overflow-y-auto px-6 py-3">
+            {isLoadingTrash ? (
+              <p className="text-sm text-muted-foreground">
+                {t("sessionManager.trashLoading", {
+                  defaultValue: "Loading trash...",
+                })}
+              </p>
+            ) : trashedSessions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {t("sessionManager.trashEmpty", {
+                  defaultValue: "No restorable sessions",
+                })}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {trashedSessions.map((entry) => (
+                  <label
+                    key={entry.id}
+                    className="flex cursor-pointer items-start gap-3 rounded-md border p-3 hover:bg-muted/50"
+                  >
+                    <Checkbox
+                      checked={selectedTrashIds.has(entry.id)}
+                      onCheckedChange={(checked) => {
+                        setSelectedTrashIds((current) => {
+                          const next = new Set(current);
+                          if (checked) next.add(entry.id);
+                          else next.delete(entry.id);
+                          return next;
+                        });
+                      }}
+                      aria-label={t("sessionManager.selectForRestore", {
+                        defaultValue: "Select session to restore",
+                      })}
+                    />
+                    <span className="min-w-0 flex-1 text-sm">
+                      <span className="block truncate font-medium">
+                        {entry.sessionId}
+                      </span>
+                      <span className="block truncate text-muted-foreground">
+                        {getProviderLabel(entry.providerId, t)} -{" "}
+                        {formatTimestamp(entry.deletedAt)}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 border-t px-6 py-4">
+            <Button
+              variant="outline"
+              onClick={() => setTrashOpen(false)}
+              disabled={isRestoringTrash}
+            >
+              {t("common.cancel", { defaultValue: "Cancel" })}
+            </Button>
+            <Button
+              onClick={() => void handleRestoreTrash()}
+              disabled={selectedTrashIds.size === 0 || isRestoringTrash}
+            >
+              <RotateCcw className="mr-2 size-4" />
+              {isRestoringTrash
+                ? t("sessionManager.restoring", {
+                    defaultValue: "Restoring...",
+                  })
+                : t("sessionManager.restoreSelected", {
+                    defaultValue: "Restore selected",
+                  })}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }

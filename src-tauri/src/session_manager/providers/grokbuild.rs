@@ -89,6 +89,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(messages)
 }
 
+#[allow(dead_code)] // Kept for provider-level deletion regression tests.
 pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
     if !path.starts_with(root) {
         return Err(format!(

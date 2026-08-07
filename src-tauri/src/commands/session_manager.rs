@@ -117,3 +117,20 @@ pub async fn delete_sessions(
         .await
         .map_err(|e| format!("Failed to delete sessions: {e}"))
 }
+
+#[tauri::command]
+pub async fn list_trashed_sessions() -> Result<Vec<session_manager::trash::TrashedSession>, String>
+{
+    tauri::async_runtime::spawn_blocking(session_manager::list_trashed_sessions)
+        .await
+        .map_err(|e| format!("Failed to list session trash: {e}"))?
+}
+
+#[tauri::command]
+pub async fn restore_trashed_sessions(
+    items: Vec<session_manager::trash::RestoreSessionRequest>,
+) -> Result<Vec<session_manager::trash::RestoreSessionOutcome>, String> {
+    tauri::async_runtime::spawn_blocking(move || session_manager::restore_trashed_sessions(&items))
+        .await
+        .map_err(|e| format!("Failed to restore session trash: {e}"))
+}

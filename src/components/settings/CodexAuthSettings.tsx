@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { History, KeyRound } from "lucide-react";
+import { History, KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { ToggleRow } from "@/components/ui/toggle-row";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Button } from "@/components/ui/button";
 import { settingsApi } from "@/lib/api";
 
 interface CodexAuthSettingsProps {
@@ -22,7 +23,10 @@ export function CodexAuthSettings({
   const { t } = useTranslation();
   const [showEnableConfirm, setShowEnableConfirm] = useState(false);
   const [showDisableConfirm, setShowDisableConfirm] = useState(false);
+  const [showVisibilityRepairConfirm, setShowVisibilityRepairConfirm] =
+    useState(false);
   const [hasUnifyBackup, setHasUnifyBackup] = useState(false);
+  const [isRepairingVisibility, setIsRepairingVisibility] = useState(false);
 
   const handleUnifyHistoryChange = (checked: boolean) => {
     if (checked) {
@@ -88,6 +92,34 @@ export function CodexAuthSettings({
     }
   };
 
+  const handleVisibilityRepairConfirm = async () => {
+    setShowVisibilityRepairConfirm(false);
+    setIsRepairingVisibility(true);
+    try {
+      const result = await settingsApi.repairCodexSessionVisibility();
+      if (result.repairedJsonlFiles === 0 && result.repairedStateRows === 0) {
+        toast.info(
+          t("settings.repairCodexSessionVisibilityNoChanges", {
+            provider: result.targetProviderId,
+          }),
+        );
+        return;
+      }
+      toast.success(
+        t("settings.repairCodexSessionVisibilityCompleted", {
+          provider: result.targetProviderId,
+          files: result.repairedJsonlFiles,
+          rows: result.repairedStateRows,
+        }),
+      );
+    } catch (error) {
+      console.error("Failed to repair Codex session visibility:", error);
+      toast.error(t("settings.repairCodexSessionVisibilityFailed"));
+    } finally {
+      setIsRepairingVisibility(false);
+    }
+  };
+
   return (
     <section className="space-y-4">
       <div className="flex items-center gap-2 pb-2 border-b border-border/40">
@@ -113,6 +145,32 @@ export function CodexAuthSettings({
         onCheckedChange={handleUnifyHistoryChange}
       />
 
+      <div className="flex items-center justify-between gap-4 px-1">
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm font-medium">
+            {t("settings.repairCodexSessionVisibility")}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {t("settings.repairCodexSessionVisibilityDescription")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          disabled={isRepairingVisibility}
+          onClick={() => setShowVisibilityRepairConfirm(true)}
+        >
+          {isRepairingVisibility ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
+          {t("settings.repairCodexSessionVisibilityAction")}
+        </Button>
+      </div>
+
       <ConfirmDialog
         isOpen={showEnableConfirm}
         title={t("confirm.unifyCodexHistory.title")}
@@ -136,6 +194,16 @@ export function CodexAuthSettings({
         confirmText={t("confirm.unifyCodexHistoryOff.confirm")}
         onConfirm={(restoreBackup) => void handleDisableConfirm(restoreBackup)}
         onCancel={() => setShowDisableConfirm(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={showVisibilityRepairConfirm}
+        title={t("confirm.codexSessionVisibilityRepair.title")}
+        message={t("confirm.codexSessionVisibilityRepair.message")}
+        confirmText={t("confirm.codexSessionVisibilityRepair.confirm")}
+        variant="info"
+        onConfirm={() => void handleVisibilityRepairConfirm()}
+        onCancel={() => setShowVisibilityRepairConfirm(false)}
       />
     </section>
   );

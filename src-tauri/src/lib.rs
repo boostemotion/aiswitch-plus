@@ -8,6 +8,7 @@ mod claude_mcp;
 mod claude_plugin;
 mod codex_config;
 mod codex_history_migration;
+mod codex_history_transfer;
 mod codex_home;
 mod codex_state_db;
 mod commands;
@@ -1389,6 +1390,9 @@ pub fn run() {
             commands::save_settings,
             commands::has_codex_unify_history_backup,
             commands::restore_codex_unified_history,
+            commands::repair_codex_session_visibility,
+            commands::export_codex_history,
+            commands::import_codex_history,
             commands::get_rectifier_config,
             commands::set_rectifier_config,
             commands::get_optimizer_config,
@@ -1476,6 +1480,7 @@ pub fn run() {
             commands::s3_sync_save_settings,
             commands::s3_sync_fetch_remote_info,
             commands::save_file_dialog,
+            commands::save_zip_file_dialog,
             commands::open_file_dialog,
             commands::open_zip_file_dialog,
             commands::create_db_backup,
@@ -1587,6 +1592,8 @@ pub fn run() {
             commands::get_session_messages,
             commands::delete_session,
             commands::delete_sessions,
+            commands::list_trashed_sessions,
+            commands::restore_trashed_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
             commands::get_codex_home_status,

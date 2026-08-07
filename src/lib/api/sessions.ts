@@ -12,6 +12,20 @@ export interface DeleteSessionResult extends DeleteSessionOptions {
   error?: string;
 }
 
+export interface TrashedSession {
+  id: string;
+  providerId: string;
+  sessionId: string;
+  sourcePath: string;
+  deletedAt: number;
+}
+
+export interface RestoreSessionResult {
+  id: string;
+  success: boolean;
+  error?: string;
+}
+
 export const sessionsApi = {
   async list(): Promise<SessionMeta[]> {
     return await invoke("list_sessions");
@@ -37,6 +51,16 @@ export const sessionsApi = {
     items: DeleteSessionOptions[],
   ): Promise<DeleteSessionResult[]> {
     return await invoke("delete_sessions", { items });
+  },
+
+  async listTrash(): Promise<TrashedSession[]> {
+    return await invoke("list_trashed_sessions");
+  },
+
+  async restoreMany(ids: string[]): Promise<RestoreSessionResult[]> {
+    return await invoke("restore_trashed_sessions", {
+      items: ids.map((id) => ({ id })),
+    });
   },
 
   async launchTerminal(options: {

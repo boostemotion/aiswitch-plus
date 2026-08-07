@@ -1,5 +1,6 @@
 pub mod providers;
 pub mod terminal;
+pub mod trash;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -159,22 +160,9 @@ fn delete_session_with_roots(
         saw_existing_root = true;
         let validated_root = canonicalize_existing_path(root, "session root")?;
         if validated_source.starts_with(&validated_root) {
-            return match provider_id {
-                "codex" => codex::delete_session(&validated_root, &validated_source, session_id),
-                "claude" => claude::delete_session(&validated_root, &validated_source, session_id),
-                "opencode" => {
-                    opencode::delete_session(&validated_root, &validated_source, session_id)
-                }
-                "openclaw" => {
-                    openclaw::delete_session(&validated_root, &validated_source, session_id)
-                }
-                "gemini" => gemini::delete_session(&validated_root, &validated_source, session_id),
-                "grokbuild" => {
-                    grokbuild::delete_session(&validated_root, &validated_source, session_id)
-                }
-                "hermes" => hermes::delete_session(&validated_root, &validated_source, session_id),
-                _ => Err(format!("Unsupported provider: {provider_id}")),
-            };
+            validate_session_identity(provider_id, session_id, &validated_source)?;
+            trash::move_to_trash(provider_id, session_id, &validated_source)?;
+            return Ok(true);
         }
     }
 
@@ -190,6 +178,55 @@ fn delete_session_with_roots(
 
     Err(format!(
         "Session source path is outside provider roots: {}",
+        source_path.display()
+    ))
+}
+
+pub fn list_trashed_sessions() -> Result<Vec<trash::TrashedSession>, String> {
+    trash::list_trashed_sessions()
+}
+
+pub fn restore_trashed_sessions(
+    requests: &[trash::RestoreSessionRequest],
+) -> Vec<trash::RestoreSessionOutcome> {
+    trash::restore_sessions(requests, validate_restore_destination)
+}
+
+fn validate_session_identity(
+    provider_id: &str,
+    session_id: &str,
+    source_path: &Path,
+) -> Result<(), String> {
+    let is_known_session = scan_sessions().iter().any(|session| {
+        session.provider_id == provider_id
+            && session.session_id == session_id
+            && session
+                .source_path
+                .as_deref()
+                .and_then(|path| Path::new(path).canonicalize().ok())
+                .as_deref()
+                == Some(source_path)
+    });
+    if is_known_session {
+        Ok(())
+    } else {
+        Err("Session source does not match a known provider session".to_string())
+    }
+}
+
+fn validate_restore_destination(provider_id: &str, source_path: &Path) -> Result<(), String> {
+    let roots = provider_roots(provider_id)?;
+    for root in roots {
+        if !root.exists() {
+            continue;
+        }
+        let root = canonicalize_existing_path(&root, "session root")?;
+        if source_path.starts_with(&root) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Session restore path is outside provider roots: {}",
         source_path.display()
     ))
 }
@@ -270,13 +307,13 @@ mod tests {
     }
 
     #[test]
-    fn accepts_source_path_under_any_allowed_provider_root() {
+    fn rejects_source_path_that_is_not_a_known_provider_session() {
         let active_root = tempdir().expect("active root");
         let archived_root = tempdir().expect("archived root");
         let source = archived_root.path().join("session.jsonl");
         write_codex_session(&source, "archived-session");
 
-        let deleted = delete_session_with_roots(
+        let error = delete_session_with_roots(
             "codex",
             "archived-session",
             &source,
@@ -285,10 +322,10 @@ mod tests {
                 archived_root.path().to_path_buf(),
             ],
         )
-        .expect("delete archived session");
+        .expect_err("unscanned session must be rejected");
 
-        assert!(deleted);
-        assert!(!source.exists());
+        assert!(error.contains("does not match a known provider session"));
+        assert!(source.exists());
     }
 
     #[test]

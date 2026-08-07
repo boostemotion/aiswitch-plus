@@ -736,6 +736,12 @@
     "unifyCodexHistoryRestoreFailed": "還原官方會話歷史失敗，請重試",
     "unifyCodexHistoryRestoreNothing": "目前 Codex 目錄沒有可恢復的遷移備份",
     "unifyCodexHistoryRestoreSkippedToggleOn": "統一會話歷史開關已重新開啟，已跳過還原",
+    "repairCodexSessionVisibility": "恢復 Codex 會話可見性",
+    "repairCodexSessionVisibilityDescription": "帳號登入與 API 登入切換後，依目前供應商重新關聯本機會話歷史；修改前會自動備份",
+    "repairCodexSessionVisibilityAction": "恢復歷史",
+    "repairCodexSessionVisibilityCompleted": "已恢復 {{files}} 個會話檔案和 {{rows}} 條索引記錄到 {{provider}} 歷史",
+    "repairCodexSessionVisibilityNoChanges": "目前會話歷史已符合 {{provider}}，無需恢復",
+    "repairCodexSessionVisibilityFailed": "恢復 Codex 會話歷史失敗，請重試",
     "appVisibility": {
       "title": "主頁面顯示",
       "description": "選擇在主頁面顯示的應用程式",
@@ -953,6 +959,14 @@
   "sessionManager": {
     "title": "工作階段管理",
     "subtitle": "管理 Claude Code、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw 與 Hermes 工作階段紀錄",
+    "codexHistoryExportAction": "匯出 Codex 歷史",
+    "codexHistoryImportAction": "匯入 Codex 歷史",
+    "codexHistoryExportCompleted": "已匯出 {{count}} 個 Codex 會話",
+    "codexHistoryExportSkipped": "已略過 {{count}} 個無效或重複會話檔案",
+    "codexHistoryExportFailed": "匯出 Codex 會話歷史失敗，請再試一次",
+    "codexHistoryImportCompleted": "已匯入 {{count}} 個 Codex 會話，略過 {{skipped}} 個既有會話",
+    "codexHistoryImportFailed": "匯入 Codex 會話歷史失敗，請再試一次",
+    "codexHistoryMetadataRebuildPending": "歷史已匯入，Codex 將在下次啟動時重建會話索引",
     "searchPlaceholder": "搜尋對話內容、目錄或 ID",
     "searchSessions": "搜尋工作階段",
     "providerFilterAll": "全部",
@@ -1000,6 +1014,18 @@
     "delete": "刪除工作階段",
     "deleting": "刪除中...",
     "deleteTooltip": "永久刪除此本地工作階段紀錄",
+    "openTrash": "工作階段垃圾桶",
+    "trashTitle": "工作階段垃圾桶",
+    "trashDescription": "已刪除的工作階段可還原到原始位置，不會覆寫任何已存在的檔案。",
+    "trashLoading": "正在載入垃圾桶...",
+    "trashEmpty": "沒有可還原的工作階段",
+    "trashLoadFailed": "載入工作階段垃圾桶失敗",
+    "selectForRestore": "選擇要還原的工作階段",
+    "restoreSelected": "還原所選工作階段",
+    "restoring": "正在還原...",
+    "restoreSuccess": "已還原 {{count}} 個工作階段",
+    "restoreFailed": "{{count}} 個工作階段無法還原",
+    "restoreRequestFailed": "還原工作階段失敗，請稍後再試。",
     "deleteConfirmTitle": "刪除工作階段",
     "deleteConfirmMessage": "將永久刪除本地工作階段「{{title}}」\nSession ID: {{sessionId}}\n\n此操作不可復原。",
     "deleteConfirmAction": "刪除工作階段",
@@ -1507,6 +1533,16 @@
     "sortNameAscTooltip": "按名稱 A-Z 排序",
     "sortOriginalTooltip": "恢復原始順序",
     "noSearchResults": "沒有相符的預設供應商。"
+  },
+  "codexSessionVisibilityRepair": {
+    "title": "恢復 Codex 會話歷史",
+    "message": "會將本機 Codex 會話重新關聯到目前登入方式使用的供應商，以恢復歷史清單可見性。\n\n修改前會自動備份 JSONL 與本機索引資料庫；不會修改登入資訊、會話正文或 session_index.jsonl。跨供應商繼續舊會話仍可能因 encrypted_content 無法解密而失敗。",
+    "confirm": "開始恢復"
+  },
+  "codexHistoryImport": {
+    "title": "匯入 Codex 會話歷史",
+    "message": "請先關閉 Codex。匯入只新增本機尚未有的會話，不會覆寫相同 ID 的會話，也不會匯入帳號、API Key 或設定。",
+    "confirm": "匯入歷史"
   },
   "usage": {
     "title": "使用統計",

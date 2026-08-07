@@ -122,6 +122,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(messages)
 }
 
+#[allow(dead_code)] // Kept for provider-level deletion regression tests.
 pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
     let meta = parse_session(path, None).ok_or_else(|| {
         format!(
@@ -299,6 +300,7 @@ fn parse_session(
     })
 }
 
+#[allow(dead_code)] // Used by the retained provider-level deletion helper.
 fn prune_sessions_index(
     index_path: &Path,
     session_id: &str,

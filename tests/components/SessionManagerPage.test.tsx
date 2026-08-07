@@ -10,12 +10,14 @@ import {
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
+import { settingsApi } from "@/lib/api";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures } from "../msw/state";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
+const toastInfoMock = vi.fn();
 const GROUP_EXPANSION_STORAGE_KEY =
   "cc-switch.sessionManager.groupExpansionState";
 
@@ -23,6 +25,7 @@ vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => toastSuccessMock(...args),
     error: (...args: unknown[]) => toastErrorMock(...args),
+    info: (...args: unknown[]) => toastInfoMock(...args),
   },
 }));
 
@@ -153,6 +156,7 @@ describe("SessionManagerPage", () => {
   beforeEach(() => {
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
+    toastInfoMock.mockReset();
     Element.prototype.scrollIntoView = vi.fn();
     window.localStorage.removeItem("cc-switch.sessionManager.listViewMode");
     window.localStorage.removeItem(GROUP_EXPANSION_STORAGE_KEY);
@@ -679,5 +683,137 @@ describe("SessionManagerPage", () => {
     ).toBeInTheDocument();
     expect(toastErrorMock).not.toHaveBeenCalled();
     expect(toastSuccessMock).toHaveBeenCalled();
+  });
+
+  it("restores selected sessions from the session trash", async () => {
+    const listTrashSpy = vi.spyOn(sessionsApi, "listTrash").mockResolvedValue([
+      {
+        id: "4bd88466-c324-4fed-89cd-36fc85c39c3d",
+        providerId: "codex",
+        sessionId: "trashed-session-1",
+        sourcePath: "/mock/codex/trashed.jsonl",
+        deletedAt: 20,
+      },
+    ]);
+    const restoreManySpy = vi
+      .spyOn(sessionsApi, "restoreMany")
+      .mockResolvedValue([
+        { id: "4bd88466-c324-4fed-89cd-36fc85c39c3d", success: true },
+      ]);
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Alpha Session" }),
+      ).toBeInTheDocument(),
+    );
+
+    const trashButton = Array.from(screen.getAllByRole("button")).find(
+      (button) => button.querySelector(".lucide-history"),
+    );
+    expect(trashButton).toBeDefined();
+    fireEvent.click(trashButton!);
+
+    await waitFor(() =>
+      expect(screen.getByText("trashed-session-1")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    const restoreButton = Array.from(screen.getAllByRole("button")).find(
+      (button) => button.querySelector(".lucide-rotate-ccw"),
+    );
+    expect(restoreButton).toBeDefined();
+    fireEvent.click(restoreButton!);
+
+    await waitFor(() =>
+      expect(restoreManySpy).toHaveBeenCalledWith([
+        "4bd88466-c324-4fed-89cd-36fc85c39c3d",
+      ]),
+    );
+
+    listTrashSpy.mockRestore();
+    restoreManySpy.mockRestore();
+  });
+
+  it("exports Codex history from the session manager", async () => {
+    const saveDialogSpy = vi
+      .spyOn(settingsApi, "saveZipFileDialog")
+      .mockResolvedValue("D:/backup/codex-history.zip");
+    const exportSpy = vi
+      .spyOn(settingsApi, "exportCodexHistory")
+      .mockResolvedValue({
+        exportedSessionCount: 3,
+        skippedSessionFileCount: 0,
+        exportPath: "D:/backup/codex-history.zip",
+      });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Alpha Session" }),
+      ).toBeInTheDocument(),
+    );
+
+    const exportButton = Array.from(screen.getAllByRole("button")).find(
+      (button) => button.querySelector(".lucide-download"),
+    );
+    expect(exportButton).toBeDefined();
+    fireEvent.click(exportButton!);
+
+    await waitFor(() =>
+      expect(saveDialogSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^codex-history-\d{4}-\d{2}-\d{2}\.zip$/),
+      ),
+    );
+    expect(exportSpy).toHaveBeenCalledWith("D:/backup/codex-history.zip");
+    expect(toastSuccessMock).toHaveBeenCalled();
+
+    saveDialogSpy.mockRestore();
+    exportSpy.mockRestore();
+  });
+
+  it("imports Codex history from the session manager after confirmation", async () => {
+    const openDialogSpy = vi
+      .spyOn(settingsApi, "openZipFileDialog")
+      .mockResolvedValue("D:/backup/codex-history.zip");
+    const importSpy = vi
+      .spyOn(settingsApi, "importCodexHistory")
+      .mockResolvedValue({
+        importedSessionCount: 2,
+        skippedSessionCount: 1,
+        targetProviderId: "custom",
+        metadataRebuilt: true,
+      });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Alpha Session" }),
+      ).toBeInTheDocument(),
+    );
+
+    const importButton = Array.from(screen.getAllByRole("button")).find(
+      (button) => button.querySelector(".lucide-upload"),
+    );
+    expect(importButton).toBeDefined();
+    fireEvent.click(importButton!);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(
+      within(screen.getByTestId("confirm-dialog")).getAllByRole("button")[0],
+    );
+
+    await waitFor(() =>
+      expect(importSpy).toHaveBeenCalledWith("D:/backup/codex-history.zip"),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+
+    openDialogSpy.mockRestore();
+    importSpy.mockRestore();
   });
 });

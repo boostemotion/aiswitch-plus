@@ -313,6 +313,7 @@ pub fn load_messages_sqlite(source: &str) -> Result<Vec<SessionMessage>, String>
     Ok(messages)
 }
 
+#[allow(dead_code)] // Kept for provider-level deletion regression tests.
 pub fn delete_session(storage: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
     if path.file_name().and_then(|name| name.to_str()) != Some(session_id) {
         return Err(format!(
@@ -595,6 +596,7 @@ fn collect_json_files(root: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+#[allow(dead_code)] // Used by the retained provider-level deletion helper.
 fn find_session_file(storage: &Path, session_id: &str) -> Option<PathBuf> {
     let session_root = storage.join("session");
     let mut files = Vec::new();
@@ -606,6 +608,7 @@ fn find_session_file(storage: &Path, session_id: &str) -> Option<PathBuf> {
         .find(|path| path.file_name().and_then(|name| name.to_str()) == Some(expected.as_str()))
 }
 
+#[allow(dead_code)] // Used by the retained provider-level deletion helper.
 fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -614,6 +617,7 @@ fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
     }
 }
 
+#[allow(dead_code)] // Used by the retained provider-level deletion helper.
 fn remove_dir_all_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(path) {
         Ok(()) => Ok(()),

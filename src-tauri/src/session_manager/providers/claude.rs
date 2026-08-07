@@ -85,6 +85,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     Ok(messages)
 }
 
+#[allow(dead_code)] // Kept for provider-level deletion regression tests.
 pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
     let meta = parse_session(path).ok_or_else(|| {
         format!(
@@ -285,6 +286,7 @@ fn collect_jsonl_files(root: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+#[allow(dead_code)] // Used by the retained provider-level deletion helper.
 fn remove_path_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::metadata(path) {
         Ok(meta) => {
