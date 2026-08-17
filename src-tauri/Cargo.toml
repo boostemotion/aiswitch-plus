@@ -1,6 +1,6 @@
 [package]
 name = "ai-switch"
-version = "3.19.1"
+version = "3.19.2"
 description = "AIswitch+ desktop assistant for AI coding CLIs"
 authors = ["Jason Young"]
 license = "MIT"
@@ -91,6 +91,9 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2.0.1", features = ["v2_16"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 junction = "1.4.2"

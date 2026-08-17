@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "ai-switch"
-version = "3.19.1"
+version = "3.19.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -92,6 +92,7 @@ dependencies = [
  "json5",
  "junction",
  "keyring",
+ "libc",
  "log",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
