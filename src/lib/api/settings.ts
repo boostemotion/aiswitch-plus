@@ -311,6 +311,20 @@ export const settingsApi = {
     return await invoke("get_codex_home_status");
   },
 
+  async getClaudeHomeStatus(): Promise<ManagedHomeStatus> {
+    return await invoke("get_claude_home_status");
+  },
+
+  async prepareClaudeHome(
+    targetDir: string,
+    confirmMigration: boolean,
+  ): Promise<string> {
+    return await invoke("prepare_claude_home", {
+      targetDir,
+      confirmMigration,
+    });
+  },
+
   async prepareCodexHome(
     targetDir: string,
     confirmMigration: boolean,

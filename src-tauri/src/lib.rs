@@ -4,6 +4,7 @@ mod app_config;
 mod app_store;
 mod auto_launch;
 mod claude_desktop_config;
+mod claude_home;
 mod claude_mcp;
 mod claude_plugin;
 mod codex_config;
@@ -1596,6 +1597,8 @@ pub fn run() {
             commands::restore_trashed_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::get_claude_home_status,
+            commands::prepare_claude_home,
             commands::get_codex_home_status,
             commands::prepare_codex_home,
             commands::get_agy_home_status,

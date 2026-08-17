@@ -25,13 +25,13 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 
 ## Windows Managed Directories And Junctions
 
-- [ ] Keep permanent migration controls for Grok, OpenCode, Codex CLI data, and agy. A completed migration must not hide the control; users can select a new target and migrate again.
+- [ ] Keep permanent migration controls for Claude Code, Grok, OpenCode, Codex CLI data, and agy. A completed migration must not hide the control; users can select a new target and migrate again.
 - [ ] Keep the default target convention `D:\AI\<tool>`, while allowing the user to select any absolute target directory.
 - [ ] The original Windows path must remain a Junction after migration. Verify the target is correct and clean up the old physical directory only after the Junction is verified.
 - [ ] Codex Store App binaries are not migrated. Only the shared `.codex` data directory used by the Store App and Codex CLI is managed.
-- [ ] Block Codex and agy migrations while their processes are running.
+- [ ] Block Claude Code, Codex, and agy migrations while their processes are running.
 - [ ] Do not overwrite an already migrated Junction, npm cache, or managed CLI package during install, update, detection, or self-update flows.
-- [ ] Recheck all four flows after changing `commands/misc.rs`, `settings.rs`, `codex_home.rs`, `agy_home.rs`, or tool lifecycle code.
+- [ ] Recheck all five flows after changing `commands/misc.rs`, `settings.rs`, `claude_home.rs`, `codex_home.rs`, `agy_home.rs`, or tool lifecycle code.
 
 ## Codex History Reliability
 
@@ -51,7 +51,7 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 - [ ] `cargo fmt --check`
 - [ ] `cargo clippy --lib -- -D warnings`
 - [ ] `cargo test --lib`
-- [ ] Manually verify the four Junction controls: first move, repeat move, selected target conflict, running-process block, and tool upgrade after migration.
+- [ ] Manually verify the five Junction controls: first move, repeat move, selected target conflict, running-process block, and tool upgrade after migration.
 - [ ] Manually verify Session Manager exposes Codex history export/import, then verify visibility repair plus a cross-machine transfer using a non-production test history. Confirm the ZIP contains no credential or config files.
 - [ ] Check homepage usage entry, AIswitch+ branding, agy icon placement, settings update presentation, and Windows taskbar icon.
 - [ ] Install the newly built EXE over the prior build in a test path. Confirm user configuration, D-drive Junction targets, and existing CLI installations remain intact.

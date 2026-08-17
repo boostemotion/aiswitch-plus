@@ -411,6 +411,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_home_dir: Option<String>,
@@ -535,6 +537,7 @@ impl Default for AppSettings {
             language: None,
             visible_apps: None,
             claude_config_dir: None,
+            claude_home_dir: None,
             codex_config_dir: None,
             codex_home_dir: None,
             gemini_config_dir: None,
@@ -605,6 +608,7 @@ impl AppSettings {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
 
+        self.claude_home_dir = normalize_optional_path(self.claude_home_dir.take());
         self.codex_home_dir = normalize_optional_path(self.codex_home_dir.take());
         self.grok_home_dir = normalize_optional_path(self.grok_home_dir.take());
         self.opencode_home_dir = normalize_optional_path(self.opencode_home_dir.take());
@@ -922,6 +926,20 @@ pub fn get_codex_home_override_dir() -> Option<PathBuf> {
         .codex_home_dir
         .as_ref()
         .map(|path| resolve_override_path(path))
+}
+
+pub fn get_claude_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .claude_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn set_claude_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.claude_home_dir = Some(path))
 }
 
 pub fn set_codex_home_override_dir(path: &Path) -> Result<(), AppError> {

@@ -73,7 +73,7 @@ const TOOL_NAMES = [
 ] as const;
 type ToolName = (typeof TOOL_NAMES)[number];
 type ToolLifecycleAction = "install" | "update";
-type StorageTool = "grok" | "opencode" | "codex" | "agy";
+type StorageTool = "claude" | "grok" | "opencode" | "codex" | "agy";
 
 type WslShellPreference = {
   wslShell?: string | null;
@@ -303,6 +303,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     const entries = await Promise.all(
       (
         [
+          ["claude", () => settingsApi.getClaudeHomeStatus()],
           ["grok", () => settingsApi.getGrokHomeStatus()],
           ["opencode", () => settingsApi.getOpenCodeHomeStatus()],
           ["codex", () => settingsApi.getCodexHomeStatus()],
@@ -521,12 +522,14 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   const handleMigrateHome = useCallback(
     async (tool: StorageTool): Promise<boolean> => {
       const defaults: Record<StorageTool, string> = {
+        claude: "D:\\AI\\claude",
         grok: "D:\\AI\\grok",
         opencode: "D:\\AI\\opencode",
         codex: "D:\\AI\\codex\\home",
         agy: "D:\\AI\\agy",
       };
       const names: Record<StorageTool, string> = {
+        claude: "Claude Code",
         grok: "Grok Build",
         opencode: "OpenCode",
         codex: "Codex",
@@ -546,6 +549,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         }
         setMigratingHome(tool);
         const migrate = {
+          claude: settingsApi.prepareClaudeHome,
           grok: settingsApi.prepareGrokHome,
           opencode: settingsApi.prepareOpenCodeHome,
           codex: settingsApi.prepareCodexHome,
@@ -658,6 +662,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
 
       for (const toolName of toolNames) {
         const managedTool: StorageTool | null =
+          toolName === "claude" ||
           toolName === "grok" ||
           toolName === "opencode" ||
           toolName === "codex" ||
@@ -1120,6 +1125,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             const title = tool?.version || tool?.error || t("common.unknown");
             const conflicts = toolDiagnostics[toolName];
             const managedTool: StorageTool | null =
+              toolName === "claude" ||
               toolName === "grok" ||
               toolName === "opencode" ||
               toolName === "codex" ||

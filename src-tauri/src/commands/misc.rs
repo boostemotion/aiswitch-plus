@@ -120,6 +120,50 @@ pub struct ManagedHomeStatus {
 }
 
 #[tauri::command]
+pub fn get_claude_home_status() -> Result<ManagedHomeStatus, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target = crate::claude_home::managed_claude_home_dir();
+        let paths = crate::claude_home::managed_claude_paths(target.clone());
+        Ok(ManagedHomeStatus {
+            managed: crate::managed_home::is_managed(&paths)?,
+            needs_migration: crate::managed_home::requires_migration(&paths)?,
+            target_dir: target.display().to_string(),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(ManagedHomeStatus {
+        managed: false,
+        needs_migration: false,
+        target_dir: String::new(),
+    })
+}
+
+#[tauri::command]
+pub fn prepare_claude_home(target_dir: String, confirm_migration: bool) -> Result<String, String> {
+    if target_dir.contains(['\r', '\n', '\0']) {
+        return Err("claude_home_invalid_target".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let target = PathBuf::from(target_dir);
+        let paths = crate::claude_home::managed_claude_paths(target.clone());
+        if crate::managed_home::requires_migration(&paths)? {
+            crate::claude_home::ensure_claude_is_not_running()?;
+        }
+        crate::managed_home::prepare(&paths, confirm_migration)?;
+        crate::settings::set_claude_home_override_dir(&target)
+            .map_err(|error| format!("Unable to save Claude home setting: {error}"))?;
+        Ok(target.display().to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = confirm_migration;
+        Err("claude_home_unsupported_platform".to_string())
+    }
+}
+
+#[tauri::command]
 pub fn get_codex_home_status() -> Result<ManagedHomeStatus, String> {
     #[cfg(target_os = "windows")]
     {
