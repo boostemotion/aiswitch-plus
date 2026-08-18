@@ -378,7 +378,8 @@
           "unexpected_response": "予期しない応答"
         }
       },
-      "xaiOauthDescription": "xAI / Grok アカウントを管理します"
+      "xaiOauthDescription": "xAI / Grok アカウントを管理します",
+      "agyOauthDescription": "Google Antigravity アカウントを管理します"
     },
     "advanced": {
       "configDir": {
@@ -862,7 +863,7 @@
     "storageMigration": {
       "action": "移行",
       "managed": "Junction 管理済み",
-      "confirm": "{{tool}} のデータを選択したディレクトリへ移行し、既定パスを Junction として維持しますか？",
+      "confirm": "{{tool}} のデータを次のディレクトリへ移行しますか？\\n{{targetDir}}\\n\\n元の既定パスは Junction として維持されます。これが最終的な絶対パスであることを確認してください。",
       "done": "{{tool}} の移行が完了しました",
       "failed": "移行に失敗しました"
     },
@@ -1336,6 +1337,36 @@
     "retry": "再試行",
     "logoutAll": "すべての xAI アカウントを削除",
     "loginRequired": "先に xAI アカウントへログインしてください"
+  },
+  "agyOauth": {
+    "authStatus": "agy Google 認証",
+    "accountCount": "利用可能なアカウント: {{count}} 件",
+    "reauthRequired": "再ログインが必要です",
+    "notAuthenticated": "未認証",
+    "selectAccount": "agy アカウントを選択",
+    "selectAccountPlaceholder": "agy アカウントを選択",
+    "useDefaultAccount": "デフォルトアカウントを使用",
+    "accounts": "agy アカウント",
+    "defaultAccount": "デフォルト",
+    "expired": "認証情報が失効しました",
+    "setAsDefault": "デフォルトに設定",
+    "removeAccount": "アカウントを削除",
+    "addAccount": "agy アカウントを追加",
+    "login": "Google で agy にログイン",
+    "waitingForAuth": "Google の認証を待っています...",
+    "browserHint": "ブラウザで Google ログインを完了してから、このウィンドウに戻ってください。",
+    "retry": "再試行",
+    "logoutAll": "すべての agy アカウントを削除"
+  },
+  "oauthAccount": {
+    "current": "現在のアカウント",
+    "reauthRequired": "再認証が必要",
+    "inUse": "使用中",
+    "clickToSwitch": "クリックしてアカウントを切り替え",
+    "addHint": "別のアカウントを追加・管理",
+    "accountCount": "{{count}} 個のアカウント",
+    "switchHint": "アカウントカードをクリックして切り替え",
+    "mainAccountManagement": "アカウント管理"
   },
   "managedAuth": {
     "selectedAccountNeedsReauth": "リンクされたアカウントが存在しないか、再ログインが必要です",
@@ -3125,6 +3156,7 @@
     "geminiPro": "Pro",
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
+    "antigravityClaude": "Claude",
     "weeklyLimit": "週間",
     "monthly": "月間",
     "credits": "クレジット",

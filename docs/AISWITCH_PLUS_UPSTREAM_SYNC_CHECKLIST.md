@@ -30,8 +30,21 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 - [ ] The original Windows path must remain a Junction after migration. Verify the target is correct and clean up the old physical directory only after the Junction is verified.
 - [ ] Codex Store App binaries are not migrated. Only the shared `.codex` data directory used by the Store App and Codex CLI is managed.
 - [ ] Block Claude Code, Codex, and agy migrations while their processes are running.
+- [ ] Before any migration begins, show the exact absolute directory returned by the picker in the confirmation. Codex relocation must reject a selected target inside or containing the current managed directory; this prevents staging-directory recursion and preserves the existing Junction.
 - [ ] Do not overwrite an already migrated Junction, npm cache, or managed CLI package during install, update, detection, or self-update flows.
 - [ ] Recheck all five flows after changing `commands/misc.rs`, `settings.rs`, `claude_home.rs`, `codex_home.rs`, `agy_home.rs`, or tool lifecycle code.
+
+## agy Google Authentication
+
+- [ ] Keep the agy authentication card in the existing OAuth Authentication Center, with the AIswitch+ Antigravity icon and wording. Do not reintroduce a Gemini login card.
+- [ ] Keep the browser-based Google authorization-code flow in `src-tauri/src/proxy/providers/antigravity_oauth_auth.rs`; it is not a device-code flow and must validate the per-login `state` and PKCE challenge.
+- [ ] Keep the local callback bound to loopback only, validate the `/oauth-callback` path, cap callback/HTTP response sizes, and never expose token response bodies in user-facing errors.
+- [ ] Keep refresh tokens in the operating-system credential store. The app metadata file may contain account identity and status only; it must not be changed into a plaintext token store during upstream sync.
+- [ ] Keep the active/default agy account synchronized to the native `gemini:antigravity` Credential Manager entry on login, refresh, default-account changes, removal, and logout.
+- [ ] Keep multi-account status, re-authentication state, retry, cancellation, and browser authorization completion visible in all four locales.
+- [ ] Keep the Authentication Center focused on login and account lifecycle. Show the active Codex or agy account, direct account switching, and the current account's refreshable quota on the corresponding main provider page.
+- [ ] Keep agy quota queries account-scoped: use the selected account's managed access token, read `loadCodeAssist`, `fetchAvailableModels`, and `retrieveUserQuotaSummary`, and never expose refresh tokens or alter CLI credential discovery paths.
+- [ ] Preserve the agy quota categories (Gemini Pro, Flash, Flash Lite, Claude, and available 5-hour/weekly buckets) and show visible refresh/error states instead of silently hiding a failed query.
 
 ## Codex History Reliability
 
@@ -54,6 +67,8 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 - [ ] Manually verify the five Junction controls: first move, repeat move, selected target conflict, running-process block, and tool upgrade after migration.
 - [ ] Manually verify Session Manager exposes Codex history export/import, then verify visibility repair plus a cross-machine transfer using a non-production test history. Confirm the ZIP contains no credential or config files.
 - [ ] Check homepage usage entry, AIswitch+ branding, agy icon placement, settings update presentation, and Windows taskbar icon.
+- [ ] Manually verify agy Google login, browser callback completion, repeated login with a second account, default-account switching, refresh-token reauthentication, removal/logout, and the `gemini:antigravity` Credential Manager target.
+- [ ] Manually verify that the Codex and agy main provider pages show account identity immediately after login, switching updates the active/default account, and the displayed quota belongs to the selected account without crossing query caches.
 - [ ] Install the newly built EXE over the prior build in a test path. Confirm user configuration, D-drive Junction targets, and existing CLI installations remain intact.
 
 ## Packaging Handoff

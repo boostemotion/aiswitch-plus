@@ -33,6 +33,7 @@ import {
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { MainOAuthAccountSwitcher } from "@/components/MainOAuthAccountSwitcher";
 import {
   useAutoFailoverEnabled,
   useFailoverQueue,
@@ -366,11 +367,17 @@ export function ProviderList({
 
   if (sortedProviders.length === 0) {
     return (
-      <ProviderEmptyState
-        appId={appId}
-        onCreate={onCreate}
-        onImport={() => importMutation.mutate()}
-      />
+      <div className="space-y-4">
+        {appId === "codex" && <MainOAuthAccountSwitcher provider="codex" />}
+        {appId === "gemini" && (
+          <MainOAuthAccountSwitcher provider="antigravity" />
+        )}
+        <ProviderEmptyState
+          appId={appId}
+          onCreate={onCreate}
+          onImport={() => importMutation.mutate()}
+        />
+      </div>
     );
   }
 
@@ -450,6 +457,10 @@ export function ProviderList({
 
   return (
     <div className="mt-4 space-y-4">
+      {appId === "codex" && <MainOAuthAccountSwitcher provider="codex" />}
+      {appId === "gemini" && (
+        <MainOAuthAccountSwitcher provider="antigravity" />
+      )}
       {claudeDesktopStatusMessages.length > 0 && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
           <div className="flex items-center gap-2 font-medium">

@@ -84,8 +84,17 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   };
 
   const handleAccountSelect = (value: string) => {
-    onAccountSelect?.(value === "none" ? null : value);
+    if (onAccountSelect) {
+      onAccountSelect(value === "none" ? null : value);
+    } else if (value !== "none" && value !== defaultAccountId) {
+      setDefaultAccount(value);
+    }
   };
+
+  const accountSelectionValue = onAccountSelect
+    ? selectedAccountId || "none"
+    : defaultAccountId || "none";
+  const showAccountSelection = Boolean(onAccountSelect);
 
   const handleRemoveAccount = (accountId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -115,13 +124,13 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       </div>
 
       {/* 账号选择器 */}
-      {hasAnyAccount && onAccountSelect && (
+      {showAccountSelection && hasAnyAccount && (
         <div className="space-y-2">
           <Label className="text-sm text-muted-foreground">
             {t("codexOauth.selectAccount", "选择账号")}
           </Label>
           <Select
-            value={selectedAccountId || "none"}
+            value={accountSelectionValue}
             onValueChange={handleAccountSelect}
           >
             <SelectTrigger>

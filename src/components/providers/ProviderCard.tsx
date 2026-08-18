@@ -503,7 +503,7 @@ export function ProviderCard({
                   isCurrent={isCurrent}
                 />
               ) : isOfficial ? (
-                officialSubscriptionEnabled ? (
+                appId === "gemini" ? null : officialSubscriptionEnabled ? (
                   <SubscriptionQuotaFooter
                     appId={appId}
                     inline={true}

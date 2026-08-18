@@ -1,11 +1,12 @@
 import { Github, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
-import { CodexIcon } from "@/components/BrandIcons";
+import { AntigravityIcon, CodexIcon } from "@/components/BrandIcons";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { AccountCatalogPanel } from "./AccountCatalogPanel";
 import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
+import { AntigravityOAuthSection } from "@/components/providers/forms/AntigravityOAuthSection";
 import { ProviderIcon } from "@/components/ProviderIcon";
 
 export function AuthCenterPanel() {
@@ -72,7 +73,25 @@ export function AuthCenterPanel() {
           </div>
         </div>
 
-        <CodexOAuthSection showAccountQuota />
+        <CodexOAuthSection />
+      </section>
+
+      <section className="rounded-xl border border-border/60 bg-card/60 p-6">
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted">
+            <AntigravityIcon size={20} />
+          </div>
+          <div>
+            <h4 className="font-medium">agy (Google Antigravity)</h4>
+            <p className="text-sm text-muted-foreground">
+              {t("settings.authCenter.agyOauthDescription", {
+                defaultValue: "管理 Google Antigravity 账号",
+              })}
+            </p>
+          </div>
+        </div>
+
+        <AntigravityOAuthSection />
       </section>
 
       <section className="rounded-xl border border-border/60 bg-card/60 p-6">

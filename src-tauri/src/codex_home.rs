@@ -179,6 +179,7 @@ fn relocate_existing_home(
             source.display()
         ));
     }
+    validate_relocation_target(current_target, target)?;
     if target.exists() && !directory_is_empty(target)? {
         return Err(format!(
             "Selected Codex home already contains data: {}",
@@ -217,6 +218,23 @@ fn relocate_existing_home(
         log::warn!(
             "Codex home was moved but the old directory could not be removed {}: {error}",
             old_data.display()
+        );
+    }
+    Ok(())
+}
+
+/// A staging directory is created beneath the selected target's parent before
+/// copying. Allowing the selected target to be inside or contain the current
+/// managed home would place that staging directory inside the source tree and
+/// recurse while copying it. Reject both directions before creating any
+/// filesystem entry.
+#[cfg(target_os = "windows")]
+fn validate_relocation_target(current_target: &Path, target: &Path) -> Result<(), String> {
+    if crate::config::path_is_within(current_target, target)
+        || crate::config::path_is_within(target, current_target)
+    {
+        return Err(
+            "Codex home target must not be inside or contain the current managed home".to_string(),
         );
     }
     Ok(())
@@ -523,5 +541,40 @@ mod tests {
             "state"
         );
         assert!(!first_target.exists());
+    }
+
+    #[test]
+    fn relocation_rejects_target_inside_current_managed_home() {
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".codex");
+        let current_target = root.path().join("managed").join("current");
+        let nested_target = current_target.join("home");
+        fs::create_dir_all(&source).expect("create source home");
+        fs::write(source.join("state.sqlite"), "state").expect("write source data");
+        prepare_default_home(&source, &current_target, true).expect("initial migration");
+
+        let error = relocate_existing_home(&source, &current_target, &nested_target, true)
+            .expect_err("nested migration must be rejected");
+
+        assert!(error.contains("must not be"));
+        assert!(junction_matches(&source, &current_target).expect("keep original Junction"));
+        assert!(!nested_target.exists());
+    }
+
+    #[test]
+    fn relocation_rejects_target_containing_current_managed_home() {
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".codex");
+        let current_target = root.path().join("managed").join("current");
+        let containing_target = current_target.parent().expect("managed parent");
+        fs::create_dir_all(&source).expect("create source home");
+        fs::write(source.join("state.sqlite"), "state").expect("write source data");
+        prepare_default_home(&source, &current_target, true).expect("initial migration");
+
+        let error = relocate_existing_home(&source, &current_target, containing_target, true)
+            .expect_err("containing migration must be rejected");
+
+        assert!(error.contains("must not be"));
+        assert!(junction_matches(&source, &current_target).expect("keep original Junction"));
     }
 }

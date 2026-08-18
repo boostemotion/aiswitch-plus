@@ -30,6 +30,7 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
 
 describe("CodexOAuthSection", () => {
   beforeEach(() => {
+    mocks.renderAccountQuota.mockReset();
     mocks.useCodexOauth.mockReturnValue({
       accounts: [
         {
@@ -66,7 +67,7 @@ describe("CodexOAuthSection", () => {
     expect(screen.queryByTestId("account-quota")).not.toBeInTheDocument();
   });
 
-  it("renders account quota in Auth Center", () => {
+  it("does not render account quota in Auth Center", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -75,6 +76,13 @@ describe("CodexOAuthSection", () => {
         <AuthCenterPanel />
       </QueryClientProvider>,
     );
+
+    expect(mocks.renderAccountQuota).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("account-quota")).not.toBeInTheDocument();
+  });
+
+  it("renders account quota when a provider editor requests it", () => {
+    render(<CodexOAuthSection showAccountQuota />);
 
     expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1");
     expect(screen.getByTestId("account-quota")).toHaveTextContent("account-1");

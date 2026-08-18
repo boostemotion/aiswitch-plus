@@ -686,6 +686,7 @@ export function ClaudeFormFields({
       {/* Codex OAuth 认证 (ChatGPT Plus/Pro) */}
       {isCodexOauthPreset && (
         <CodexOAuthSection
+          showAccountQuota
           selectedAccountId={selectedCodexAccountId}
           onAccountSelect={onCodexAccountSelect}
           fastModeEnabled={codexFastMode}

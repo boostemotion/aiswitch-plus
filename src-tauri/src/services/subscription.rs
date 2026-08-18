@@ -1360,6 +1360,10 @@ fn now_millis() -> i64 {
         .as_millis() as i64
 }
 
+pub(crate) fn now_millis_for_tests_and_services() -> i64 {
+    now_millis()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

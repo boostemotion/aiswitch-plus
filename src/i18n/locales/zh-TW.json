@@ -378,7 +378,8 @@
           "unexpected_response": "回應異常"
         }
       },
-      "xaiOauthDescription": "管理 xAI / Grok 帳號"
+      "xaiOauthDescription": "管理 xAI / Grok 帳號",
+      "agyOauthDescription": "管理 Google Antigravity 帳號"
     },
     "advanced": {
       "configDir": {
@@ -863,7 +864,7 @@
     "storageMigration": {
       "action": "遷移",
       "managed": "Junction 已管理",
-      "confirm": "要將 {{tool}} 資料遷移到所選目錄，並保留預設路徑的 Junction 嗎？",
+      "confirm": "要將 {{tool}} 資料遷移到以下目錄嗎？\\n{{targetDir}}\\n\\n原始預設路徑將保留為 Junction。請確認這是最終絕對路徑。",
       "done": "{{tool}} 遷移完成",
       "failed": "遷移失敗"
     },
@@ -1337,6 +1338,36 @@
     "retry": "重試",
     "logoutAll": "移除所有 xAI 帳號",
     "loginRequired": "請先登入 xAI 帳號"
+  },
+  "agyOauth": {
+    "authStatus": "agy Google 驗證",
+    "accountCount": "{{count}} 個可用帳號",
+    "reauthRequired": "需要重新登入",
+    "notAuthenticated": "尚未驗證",
+    "selectAccount": "選擇 agy 帳號",
+    "selectAccountPlaceholder": "選擇 agy 帳號",
+    "useDefaultAccount": "使用預設帳號",
+    "accounts": "agy 帳號",
+    "defaultAccount": "預設",
+    "expired": "憑證已失效",
+    "setAsDefault": "設為預設",
+    "removeAccount": "移除帳號",
+    "addAccount": "新增 agy 帳號",
+    "login": "使用 Google 登入 agy",
+    "waitingForAuth": "正在等待 Google 授權完成...",
+    "browserHint": "請在瀏覽器中完成 Google 登入，完成後返回此視窗。",
+    "retry": "重試",
+    "logoutAll": "移除所有 agy 帳號"
+  },
+  "oauthAccount": {
+    "current": "目前帳號",
+    "reauthRequired": "需要重新驗證",
+    "inUse": "使用中",
+    "clickToSwitch": "點擊切換帳號",
+    "addHint": "新增並管理另一個帳號",
+    "accountCount": "{{count}} 個帳號",
+    "switchHint": "點擊帳號卡片即可切換",
+    "mainAccountManagement": "帳號管理"
   },
   "managedAuth": {
     "selectedAccountNeedsReauth": "已綁定的帳號不存在或需要重新登入",
@@ -3126,6 +3157,7 @@
     "geminiPro": "Pro",
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
+    "antigravityClaude": "Claude",
     "weeklyLimit": "每週",
     "monthly": "每月",
     "credits": "額度",

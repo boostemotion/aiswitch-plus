@@ -866,6 +866,7 @@ export function ClaudeDesktopProviderForm({
                   />
                 ) : activeProviderType === "codex_oauth" ? (
                   <CodexOAuthSection
+                    showAccountQuota
                     selectedAccountId={selectedCodexAccountId}
                     onAccountSelect={setSelectedCodexAccountId}
                     fastModeEnabled={codexFastMode}

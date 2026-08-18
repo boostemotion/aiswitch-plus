@@ -378,7 +378,8 @@
           "unexpected_response": "响应异常"
         }
       },
-      "xaiOauthDescription": "管理 xAI / Grok 账号"
+      "xaiOauthDescription": "管理 xAI / Grok 账号",
+      "agyOauthDescription": "管理 Google Antigravity 账号"
     },
     "advanced": {
       "configDir": {
@@ -862,7 +863,7 @@
     "storageMigration": {
       "action": "迁移",
       "managed": "Junction 已管理",
-      "confirm": "将 {{tool}} 数据迁移到所选目录，并保留默认路径的 Junction 吗？",
+      "confirm": "将 {{tool}} 数据迁移到以下目录？\\n{{targetDir}}\\n\\n原默认路径将保留为 Junction。请确认这是最终绝对路径。",
       "done": "{{tool}} 迁移完成",
       "failed": "迁移失败"
     },
@@ -1336,6 +1337,36 @@
     "retry": "重试",
     "logoutAll": "移除所有 xAI 账号",
     "loginRequired": "请先登录 xAI 账号"
+  },
+  "agyOauth": {
+    "authStatus": "agy Google 认证",
+    "accountCount": "{{count}} 个可用账号",
+    "reauthRequired": "需要重新登录",
+    "notAuthenticated": "未认证",
+    "selectAccount": "选择 agy 账号",
+    "selectAccountPlaceholder": "选择 agy 账号",
+    "useDefaultAccount": "使用默认账号",
+    "accounts": "agy 账号",
+    "defaultAccount": "默认",
+    "expired": "凭据已失效",
+    "setAsDefault": "设为默认",
+    "removeAccount": "移除账号",
+    "addAccount": "添加 agy 账号",
+    "login": "使用 Google 登录 agy",
+    "waitingForAuth": "等待 Google 授权完成...",
+    "browserHint": "请在浏览器中完成 Google 登录，完成后返回此窗口。",
+    "retry": "重试",
+    "logoutAll": "移除所有 agy 账号"
+  },
+  "oauthAccount": {
+    "current": "当前账号",
+    "reauthRequired": "需要重新认证",
+    "inUse": "使用中",
+    "clickToSwitch": "点击切换账号",
+    "addHint": "添加并管理另一个账号",
+    "accountCount": "{{count}} 个账号",
+    "switchHint": "点击账号卡片即可切换",
+    "mainAccountManagement": "账号管理"
   },
   "managedAuth": {
     "selectedAccountNeedsReauth": "已绑定账号不存在或需要重新登录",
@@ -3125,6 +3156,7 @@
     "geminiPro": "Pro",
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
+    "antigravityClaude": "Claude",
     "weeklyLimit": "每周",
     "monthly": "每月",
     "credits": "额度",

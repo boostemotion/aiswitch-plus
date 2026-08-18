@@ -378,7 +378,8 @@
           "unexpected_response": "Unexpected response"
         }
       },
-      "xaiOauthDescription": "Manage xAI / Grok accounts"
+      "xaiOauthDescription": "Manage xAI / Grok accounts",
+      "agyOauthDescription": "Manage Google Antigravity accounts"
     },
     "advanced": {
       "configDir": {
@@ -862,7 +863,7 @@
     "storageMigration": {
       "action": "Migrate",
       "managed": "Junction managed",
-      "confirm": "Move {{tool}} data to the selected directory and keep its default path as a Junction?",
+      "confirm": "Move {{tool}} data to this directory?\\n{{targetDir}}\\n\\nIts original default path will remain a Junction. Confirm this is the final absolute path.",
       "done": "{{tool}} migration completed",
       "failed": "Migration failed"
     },
@@ -1336,6 +1337,36 @@
     "retry": "Retry",
     "logoutAll": "Remove all xAI accounts",
     "loginRequired": "Sign in to an xAI account first"
+  },
+  "agyOauth": {
+    "authStatus": "agy Google authentication",
+    "accountCount": "Usable accounts: {{count}}",
+    "reauthRequired": "Sign-in required",
+    "notAuthenticated": "Not authenticated",
+    "selectAccount": "Select an agy account",
+    "selectAccountPlaceholder": "Select an agy account",
+    "useDefaultAccount": "Use default account",
+    "accounts": "agy accounts",
+    "defaultAccount": "Default",
+    "expired": "Credentials expired",
+    "setAsDefault": "Set as default",
+    "removeAccount": "Remove account",
+    "addAccount": "Add agy account",
+    "login": "Sign in to agy with Google",
+    "waitingForAuth": "Waiting for Google authorization...",
+    "browserHint": "Complete Google sign-in in your browser, then return to this window.",
+    "retry": "Retry",
+    "logoutAll": "Remove all agy accounts"
+  },
+  "oauthAccount": {
+    "current": "Current account",
+    "reauthRequired": "Re-authentication required",
+    "inUse": "In use",
+    "clickToSwitch": "Click to switch account",
+    "addHint": "Add and manage another account",
+    "accountCount": "{{count}} accounts",
+    "switchHint": "Click an account card to switch",
+    "mainAccountManagement": "Account management"
   },
   "managedAuth": {
     "selectedAccountNeedsReauth": "The linked account is missing or needs you to sign in again",
@@ -3125,6 +3156,7 @@
     "geminiPro": "Pro",
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
+    "antigravityClaude": "Claude",
     "weeklyLimit": "Weekly",
     "monthly": "Monthly",
     "credits": "Credits",

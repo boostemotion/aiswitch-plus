@@ -138,6 +138,26 @@ export function useCodexOauthQuotaByAccountId(
   return useQuotaKeepLastGood(query, accountId ?? "default");
 }
 
+/** Google Antigravity OAuth 订阅额度查询 hook（按账号 ID）。 */
+export function useAntigravityOauthQuotaByAccountId(
+  accountId: string | null,
+  options: UseCodexOauthQuotaOptions = {},
+) {
+  const { enabled = true, autoQuery = false } = options;
+  const query = useQuery({
+    queryKey: ["antigravity_oauth", "quota", accountId ?? "default"],
+    queryFn: () => subscriptionApi.getAntigravityOauthQuota(accountId),
+    enabled,
+    refetchInterval: autoQuery ? REFETCH_INTERVAL : false,
+    refetchIntervalInBackground: autoQuery,
+    refetchOnWindowFocus: autoQuery,
+    staleTime: REFETCH_INTERVAL,
+    retry: 1,
+  });
+
+  return useQuotaKeepLastGood(query, accountId ?? "default");
+}
+
 /**
  * Codex OAuth (ChatGPT Plus/Pro 反代) 订阅额度查询 hook
  *

@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 mod accounts;
+mod antigravity_oauth;
 mod auth;
 mod balance;
 mod codex_oauth;
@@ -38,6 +39,7 @@ mod webdav_sync;
 mod workspace;
 
 pub use accounts::*;
+pub use antigravity_oauth::*;
 pub use auth::*;
 pub use balance::*;
 pub use codex_oauth::*;

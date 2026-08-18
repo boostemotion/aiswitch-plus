@@ -33,6 +33,53 @@ export interface ManagedAuthDeviceCodeResponse {
   interval: number;
 }
 
+export interface AntigravityOAuthAccount {
+  id: string;
+  login: string;
+  avatar_url: string | null;
+  authenticated_at: number;
+  requires_reauth: boolean;
+}
+
+export interface AntigravityOAuthStatus {
+  accounts: AntigravityOAuthAccount[];
+  default_account_id: string | null;
+  authenticated: boolean;
+}
+
+export interface AntigravityOAuthStartResponse {
+  authorization_url: string;
+  expires_in: number;
+}
+
+export async function antigravityOAuthStartLogin(): Promise<AntigravityOAuthStartResponse> {
+  return invoke<AntigravityOAuthStartResponse>("antigravity_oauth_start_login");
+}
+
+export async function antigravityOAuthWaitForLogin(): Promise<AntigravityOAuthAccount> {
+  return invoke<AntigravityOAuthAccount>("antigravity_oauth_wait_for_login");
+}
+
+export async function antigravityOAuthCancelLogin(): Promise<void> {
+  return invoke("antigravity_oauth_cancel_login");
+}
+
+export async function antigravityOAuthGetStatus(): Promise<AntigravityOAuthStatus> {
+  return invoke<AntigravityOAuthStatus>("antigravity_oauth_get_status");
+}
+
+export async function antigravityOAuthRemoveAccount(accountId: string): Promise<void> {
+  return invoke("antigravity_oauth_remove_account", { accountId });
+}
+
+export async function antigravityOAuthSetDefaultAccount(accountId: string): Promise<void> {
+  return invoke("antigravity_oauth_set_default_account", { accountId });
+}
+
+export async function antigravityOAuthLogout(): Promise<void> {
+  return invoke("antigravity_oauth_logout");
+}
+
 export async function authStartLogin(
   authProvider: ManagedAuthProvider,
   githubDomain?: string,
@@ -107,4 +154,11 @@ export const authApi = {
   authRemoveAccount,
   authSetDefaultAccount,
   authLogout,
+  antigravityOAuthStartLogin,
+  antigravityOAuthWaitForLogin,
+  antigravityOAuthCancelLogin,
+  antigravityOAuthGetStatus,
+  antigravityOAuthRemoveAccount,
+  antigravityOAuthSetDefaultAccount,
+  antigravityOAuthLogout,
 };

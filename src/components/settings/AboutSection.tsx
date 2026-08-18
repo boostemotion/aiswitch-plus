@@ -536,13 +536,21 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         agy: "agy",
       };
       try {
-        const targetDir = await settingsApi.pickDirectory(
+        const selectedTargetDir = await settingsApi.pickDirectory(
           managedHomes[tool]?.targetDir ?? defaults[tool],
         );
+        if (!selectedTargetDir) return false;
+        // The native folder picker can fall back to an existing parent when a
+        // suggested child directory does not exist. Confirm the exact result
+        // returned by the picker; never infer it from the suggested default.
+        const targetDir = selectedTargetDir.trim();
         if (!targetDir) return false;
         if (
           !window.confirm(
-            t("settings.storageMigration.confirm", { tool: names[tool] }),
+            t("settings.storageMigration.confirm", {
+              tool: names[tool],
+              targetDir,
+            }),
           )
         ) {
           return false;
