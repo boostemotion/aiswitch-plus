@@ -46,6 +46,14 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 - [ ] Keep agy quota queries account-scoped: use the selected account's managed access token, read `loadCodeAssist`, `fetchAvailableModels`, and `retrieveUserQuotaSummary`, and never expose refresh tokens or alter CLI credential discovery paths.
 - [ ] Preserve the agy quota categories (Gemini Pro, Flash, Flash Lite, Claude, and available 5-hour/weekly buckets) and show visible refresh/error states instead of silently hiding a failed query.
 
+## OAuth Account Page UI
+
+- [ ] Keep the Authentication Center free of account selection controls and quota panels. It is for login, adding accounts, removal, reauthentication, and default-account lifecycle management.
+- [ ] Keep the Codex and agy main provider pages on the same account-card layout: one card per account, plus an `Add account` card. Do not restore a top-level account `<Select>` or collapse accounts into a single chooser bar.
+- [ ] Each account card must show the account identity, active/default state, account-scoped quota, refresh/error state, and direct click-to-switch behavior. Clicking the already active card must not issue a redundant default-account mutation.
+- [ ] Keep the card-level quota query keyed by account ID so switching Codex or agy accounts cannot display the previous account's cached quota. Preserve agy Credential Manager synchronization when the default account changes.
+- [ ] Keep the four locale entries for the account-card states (`inUse`, `clickToSwitch`, `addHint`, `accountCount`, and `switchHint`) when synchronizing upstream translations.
+
 ## Codex History Reliability
 
 - [ ] Keep the explicit "restore Codex session visibility" action. It must rewrite only provider metadata needed for visibility, back up changed data first, and never touch credentials or conversation content.
@@ -69,6 +77,7 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 - [ ] Check homepage usage entry, AIswitch+ branding, agy icon placement, settings update presentation, and Windows taskbar icon.
 - [ ] Manually verify agy Google login, browser callback completion, repeated login with a second account, default-account switching, refresh-token reauthentication, removal/logout, and the `gemini:antigravity` Credential Manager target.
 - [ ] Manually verify that the Codex and agy main provider pages show account identity immediately after login, switching updates the active/default account, and the displayed quota belongs to the selected account without crossing query caches.
+- [ ] Manually verify the OAuth card layout: no selector in Authentication Center, Codex and agy use matching flat account cards, `Add account` is a peer card, current-card clicks are no-ops, and non-current cards switch accounts.
 - [ ] Install the newly built EXE over the prior build in a test path. Confirm user configuration, D-drive Junction targets, and existing CLI installations remain intact.
 
 ## Packaging Handoff
