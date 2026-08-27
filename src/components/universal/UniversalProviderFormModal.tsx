@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { AntigravityIcon } from "@/components/BrandIcons";
 import JsonEditor from "@/components/JsonEditor";
 import type { UniversalProvider, UniversalProviderModels } from "@/types";
 import {
@@ -506,8 +507,8 @@ requires_openai_auth = true`;
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
-                <ProviderIcon icon="gemini" name="Gemini" size={20} />
-                <span className="font-medium">Gemini CLI</span>
+                <AntigravityIcon size={20} />
+                <span className="font-medium">agy</span>
               </div>
               <Switch
                 checked={geminiEnabled}
@@ -615,8 +616,8 @@ requires_openai_auth = true`;
           {geminiEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
               <div className="flex items-center gap-2 font-medium">
-                <ProviderIcon icon="gemini" name="Gemini" size={16} />
-                Gemini
+                <AntigravityIcon size={16} />
+                agy
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">

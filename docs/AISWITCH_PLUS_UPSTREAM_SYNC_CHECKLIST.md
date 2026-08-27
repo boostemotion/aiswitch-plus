@@ -10,6 +10,14 @@ Use this checklist for every upstream CC Switch update and before every AIswitch
 4. Compare the synchronized branch with the prior AIswitch+ release using this file, not only the merge conflict list.
 5. Update this checklist whenever an AIswitch+-specific behavior is introduced, renamed, or intentionally removed.
 
+## v3.20.0 Sync Record
+
+- Upstream baseline: tag `v3.20.0`, release commit `0b5da510`; local backup tag `aiswitch-before-upstream-v3.20.0`; merge work is performed on `codex/sync-upstream-v3.20`.
+- AIswitch+ identity remains authoritative: keep `AIswitch+`, `com.aiswitch.desktop`, custom icons, agy wording, and the no-automatic-download update policy while setting the synchronized version to `3.20.0`.
+- Integrated upstream 3.20 behavior includes Pi provider/prompt/Skills/session/usage support, Codex multi-account status and reauthentication handling, Codex model reasoning metadata and 1M context support, Claude WebSearch/Codex Alpha Search routing, WSL and Windows detection fixes, backup/sync hardening, model picker filtering, and startup/route-status UI fixes.
+- Conflict decisions: preserve AIswitch+ Junction and migration controls, recoverable session trash and Codex history transfer, agy Google OAuth and `gemini:antigravity` synchronization, flat Codex/agy main-page account cards with account-scoped quota, authentication-center lifecycle-only behavior, and AIswitch+ localized partner/tool copy. Upstream Pi additions are retained without restoring Gemini as the managed AIswitch+ tool.
+- Upstream `tauri-plugin-updater` asset download behavior remains excluded; release checks continue to show the available version and open the release page only.
+
 ## Product Identity
 
 - [ ] Keep the product name `AIswitch+`, application identifier `com.aiswitch.desktop`, custom icons, and installer metadata. Do not restore CC Switch branding from upstream.

@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { settingsApi } from "@/lib/api";
+import { piApi } from "@/lib/api/pi";
 import { sessionsApi } from "@/lib/api/sessions";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures } from "../msw/state";
@@ -223,6 +224,20 @@ describe("SessionManagerPage", () => {
     };
 
     setSessionFixtures(sessions, messages);
+  });
+
+  it("surfaces a relative Pi sessionDir instead of presenting an empty scan as authoritative", async () => {
+    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
+      status: "requires_project_context",
+      configuredPath: ".pi/sessions",
+    });
+
+    renderPage("pi");
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(".pi/sessions");
+    expect(discovery).toHaveBeenCalledTimes(1);
+    discovery.mockRestore();
   });
 
   it("deletes the selected session and selects the next visible session", async () => {

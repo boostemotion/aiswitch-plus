@@ -23,7 +23,8 @@ interface AccountCardProps {
     id: string;
     login: string;
     avatar_url: string | null;
-    requires_reauth: boolean;
+    reauth_required?: boolean;
+    requires_reauth?: boolean;
   };
   isCurrent: boolean;
   isBusy: boolean;
@@ -68,7 +69,7 @@ function AccountCard({
   refetchQuota,
 }: AccountCardProps) {
   const { t } = useTranslation();
-  const unavailable = account.requires_reauth;
+  const unavailable = Boolean(account.requires_reauth || account.reauth_required);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Enter" && event.key !== " ") return;

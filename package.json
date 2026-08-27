@@ -1,6 +1,6 @@
 {
   "name": "ai-switch",
-  "version": "3.19.2",
+  "version": "3.20.0",
   "description": "AIswitch+ desktop assistant for AI coding CLIs",
   "type": "module",
   "scripts": {
