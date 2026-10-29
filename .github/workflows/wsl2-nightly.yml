@@ -1,12 +1,8 @@
 name: WSL2 Nightly
 
-# The full backend suite takes 50+ minutes on a \\wsl.localhost 9P filesystem,
-# so it runs nightly instead of per PR. The per-PR gate in ci.yml only runs the
-# atomic-write contract test against the same WSL2-backed environment.
-on:
-  schedule:
-    - cron: "23 18 * * *" # 02:23 Beijing time
-  workflow_dispatch:
+# Manual-only diagnostic workflow for maintainers who need to validate
+# Windows-to-WSL2 filesystem behavior. It has no scheduled trigger.
+on: workflow_dispatch
 
 jobs:
   backend-windows-wsl2-full:
