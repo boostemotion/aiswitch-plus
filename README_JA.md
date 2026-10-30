@@ -1,3 +1,13 @@
+# AIswitch+ v4 (4.0.21)
+
+CC Switch の新版をベースに、データ移行・履歴 ZIP 入出力・セッションごみ箱・YOLO・完了通知・プラグイン管理を追加しています。Stack と MiniMax Code は上流実装を継承します。
+
+[機能と制限（中文）](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows ビルド（中文）](docs/maintenance/windows-build-zh.md) · [AIswitch+ リリース](https://github.com/boostemotion/aiswitch-plus/releases)
+
+> 以下は上流 CC Switch の説明です。公式サイト・スポンサー・ダウンロード・パッケージ管理コマンドは上流製品に属します。
+
+---
+
 <div align="center">
 
 # CC Switch

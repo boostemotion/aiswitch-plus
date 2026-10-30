@@ -1,3 +1,13 @@
+# AIswitch+ v4（4.0.21）
+
+本仓库在 CC Switch 官方新版底座上保留目录迁移、历史导入导出、废纸篓、YOLO、完成通知和插件管理。官方聚合与 MiniMax Code 等功能沿用上游。
+
+[特色清单与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [验证记录](docs/maintenance/upstream-rebuild-zh.md) · [Windows 构建](docs/maintenance/windows-build-zh.md) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)
+
+> 以下保留上游通用说明；上游官网、赞助、安装链接和包管理器命令属于 CC Switch，不代表 AIswitch+ 安装包。新增功能以特色清单为准。
+
+---
+
 <div align="center">
 
 # CC Switch

@@ -1,3 +1,5 @@
+> **AIswitch+ v4.0.21**：本手册通用章节继承上游；[六项增强、入口与限制](../../AISWITCH_PLUS_FEATURES_ZH.md)以本产品清单为准。安装包使用[本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)，上游包管理器命令安装的是 CC Switch。
+
 # CC Switch 用户手册
 
 > Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes / Pi / MiniMax Code 全方位辅助工具

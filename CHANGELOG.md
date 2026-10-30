@@ -1,3 +1,15 @@
+# AIswitch+ v4 integration — 2026-10-30
+
+Version: `4.0.21`; upstream baseline: `ddcb1117`. This section records fork changes; dated entries below retain upstream release history.
+
+- Restore managed data directories/Junctions, Codex history ZIP transfer and visibility repair, session trash, Claude/Codex YOLO and completion notifications, plugin management, and tool update logs.
+- Retain the upstream UI, provider presets, MiniMax Code, Stack, account center and extension features; product updates open AIswitch+ release pages only.
+- Redesign the trash dialog with separate header/list/footer, timestamps and selection counts. Close after all entries are permanently deleted; retain failures for retry.
+- Clarify migration boundaries and the remaining Codex Desktop stale-index limitation. Windows Antigravity accounts and the legacy encrypted account-file catalog remain unported.
+- Validate frontend types, three trash component tests, four Rust trash tests, and Windows x64 NSIS/MSI packaging. See [feature inventory](docs/AISWITCH_PLUS_FEATURES_ZH.md) and [build record](docs/maintenance/windows-build-zh.md).
+
+---
+
 # Changelog
 
 All notable changes to CC Switch will be documented in this file.

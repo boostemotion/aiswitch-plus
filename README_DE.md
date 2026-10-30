@@ -1,3 +1,13 @@
+# AIswitch+ v4 (4.0.21)
+
+Dieser Fork basiert auf der aktuellen CC-Switch-Oberfläche und ergänzt Datenmigration, ZIP-Verlaufstransfer, Sitzungspapierkorb, YOLO, Abschlussmeldungen und Plugin-Verwaltung. Stack und MiniMax Code übernehmen die Upstream-Implementierung.
+
+[Funktionsumfang und Grenzen (Chinesisch)](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows-Build (Chinesisch)](docs/maintenance/windows-build-zh.md) · [AIswitch+-Releases](https://github.com/boostemotion/aiswitch-plus/releases)
+
+> Die folgenden Website-, Sponsor-, Download- und Paketmanager-Angaben gehören zum Upstream-Produkt CC Switch.
+
+---
+
 <div align="center">
 
 # CC Switch

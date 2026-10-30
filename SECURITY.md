@@ -1,3 +1,11 @@
+# AIswitch+ v4 security scope
+
+The policy below is inherited from upstream. Statements explicitly verified against v3.18.0 are historical evidence, not a new complete v4 audit. Fork-specific review also covers history ZIP import/export, trash manifests and restore paths, Windows Junction migration, CLI plugin operations and diagnostic-log redaction. See the [feature boundaries](docs/AISWITCH_PLUS_FEATURES_ZH.md).
+
+以下策略继承上游，标注 v3.18.0 的核验属于历史记录，不代表本次完成 v4 全面安全审计。仅维护当前 v4 开发线；旧分支不承诺补丁回移。请先检查本产品仓库是否提供私密漏洞报告渠道；若未启用，不要把凭据或可直接利用的细节提交公开 Issue，可公开请求维护者提供私密渠道。上游维护者不负责本分支特有改动。
+
+---
+
 # Security Policy / 安全策略
 
 ## Supported Versions / 支持的版本
@@ -8,8 +16,8 @@ Only the latest release of CC Switch receives security updates.
 
 | Version / 版本 | Supported / 是否支持 |
 |----------------|---------------------|
-| Latest 3.x     | ✅ Yes / 是          |
-| < 3.0          | ❌ No / 否           |
+| Latest 4.x     | ✅ Yes / 是          |
+| Legacy 3.x          | ❌ No / 否           |
 
 ## Threat Model / 威胁模型
 
@@ -104,9 +112,9 @@ Inputs that genuinely cross a trust boundary:
 
 **请不要通过公开的 GitHub Issue 报告安全漏洞。**
 
-Instead, please report them through [GitHub Security Advisories](https://github.com/farion1231/cc-switch/security/advisories/new).
+Instead, please report them through [GitHub Security Advisories](https://github.com/boostemotion/aiswitch-plus/security/advisories/new).
 
-请通过 [GitHub 安全公告](https://github.com/farion1231/cc-switch/security/advisories/new) 进行报告。
+请通过 [GitHub 安全公告](https://github.com/boostemotion/aiswitch-plus/security/advisories/new) 进行报告。
 
 When reporting, please include:
 
@@ -155,6 +163,6 @@ Severity is scored with CVSS (v3.1 or v4.0), and the vector will reflect any req
 
 ## Security Updates / 安全更新
 
-Security fixes are released as patch versions and announced via [GitHub Releases](https://github.com/farion1231/cc-switch/releases). We recommend always updating to the latest version.
+Security fixes are released as patch versions and announced via [GitHub Releases](https://github.com/boostemotion/aiswitch-plus/releases). We recommend always updating to the latest version.
 
-安全修复通过补丁版本发布，并通过 [GitHub Releases](https://github.com/farion1231/cc-switch/releases) 通知。建议始终更新到最新版本。
+安全修复通过补丁版本发布，并通过 [GitHub Releases](https://github.com/boostemotion/aiswitch-plus/releases) 通知。建议始终更新到最新版本。

@@ -1,3 +1,13 @@
+# Contributing to AIswitch+ v4
+
+This fork tracks the upstream CC Switch UI and keeps AIswitch+ enhancements in separate modules. Report fork issues and submit changes to [boostemotion/aiswitch-plus](https://github.com/boostemotion/aiswitch-plus); `codex/v4-upstream-rebuild` is the current v4 development branch. The old branches are historical references.
+
+Read the [feature inventory](docs/AISWITCH_PLUS_FEATURES_ZH.md), [parity audit](docs/maintenance/feature-parity-audit-zh.md), and [Windows build guide](docs/maintenance/windows-build-zh.md) before changing integration points. Preserve user data, credentials and Junction boundaries. Test filesystem operations with isolated fixtures. Building a package does not validate real account login, OS notifications or in-place installation.
+
+以下上游贡献说明作为通用开发参考；AIswitch+ 特有问题和改动请提交至本产品仓库。Windows 自定义 Build Tools 需先加载 `vcvars64.bat`，参见构建说明。
+
+---
+
 # Contributing to CC Switch
 
 > [中文版本](#贡献指南)

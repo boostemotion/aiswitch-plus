@@ -1,3 +1,21 @@
+# AIswitch+ v4
+
+当前版本 **4.0.21**，以官方 CC Switch 提交 `ddcb1117` 为底座，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
+
+保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件管理**。另保留工具安装/更新日志、AIswitch+ 品牌及产品发布页更新保护。Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
+
+- [特色功能、入口与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md)
+- [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
+- [上游基线与验证记录](docs/maintenance/upstream-rebuild-zh.md)
+- [Windows 构建说明与 MSVC 环境](docs/maintenance/windows-build-zh.md)
+- [本产品源码](https://github.com/boostemotion/aiswitch-plus) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases) · [上游项目](https://github.com/farion1231/cc-switch)
+
+本轮 Windows x64 NSIS/MSI 测试包已构建；源码推送不等于发布安装包。应用只检查本产品发布页，不在应用内自动下载安装。目录迁移是数据迁移，程序安装位置另行管理；Codex 废纸篓不会完整清理 Desktop 索引，详见特色清单。
+
+以下为保留的 **上游通用说明**，其中官网、赞助、下载、包管理器命令及版本历史属于 CC Switch；它们不代表 AIswitch+ 的发行渠道。AIswitch+ 问题请提交到本产品仓库。
+
+---
+
 <div align="center">
 
 # CC Switch

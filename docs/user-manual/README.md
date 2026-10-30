@@ -12,9 +12,12 @@
 
 ## Version / 版本 / バージョン
 
-- Documentation version: v3.16.0
-- Last updated: 2026-05-29
-- Compatible with CC Switch v3.16.0+
+- Fork documentation: AIswitch+ v4.0.21, upstream baseline `ddcb1117`
+- Fork notes updated: 2026-10-30
+- General chapters retain upstream documentation; historical examples may refer to older releases.
+- [AIswitch+ feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_ZH.md)
+- [Windows build instructions (中文)](../maintenance/windows-build-zh.md)
+- [AIswitch+ releases](https://github.com/boostemotion/aiswitch-plus/releases)
 
 ## Links
 

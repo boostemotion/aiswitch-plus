@@ -1,3 +1,5 @@
+> **AIswitch+ v4.0.21:** General chapters are inherited from upstream. See the [fork feature inventory (中文)](../../AISWITCH_PLUS_FEATURES_ZH.md) for enhancements and limitations, and [fork releases](https://github.com/boostemotion/aiswitch-plus/releases) for packages. Upstream package-manager commands install CC Switch.
+
 # CC Switch User Manual
 
 > All-in-One Assistant for Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes / Pi / MiniMax Code

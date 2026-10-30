@@ -1,3 +1,11 @@
+# 文档状态：上游早期会话管理 PRD
+
+以下保留最初 v1 需求作为设计历史，不作为 AIswitch+ v4 当前功能清单；其中“仅 macOS”等范围已经过时。当前会话阅读器沿用上游多工具实现，AIswitch+ 增加文件会话废纸篓和 Codex ZIP 导入导出。
+
+当前使用方式、删除范围与 Codex Desktop 索引限制见[会话手册](docs/user-manual/zh/3-extensions/3.4-sessions.md)和[特色清单](docs/AISWITCH_PLUS_FEATURES_ZH.md)。
+
+---
+
 # 会话管理（Session Manager）需求文档（PRD / Markdown）
 
 > 目标：对 **Codex / Claude Code** 的本地会话记录进行可视化管理，并提供“一键复制 / 一键终端恢复”能力。
