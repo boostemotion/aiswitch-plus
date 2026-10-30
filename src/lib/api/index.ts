@@ -31,3 +31,11 @@ export type {
   ManagedAuthStatus,
   ManagedAuthDeviceCodeResponse,
 } from "./auth";
+
+export * from "./enhance";
+export * from "./cliMonitor";
+export * from "./plugins";
+export type {
+  CodexHistoryImportPreview,
+  CodexHistoryImportPreviewSession,
+} from "./settings";

@@ -1,7 +1,7 @@
 {
-  "name": "cc-switch",
+  "name": "ai-switch",
   "version": "4.0.21",
-  "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI",
+  "description": "AIswitch+ desktop assistant for AI coding CLIs",
   "type": "module",
   "scripts": {
     "dev": "pnpm tauri dev",

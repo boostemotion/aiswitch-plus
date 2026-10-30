@@ -82,3 +82,17 @@ pub use s3_sync::*;
 pub use usage::*;
 pub use webdav_sync::*;
 pub use workspace::*;
+
+mod enhance;
+pub use enhance::*;
+mod cli_monitor;
+pub use cli_monitor::*;
+mod managed_home;
+pub use managed_home::*;
+mod history_transfer;
+pub use history_transfer::*;
+mod plugin_market;
+pub use plugin_market::*;
+
+mod tool_diagnostics;
+pub use tool_diagnostics::*;

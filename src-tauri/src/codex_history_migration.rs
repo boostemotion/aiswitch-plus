@@ -3059,3 +3059,186 @@ model_provider = "aihubmix"
         assert!(!codex_config_selects_provider("not = [valid", id));
     }
 }
+
+pub(crate) fn lock_codex_history_operation() -> std::sync::MutexGuard<'static, ()> {
+    lock_codex_official_history_op()
+}
+
+const VISIBILITY_REPAIR_MIGRATION_NAME: &str = "codex-session-visibility-repair-v1";
+
+#[derive(Debug, Clone, Default)]
+pub struct CodexSessionVisibilityRepairOutcome {
+    pub target_provider_id: String,
+    pub repaired_jsonl_files: usize,
+    pub repaired_state_rows: usize,
+    pub backup_dir: Option<PathBuf>,
+}
+
+pub fn repair_codex_session_visibility() -> Result<CodexSessionVisibilityRepairOutcome, AppError> {
+    let _op_guard = lock_codex_history_operation();
+    let codex_dir = get_codex_config_dir();
+    let config_text = read_codex_config_text().unwrap_or_default();
+    let backup_root = migration_backup_root(VISIBILITY_REPAIR_MIGRATION_NAME);
+    repair_codex_session_visibility_inner(&codex_dir, &config_text, &backup_root)
+}
+
+fn repair_codex_session_visibility_inner(
+    codex_dir: &Path,
+    config_text: &str,
+    backup_root: &Path,
+) -> Result<CodexSessionVisibilityRepairOutcome, AppError> {
+    let target_provider_id = current_codex_model_provider_id(config_text)?;
+    let repaired_jsonl_files =
+        repair_codex_jsonl_visibility(codex_dir, &target_provider_id, backup_root)?;
+    let repaired_state_rows =
+        repair_codex_state_db_visibility(codex_dir, config_text, &target_provider_id, backup_root)?;
+
+    let backup_dir = if repaired_jsonl_files > 0 || repaired_state_rows > 0 {
+        write_backup_generation_meta(backup_root, &canonical_dir_string(codex_dir))?;
+        Some(backup_root.to_path_buf())
+    } else {
+        None
+    };
+
+    Ok(CodexSessionVisibilityRepairOutcome {
+        target_provider_id,
+        repaired_jsonl_files,
+        repaired_state_rows,
+        backup_dir,
+    })
+}
+
+pub(crate) fn current_codex_model_provider_id(config_text: &str) -> Result<String, AppError> {
+    let config_text = config_text.trim();
+    if config_text.is_empty() {
+        return Ok(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID.to_string());
+    }
+    let doc = config_text.parse::<DocumentMut>().map_err(|error| {
+        AppError::Message(format!("Failed to parse Codex config.toml: {error}"))
+    })?;
+    let provider_id = doc
+        .get("model_provider")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID);
+    if provider_id.len() > 200 || provider_id.chars().any(char::is_control) {
+        return Err(AppError::Message(
+            "Current Codex model provider ID is invalid".to_string(),
+        ));
+    }
+    Ok(provider_id.to_string())
+}
+
+fn repair_codex_jsonl_visibility(
+    codex_dir: &Path,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    let mut files = Vec::new();
+    collect_jsonl_files(&codex_dir.join("sessions"), &mut files, 0, 8);
+    collect_jsonl_files(&codex_dir.join("archived_sessions"), &mut files, 0, 4);
+
+    let mut repaired = 0;
+    for file_path in files {
+        if rewrite_codex_session_file_lines(&file_path, codex_dir, backup_root, |line| {
+            rewrite_codex_session_meta_line_for_visibility_repair(line, target_provider_id)
+        })? {
+            repaired += 1;
+        }
+    }
+    Ok(repaired)
+}
+
+fn rewrite_codex_session_meta_line_for_visibility_repair(
+    line: &str,
+    target_provider_id: &str,
+) -> Option<String> {
+    if !line.contains("\"session_meta\"") {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(line).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some("session_meta") {
+        return None;
+    }
+    let payload = value.get_mut("payload")?.as_object_mut()?;
+    let current_provider_id = payload
+        .get("model_provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID);
+    if current_provider_id == target_provider_id {
+        return None;
+    }
+    payload.insert(
+        "model_provider".to_string(),
+        Value::String(target_provider_id.to_string()),
+    );
+    serde_json::to_string(&value).ok()
+}
+
+fn repair_codex_state_db_visibility(
+    codex_dir: &Path,
+    config_text: &str,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    let mut repaired = 0;
+    for db_path in codex_state_db_paths(codex_dir, config_text) {
+        repaired += repair_codex_state_db_visibility_for_path(
+            &db_path,
+            codex_dir,
+            target_provider_id,
+            backup_root,
+        )?;
+    }
+    Ok(repaired)
+}
+
+fn repair_codex_state_db_visibility_for_path(
+    db_path: &Path,
+    codex_dir: &Path,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let mut conn = Connection::open(db_path)
+        .map_err(|e| AppError::Database(format!("Failed to open Codex state DB: {e}")))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| AppError::Database(format!("Failed to set Codex state DB timeout: {e}")))?;
+
+    if !Database::table_exists(&conn, "threads")?
+        || !Database::has_column(&conn, "threads", "model_provider")?
+    {
+        return Ok(0);
+    }
+
+    let changed_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM threads WHERE COALESCE(NULLIF(model_provider, ''), 'openai') <> ?1",
+            [target_provider_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| AppError::Database(format!("Failed to inspect Codex session visibility: {e}")))?;
+    if changed_rows == 0 {
+        return Ok(0);
+    }
+
+    backup_codex_state_db(db_path, codex_dir, backup_root, &conn)?;
+    let transaction = conn
+        .transaction()
+        .map_err(|e| AppError::Database(format!("Failed to begin Codex visibility repair: {e}")))?;
+    let repaired = transaction
+        .execute(
+            "UPDATE threads SET model_provider = ?1 WHERE COALESCE(NULLIF(model_provider, ''), 'openai') <> ?1",
+            [target_provider_id],
+        )
+        .map_err(|e| AppError::Database(format!("Failed to repair Codex session visibility: {e}")))?;
+    transaction.commit().map_err(|e| {
+        AppError::Database(format!("Failed to commit Codex visibility repair: {e}"))
+    })?;
+    Ok(repaired)
+}

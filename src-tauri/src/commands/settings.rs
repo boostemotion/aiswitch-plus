@@ -1,19 +1,21 @@
 #![allow(non_snake_case)]
 
-use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::UpdaterExt;
-
-/// 应用更新下载进度（通过 `update-download-progress` 事件发给前端）。
-#[derive(Clone, serde::Serialize)]
-struct UpdateDownloadProgress {
-    downloaded: u64,
-    total: Option<u64>,
-}
+use tauri::AppHandle;
 
 fn merge_settings_for_save(
     mut incoming: crate::settings::AppSettings,
     existing: &crate::settings::AppSettings,
 ) -> crate::settings::AppSettings {
+    incoming.cli_monitor_enabled = existing.cli_monitor_enabled;
+    incoming.claude_home_dir = existing.claude_home_dir.clone();
+    incoming.codex_home_dir = existing.codex_home_dir.clone();
+    incoming.grok_home_dir = existing.grok_home_dir.clone();
+    incoming.opencode_home_dir = existing.opencode_home_dir.clone();
+    incoming.agy_home_dir = existing.agy_home_dir.clone();
+    incoming.pi_home_dir = existing.pi_home_dir.clone();
+    incoming.mcode_home_dir = existing.mcode_home_dir.clone();
+    incoming.kimi_home_dir = existing.kimi_home_dir.clone();
+    incoming.dsh_home_dir = existing.dsh_home_dir.clone();
     match (&mut incoming.webdav_sync, &existing.webdav_sync) {
         // incoming 没有 webdav → 保留现有
         (None, _) => {
@@ -277,81 +279,7 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
 /// 这里把退出清理、安装和重启串在同一个后端流程中，避免依赖旧前端继续执行。
 #[tauri::command]
 pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> {
-    let builder = app.updater_builder();
-    // Windows 上 updater 以 `msiexec /passive /promptrestart` 安装 MSI。passive 没有模态框、
-    // 未指定重启选项时，安装目录里有文件被占用，Windows Installer 会不经确认直接重启系统
-    // （#8534）。`/promptrestart` 只对应 REBOOTPROMPT，挡不住这一点，因此显式追加
-    // REBOOT=ReallySuppress（即 `/norestart`）。旧版本的 updater 不带这个参数，
-    // 由 MSI 模板自身的 REBOOT 属性兜底。
-    #[cfg(target_os = "windows")]
-    let builder = builder.installer_arg("REBOOT=ReallySuppress");
-    let updater = builder
-        .build()
-        .map_err(|e| format!("初始化更新器失败: {e}"))?;
-
-    let Some(update) = updater
-        .check()
-        .await
-        .map_err(|e| format!("检查更新失败: {e}"))?
-    else {
-        return Ok(false);
-    };
-
-    log::info!("开始下载应用更新: {}", update.version);
-    let progress_handle = app.clone();
-    let mut downloaded: u64 = 0;
-    let bytes = update
-        .download(
-            move |chunk_len, content_len| {
-                downloaded = downloaded.saturating_add(chunk_len as u64);
-                let _ = progress_handle.emit(
-                    "update-download-progress",
-                    UpdateDownloadProgress {
-                        downloaded,
-                        total: content_len,
-                    },
-                );
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| format!("下载更新失败: {e}"))?;
-
-    log::info!("开始安装应用更新: {}", update.version);
-
-    #[cfg(target_os = "windows")]
-    {
-        // Windows updater 会在 install() 内启动安装器并直接退出当前进程
-        // （插件内部 std::process::exit(0)，绕过 TrayIcon::drop、不发
-        // NIM_DELETE，会残留死图标——与托盘"退出"路径相同的问题）。
-        // 因此清理只能放在 install 前执行，且必须显式移除托盘图标。
-        crate::save_window_state_before_exit(&app);
-        crate::cleanup_before_exit(&app).await;
-        crate::remove_tray_icon_before_exit(&app);
-        crate::destroy_single_instance_lock(&app);
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        update.install(bytes).map_err(|e| {
-            format!(
-                "Windows 更新安装失败: {e}。已执行退出前清理，代理或 Live 接管可能已暂停；请重启应用或重新开启代理后再试。"
-            )
-        })?;
-        Ok(true)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        // macOS/Linux install() 会返回；先安装，避免安装失败时误停代理/撤回接管。
-        update
-            .install(bytes)
-            .map_err(|e| format!("安装更新失败: {e}"))?;
-
-        crate::save_window_state_before_exit(&app);
-        crate::cleanup_before_exit(&app).await;
-
-        log::info!("应用更新安装完成，正在重启应用");
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        crate::restart_process(&app);
-    }
+    super::check_for_updates(app).await
 }
 
 /// 检查是否有可用的应用更新，返回可用的新版本号（无更新时返回 None）。
@@ -361,15 +289,27 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 /// 升级无法解决，而不是让其反复尝试。
 #[tauri::command]
 pub async fn check_app_update_available(app: AppHandle) -> Result<Option<String>, String> {
-    let updater = app
-        .updater_builder()
+    let release: serde_json::Value = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent("AIswitch+")
         .build()
-        .map_err(|e| format!("初始化更新器失败: {e}"))?;
-    let update = updater
-        .check()
+        .map_err(|e| e.to_string())?
+        .get("https://api.github.com/repos/boostemotion/aiswitch-plus/releases/latest")
+        .send()
         .await
-        .map_err(|e| format!("检查更新失败: {e}"))?;
-    Ok(update.map(|u| u.version))
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let tag = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .ok_or("Missing release version")?;
+    let available =
+        semver::Version::parse(tag.trim_start_matches('v')).map_err(|e| e.to_string())?;
+    Ok((available > app.package_info().version).then(|| available.to_string()))
 }
 
 /// 获取 app_config_dir 覆盖配置 (从 Store)
@@ -408,6 +348,30 @@ mod tests {
         CodexThirdPartyHistoryProviderBucketMigration, LocalMigrations, S3SyncSettings,
         WebDavSyncSettings,
     };
+
+    #[test]
+    fn general_saves_preserve_managed_directories_and_monitor_preferences() {
+        let existing = AppSettings {
+            cli_monitor_enabled: true,
+            codex_home_dir: Some("D:/AI/codex".into()),
+            claude_home_dir: Some("D:/AI/claude".into()),
+            agy_home_dir: Some("D:/AI/agy".into()),
+            pi_home_dir: Some("D:/AI/pi".into()),
+            mcode_home_dir: Some("D:/AI/minimax".into()),
+            kimi_home_dir: Some("D:/AI/kimi".into()),
+            dsh_home_dir: Some("D:/AI/deepseek".into()),
+            ..AppSettings::default()
+        };
+        let merged = merge_settings_for_save(AppSettings::default(), &existing);
+        assert!(merged.cli_monitor_enabled);
+        assert_eq!(merged.codex_home_dir, existing.codex_home_dir);
+        assert_eq!(merged.claude_home_dir, existing.claude_home_dir);
+        assert_eq!(merged.agy_home_dir, existing.agy_home_dir);
+        assert_eq!(merged.pi_home_dir, existing.pi_home_dir);
+        assert_eq!(merged.mcode_home_dir, existing.mcode_home_dir);
+        assert_eq!(merged.kimi_home_dir, existing.kimi_home_dir);
+        assert_eq!(merged.dsh_home_dir, existing.dsh_home_dir);
+    }
 
     #[test]
     fn save_settings_should_keep_the_existing_lightweight_mode() {

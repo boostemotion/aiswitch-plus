@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+use super::tool_diagnostics::{append_tool_update_log, ToolUpdateLogEntry};
 
 use crate::app_config::AppType;
 use crate::init_status::{InitErrorPayload, SkillsMigrationPayload};
@@ -79,7 +80,7 @@ pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
     handle
         .opener()
         .open_url(
-            "https://github.com/farion1231/cc-switch/releases/latest",
+            "https://github.com/boostemotion/aiswitch-plus/releases/latest",
             None::<String>,
         )
         .map_err(|e| format!("打开更新页面失败: {e}"))?;
@@ -111,8 +112,8 @@ pub async fn open_portable_update_download(
     handle: AppHandle,
     version: String,
 ) -> Result<bool, String> {
-    let url = portable_zip_url(&version, cfg!(target_arch = "aarch64"))
-        .unwrap_or_else(|| "https://github.com/farion1231/cc-switch/releases/latest".to_string());
+    let _ = version;
+    let url = "https://github.com/boostemotion/aiswitch-plus/releases/latest";
     handle
         .opener()
         .open_url(url, None::<String>)
@@ -376,7 +377,7 @@ pub async fn run_tool_lifecycle_action(
         .run(requested, move |tools| {
             let command_line =
                 build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?;
-            run_tool_lifecycle_silently(&command_line, label)
+            run_tool_lifecycle_silently(&command_line, label, tools)
         })
         .await
 }
@@ -386,7 +387,11 @@ pub async fn run_tool_lifecycle_action(
 /// 后者仍保留给 provider 切换等需要交互式终端的场景）。
 /// 失败时回传 stderr/stdout 末尾若干行，供前端 toast 提示。
 #[cfg(not(target_os = "windows"))]
-fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), String> {
+fn run_tool_lifecycle_silently(
+    command_line: &str,
+    label: &str,
+    tools: &[&str],
+) -> Result<(), String> {
     use std::process::Command;
     // command_line 是 bash 风格脚本（含 `set -e` 与多行命令）；强制用 bash 执行，
     // 避免用户默认 shell 为 fish/zsh 时 `set -e` 等语义不一致。
@@ -399,14 +404,18 @@ fn run_tool_lifecycle_silently(command_line: &str, _label: &str) -> Result<(), S
         let inherited = std::env::var("PATH").unwrap_or_default();
         cmd.env("PATH", merge_path_segments(&login_path, &inherited));
     }
-    let output = cmd.output().map_err(|e| format!("启动安装进程失败: {e}"))?;
-    finish_lifecycle_output(&output)
+    let output = cmd.output();
+    record_tool_lifecycle_output(command_line, label, tools, output)
 }
 
 /// Windows 静默执行：command_line 是 .bat 内容（chcp 65001 + @echo off + call/wsl 行，CRLF 分隔），
 /// 写临时 .bat 后用 `cmd /C` 执行，`CREATE_NO_WINDOW` 抑制 console 窗口。
 #[cfg(target_os = "windows")]
-fn run_tool_lifecycle_silently(command_line: &str, label: &str) -> Result<(), String> {
+fn run_tool_lifecycle_silently(
+    command_line: &str,
+    label: &str,
+    tools: &[&str],
+) -> Result<(), String> {
     // 每次调用使用独立目录，避免同进程并发升级时覆盖或删除另一工具的脚本。
     let script_dir = tempfile::Builder::new()
         .prefix("cc_switch_lifecycle_")
@@ -417,7 +426,7 @@ fn run_tool_lifecycle_silently(command_line: &str, label: &str) -> Result<(), St
 
     let output = windows_lifecycle_command(&bat_file, &effective_path_string()).output();
 
-    finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
+    record_tool_lifecycle_output(command_line, label, tools, output)
 }
 
 #[cfg(target_os = "windows")]
@@ -6769,7 +6778,7 @@ mod tests {
                 scope.spawn(move || {
                     let command = format!("@echo off\r\n>\"{}\" echo %~f0\r\n", output.display());
                     barrier.wait();
-                    run_tool_lifecycle_silently(&command, "tool_update").unwrap();
+                    run_tool_lifecycle_silently(&command, "tool_update", &["claude"]).unwrap();
                 });
             }
         });
@@ -11244,5 +11253,36 @@ mod tests {
         let (unc_command, unc_env) = build_windows_cwd_command_str(r"\\server\共享\repo");
         assert!(unc_command.starts_with("pushd \"%CC_SWITCH_INTERNAL_CWD%\" || exit /b 1\r\n"));
         assert_eq!(unc_env.as_deref(), Some(r"\\server\共享\repo"));
+    }
+}
+
+fn record_tool_lifecycle_output(
+    command: &str,
+    action: &str,
+    tools: &[&str],
+    result: std::io::Result<std::process::Output>,
+) -> Result<(), String> {
+    match result {
+        Ok(output) => {
+            append_tool_update_log(ToolUpdateLogEntry::from_process(
+                tools,
+                action,
+                command,
+                Some(&output),
+                None,
+            ));
+            finish_lifecycle_output(&output)
+        }
+        Err(error) => {
+            let message = format!("启动安装进程失败: {error}");
+            append_tool_update_log(ToolUpdateLogEntry::from_process(
+                tools,
+                action,
+                command,
+                None,
+                Some(&message),
+            ));
+            Err(message)
+        }
     }
 }

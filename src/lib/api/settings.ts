@@ -30,7 +30,83 @@ export interface WebDavSyncResult {
   status: string;
 }
 
+export interface CodexSessionVisibilityRepairResult {
+  targetProviderId: string;
+  repairedJsonlFiles: number;
+  repairedStateRows: number;
+  backupDir?: string;
+}
+
+export interface CodexHistoryExportResult {
+  exportedSessionCount: number;
+  skippedSessionFileCount: number;
+  exportPath: string;
+}
+
+export interface CodexHistoryImportResult {
+  importedSessionCount: number;
+  skippedSessionCount: number;
+  backupDir?: string;
+  targetProviderId: string;
+  metadataRebuilt: boolean;
+  metadataRebuildError?: string;
+}
+
+export type CodexHistoryImportPreviewStatus =
+  | "ready"
+  | "duplicate"
+  | "conflict"
+  | "invalid";
+
+export interface CodexHistoryImportPreviewSession {
+  sessionId: string;
+  title?: string;
+  cwd?: string;
+  updatedAt?: number;
+  sizeBytes: number;
+  status: CodexHistoryImportPreviewStatus;
+}
+
+export interface CodexHistoryImportPreview {
+  exportedAt: string;
+  sessions: CodexHistoryImportPreviewSession[];
+  importableSessionCount: number;
+}
+
 export const settingsApi = {
+  async openZipFileDialog(): Promise<string | null> {
+    return await invoke("open_zip_file_dialog");
+  },
+
+  async saveZipFileDialog(defaultName: string): Promise<string | null> {
+    return await invoke("save_zip_file_dialog", { defaultName });
+  },
+
+  /** Repairs provider metadata for the currently selected Codex login mode. */
+  async repairCodexSessionVisibility(): Promise<CodexSessionVisibilityRepairResult> {
+    return await invoke("repair_codex_session_visibility");
+  },
+
+  async exportCodexHistory(
+    filePath: string,
+    sessionIds?: string[],
+  ): Promise<CodexHistoryExportResult> {
+    return await invoke("export_codex_history", { filePath, sessionIds });
+  },
+
+  async previewCodexHistoryImport(
+    filePath: string,
+  ): Promise<CodexHistoryImportPreview> {
+    return await invoke("preview_codex_history_import", { filePath });
+  },
+
+  async importCodexHistory(
+    filePath: string,
+    sessionIds?: string[],
+  ): Promise<CodexHistoryImportResult> {
+    return await invoke("import_codex_history", { filePath, sessionIds });
+  },
+
   async get(): Promise<Settings> {
     return await invoke("get_settings");
   },

@@ -32,6 +32,7 @@ export type SettingsSection =
   | "routing"
   | "network"
   | "data"
+  | "enhance"
   | "about";
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
@@ -40,6 +41,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "routing",
   "network",
   "data",
+  "enhance",
   "about",
 ];
 
@@ -130,6 +132,7 @@ export function normalizeSettingsSection(
     case "advanced":
     case "data":
       return "data";
+    case "enhance":
     case "appConfig":
     case "network":
     case "about":

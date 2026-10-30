@@ -1,14 +1,18 @@
 mod agy_config;
+mod agy_home;
 #[cfg(all(test, unix))]
 mod agy_smoke_tests;
 mod app_config;
 mod app_store;
 mod auto_launch;
 mod claude_desktop_config;
+mod claude_home;
 mod claude_mcp;
 mod claude_plugin;
 mod codex_config;
 mod codex_history_migration;
+mod codex_history_transfer;
+mod codex_home;
 mod codex_rollout_file;
 mod codex_state_db;
 mod commands;
@@ -29,6 +33,7 @@ mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
 pub mod live;
+mod managed_home;
 mod mcode_config;
 mod mcp;
 pub mod mode;
@@ -521,6 +526,7 @@ pub fn run() {
                 .with_denylist(&[tray_panel::PANEL_LABEL])
                 .build(),
         )
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -566,7 +572,7 @@ pub fn run() {
 
                 // 用户配置存在数据库中，数据库尚未打开时使用保守的 Info 级别。
                 log::set_max_level(log::LevelFilter::Info);
-                log::info!("=== CC Switch v{} started ===", env!("CARGO_PKG_VERSION"));
+                log::info!("=== AIswitch+ v{} started ===", env!("CARGO_PKG_VERSION"));
             }
 
             #[cfg(unix)]
@@ -579,22 +585,13 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             set_windows_app_user_model_id(app.handle());
 
-            // 注册 Updater 插件（桌面端）；放在 logger 之后，确保失败可诊断。
-            #[cfg(desktop)]
-            {
-                if let Err(e) = app
-                    .handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())
-                {
-                    // 若配置不完整（如缺少 pubkey），跳过 Updater 而不中断应用
-                    log::warn!("初始化 Updater 插件失败，已跳过：{e}");
-                }
-            }
-
             // 注入 AppHandle 给 usage_events，让无 AppHandle 持有的写日志路径
             // 也能向前端推送 `usage-log-recorded`。
             // 放在日志系统初始化之后，确保 init 的日志能正常输出。
             usage_events::init(app.handle().clone());
+            if crate::settings::get_settings().cli_monitor_enabled {
+                services::cli_monitor::start(app.handle().clone());
+            }
 
             // 初始化数据库
             let app_config_dir = crate::config::get_app_config_dir();
@@ -799,7 +796,7 @@ pub fn run() {
             // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
             // 降级回旧版时，旧版的回填和整份写入仍靠这一行保住用户原来的 live 配置。
             //
-            // 捕获首次运行快照：所有全新装用户都会看到欢迎弹窗介绍 CC Switch 的工作方式。
+            // 捕获首次运行快照：所有全新装用户都会看到欢迎弹窗介绍 AIswitch+ 的工作方式。
             // 读失败时默认不弹，宁可漏弹也不要因为故障打扰用户。
             let first_run_already_confirmed = crate::settings::get_settings()
                 .first_run_notice_confirmed
@@ -1208,7 +1205,7 @@ pub fn run() {
             // Linux（AppIndicator）不派发点击事件，只能出原生菜单，菜单里有一项打开面板。
             let native_menu = tray_panel::uses_native_menu();
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ID)
-                .tooltip("CC Switch") // 鼠标悬停提示
+                .tooltip("AIswitch+") // 鼠标悬停提示
                 .on_tray_icon_event(tray::handle_tray_icon_event)
                 .on_menu_event(|app, event| {
                     tray::handle_tray_menu_event(app, &event.id.0);
@@ -1294,7 +1291,7 @@ pub fn run() {
                 std::thread::spawn(move || {
                     // 上次切换登录时崩溃、断电：先补完（配置操作在前面已补完，指针已落定）
                     crate::services::provider::claude_official::recover_login_switch(&db);
-                    // 默认目录的设置、MCP 可能在 CC Switch 没运行时改过
+                    // 默认目录的设置、MCP 可能在 AIswitch+ 没运行时改过
                     crate::services::claude_account::sync_all_shared(&data_dir)
                 });
             }
@@ -1505,6 +1502,46 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_tool_update_logs,
+            commands::clear_tool_update_logs,
+            commands::open_tool_update_log_folder,
+            commands::list_trashed_sessions,
+            commands::restore_trashed_sessions,
+            commands::delete_trashed_sessions,
+            commands::save_zip_file_dialog,
+            commands::enable_yolo_mode,
+            commands::enable_yolo_provider,
+            commands::get_yolo_status,
+            commands::get_cli_monitor_status,
+            commands::set_cli_monitor_enabled,
+            commands::send_cli_monitor_test_notification,
+            commands::export_codex_history,
+            commands::preview_codex_history_import,
+            commands::import_codex_history,
+            commands::repair_codex_session_visibility,
+            commands::get_claude_home_status,
+            commands::get_codex_home_status,
+            commands::get_grok_home_status,
+            commands::get_opencode_home_status,
+            commands::get_agy_home_status,
+            commands::prepare_claude_home,
+            commands::prepare_codex_home,
+            commands::prepare_grok_home,
+            commands::prepare_opencode_home,
+            commands::prepare_agy_home,
+            commands::get_additional_home_status,
+            commands::prepare_additional_home,
+            commands::list_plugin_marketplaces,
+            commands::add_plugin_marketplace,
+            commands::remove_plugin_marketplace,
+            commands::update_plugin_marketplaces,
+            commands::list_plugins,
+            commands::install_plugin,
+            commands::uninstall_plugin,
+            commands::set_plugin_enabled,
+            commands::get_plugin_storage_status,
+            commands::migrate_plugin_storage,
+
             commands::get_providers,
             commands::get_current_provider,
             commands::add_provider,
@@ -2031,7 +2068,7 @@ pub fn run() {
 /// 应用退出前的清理工作
 ///
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
-/// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
+/// 客户端不能一直指着代理：开机自启默认关闭，AIswitch+ 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
@@ -2192,7 +2229,7 @@ fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
         format!(
             "从旧版本迁移配置时发生错误：\n\n{error}\n\n\
             您的数据尚未丢失，旧配置文件仍然保留。\n\
-            建议回退到旧版本 CC Switch 以保护数据。\n\n\
+            建议回退到旧版本 AIswitch+ 以保护数据。\n\n\
             点击「重试」重新尝试迁移\n\
             点击「退出」关闭程序（可回退版本后重新打开）"
         )
@@ -2200,7 +2237,7 @@ fn show_migration_error_dialog(app: &tauri::AppHandle, error: &str) -> bool {
         format!(
             "An error occurred while migrating configuration:\n\n{error}\n\n\
             Your data is NOT lost - the old config file is still preserved.\n\
-            Consider rolling back to an older CC Switch version.\n\n\
+            Consider rolling back to an older AIswitch+ version.\n\n\
             Click 'Retry' to attempt migration again\n\
             Click 'Exit' to close the program"
         )
@@ -2265,7 +2302,7 @@ fn show_database_init_error_dialog(
             Common causes include: newer database version, corrupted file, permission issues, or low disk space.\n\n\
             Suggestions:\n\
             1) Back up the entire config directory (including cc-switch.db)\n\
-            2) If you see “database version is newer”, please upgrade CC Switch\n\
+            2) If you see “database version is newer”, please upgrade AIswitch+\n\
             3) If this happened right after upgrading, consider rolling back to export/backup then upgrade again\n\n\
             Click 'Retry' to attempt initialization again\n\
             Click 'Exit' to close the program",

@@ -419,6 +419,26 @@ pub struct AppSettings {
     /// 是否启用 Claude 插件联动
     #[serde(default)]
     pub enable_claude_plugin_integration: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grok_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcode_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_home_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsh_home_dir: Option<String>,
     /// 是否跳过 Claude Code 初次安装确认
     #[serde(default)]
     pub skip_claude_onboarding: bool,
@@ -652,6 +672,16 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             use_app_window_controls: false,
             enable_claude_plugin_integration: false,
+            cli_monitor_enabled: true,
+            claude_home_dir: None,
+            codex_home_dir: None,
+            grok_home_dir: None,
+            opencode_home_dir: None,
+            agy_home_dir: None,
+            pi_home_dir: None,
+            mcode_home_dir: None,
+            kimi_home_dir: None,
+            dsh_home_dir: None,
             skip_claude_onboarding: false,
             launch_on_startup: false,
             silent_startup: false,
@@ -1068,7 +1098,7 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     Ok(())
 }
 
-fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
+pub(crate) fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
 where
     F: FnOnce(&mut AppSettings),
 {
@@ -1567,6 +1597,20 @@ mod tests {
     use crate::app_config::AppType;
 
     #[test]
+    fn cli_monitor_defaults_on_without_overriding_an_explicit_preference() {
+        assert!(AppSettings::default().cli_monitor_enabled);
+        let missing: AppSettings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.cli_monitor_enabled);
+        for enabled in [false, true] {
+            let saved: AppSettings = serde_json::from_value(serde_json::json!({
+                "cliMonitorEnabled": enabled
+            }))
+            .unwrap();
+            assert_eq!(saved.cli_monitor_enabled, enabled);
+        }
+    }
+
+    #[test]
     fn codex_stack_classic_tools_default_on_and_ignore_the_old_off_key() {
         // v4.0.10–4.0.12 每次保存都写下默认关的旧键：不再读它，升级后按开。
         let old: AppSettings =
@@ -1845,4 +1889,74 @@ mod tests {
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "no temp or backup files left behind");
     }
+}
+
+pub fn get_codex_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .codex_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn get_claude_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .claude_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn set_claude_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.claude_home_dir = Some(path))
+}
+
+pub fn set_codex_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.codex_home_dir = Some(path))
+}
+
+pub fn get_grok_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .grok_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn set_grok_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.grok_home_dir = Some(path))
+}
+
+pub fn get_opencode_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .opencode_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn set_opencode_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.opencode_home_dir = Some(path))
+}
+
+pub fn get_agy_home_override_dir() -> Option<PathBuf> {
+    settings_store()
+        .read()
+        .ok()?
+        .agy_home_dir
+        .as_ref()
+        .map(|path| resolve_override_path(path))
+}
+
+pub fn set_agy_home_override_dir(path: &Path) -> Result<(), AppError> {
+    let path = path.to_string_lossy().to_string();
+    mutate_settings(|settings| settings.agy_home_dir = Some(path))
 }

@@ -263,6 +263,88 @@ mod tests {
         }
     }
 
+    async fn check_yolo_survives_provider_and_routing_changes(app: AppType) {
+        let _home = TempHome::new();
+        crate::settings::reload_settings().expect("reload isolated settings");
+        let db = Arc::new(Database::memory().expect("init db"));
+        let state = AppState::new(db.clone());
+        for id in ["a", "b"] {
+            let settings = match app {
+                AppType::Claude => json!({"env": {
+                    "ANTHROPIC_BASE_URL": format!("https://{id}.example"),
+                    "ANTHROPIC_AUTH_TOKEN": format!("test-{id}"),
+                    "ANTHROPIC_MODEL": "claude-sonnet-5"
+                }}),
+                AppType::Codex => json!({
+                    "auth": {"OPENAI_API_KEY": format!("test-{id}")},
+                    "config": format!("model_provider = \"custom\"\nmodel = \"test-model\"\n[model_providers.custom]\nname = \"{id}\"\nbase_url = \"https://{id}.example/v1\"\nwire_api = \"responses\"\n")
+                }),
+                _ => unreachable!(),
+            };
+            let mut provider = Provider::with_id(id.into(), id.into(), settings, None);
+            if app == AppType::Codex {
+                provider.meta = Some(ProviderMeta {
+                    api_format: Some("openai_responses".into()),
+                    ..Default::default()
+                });
+            }
+            db.save_provider(app.as_str(), &provider)
+                .expect("save provider");
+        }
+        ProviderService::switch(&state, app.clone(), "a").expect("initial switch");
+        crate::commands::enable_yolo_provider(app.as_str().to_string())
+            .await
+            .expect("enable YOLO through the enhancement command");
+        let assert_enabled = || {
+            if app == AppType::Claude {
+                let live: Value = read_json_file(&get_claude_settings_path()).unwrap();
+                assert_eq!(live["permissions"]["defaultMode"], "bypassPermissions");
+                assert!(live["permissions"]["allow"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("Bash")));
+            } else {
+                let text = crate::codex_config::read_codex_config_text().unwrap();
+                let live = text.parse::<toml_edit::DocumentMut>().unwrap();
+                assert_eq!(live["approval_policy"].as_str(), Some("never"));
+            }
+        };
+        assert_enabled();
+        ProviderService::switch(&state, app.clone(), "b").expect("direct provider switch");
+        assert_enabled();
+        db.update_proxy_config(ProxyConfig {
+            listen_port: 0,
+            ..Default::default()
+        })
+        .await
+        .expect("isolated proxy config");
+        crate::mode::controller::enter(&state, &app, false)
+            .await
+            .expect("enter routing");
+        assert_enabled();
+        crate::mode::controller::switch_route(&state, &app, "a")
+            .await
+            .expect("switch routed provider");
+        assert_enabled();
+        crate::mode::controller::exit(&state, &app)
+            .await
+            .expect("leave routing");
+        assert_enabled();
+        assert!(!state.proxy_service.is_running().await);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn claude_yolo_survives_provider_switch_takeover_and_exit() {
+        check_yolo_survives_provider_and_routing_changes(AppType::Claude).await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn codex_yolo_survives_provider_switch_takeover_and_exit() {
+        check_yolo_survives_provider_and_routing_changes(AppType::Codex).await;
+    }
+
     #[cfg(windows)]
     fn claude_desktop_profile_path(home: &Path) -> PathBuf {
         home.join("AppData")

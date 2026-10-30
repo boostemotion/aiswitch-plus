@@ -5,6 +5,7 @@ pub(crate) mod hermes_wsl;
 pub mod model;
 pub mod providers;
 pub mod terminal;
+pub mod trash;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -203,10 +204,10 @@ fn delete_session_source(
     }
     // SQLite sessions bypass the file-based deletion path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
-        return opencode::delete_session_sqlite(session_id, source_path);
+        return Err("SQLite OpenCode sessions cannot be moved to the session trash".to_string());
     }
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
-        return hermes::delete_session_sqlite(session_id, source_path);
+        return Err("SQLite Hermes sessions cannot be moved to the session trash".to_string());
     }
 
     let roots = provider_roots(provider_id)?;
@@ -232,18 +233,77 @@ fn delete_session_with_roots(
     let source_path = content::codex_source_or_sibling(provider_id, source_path);
     let (validated_root, validated_source) =
         content::resolve_under_roots(provider_id, &source_path, roots)?;
-    match provider_id {
-        "codex" => codex::delete_session(&validated_root, &validated_source, session_id),
-        "claude" => claude::delete_session(&validated_root, &validated_source, session_id),
-        "opencode" => opencode::delete_session(&validated_root, &validated_source, session_id),
-        "openclaw" => openclaw::delete_session(&validated_root, &validated_source, session_id),
-        "gemini" => gemini::delete_session(&validated_root, &validated_source, session_id),
-        "grokbuild" => grokbuild::delete_session(&validated_root, &validated_source, session_id),
-        "hermes" => hermes::delete_session(&validated_root, &validated_source, session_id),
-        "pi" => pi::delete_session(&validated_root, &validated_source, session_id),
-        "omp" => omp::delete_session(&validated_root, &validated_source, session_id),
-        _ => Err(format!("Unsupported provider: {provider_id}")),
+    let _ = validated_root;
+    let matches = |meta: Option<SessionMeta>| meta.is_some_and(|s| s.session_id == session_id);
+    let known = match provider_id {
+        "codex" => matches(codex::parse_session(&validated_source)),
+        "claude" => matches(claude::parse_session(&validated_source)),
+        _ => scan_sessions().iter().any(|session| {
+            session.provider_id == provider_id
+                && session.session_id == session_id
+                && session
+                    .source_path
+                    .as_deref()
+                    .and_then(|path| Path::new(path).canonicalize().ok())
+                    .as_deref()
+                    == Some(&validated_source)
+        }),
+    };
+    if !known {
+        return Err("Session source does not match a known provider session".into());
     }
+    if provider_id == "codex" {
+        if let Some(sibling) = crate::codex_rollout_file::sibling(&validated_source) {
+            if sibling.exists() {
+                return Err("Codex is compressing this session; retry when it has finished".into());
+            }
+        }
+    }
+    trash::move_to_trash(provider_id, session_id, &validated_source)?;
+    Ok(true)
+}
+
+pub fn list_trashed_sessions() -> Result<Vec<trash::TrashedSession>, String> {
+    trash::list_trashed_sessions()
+}
+pub fn restore_trashed_sessions(
+    requests: &[trash::RestoreSessionRequest],
+) -> Vec<trash::RestoreSessionOutcome> {
+    trash::restore_sessions(requests, |provider, source| {
+        for root in provider_roots(provider)? {
+            if !root.exists() {
+                continue;
+            }
+            let root = root.canonicalize().map_err(|e| e.to_string())?;
+            // Resolve existing ancestors to reject a replaced Junction or symlink.
+            let mut existing = source.to_path_buf();
+            let mut tail = Vec::new();
+            while !existing.exists() {
+                tail.push(
+                    existing
+                        .file_name()
+                        .ok_or("Invalid restore path")?
+                        .to_owned(),
+                );
+                if !existing.pop() {
+                    return Err("Invalid restore path".into());
+                }
+            }
+            let mut resolved = existing.canonicalize().map_err(|e| e.to_string())?;
+            for name in tail.iter().rev() {
+                resolved.push(name);
+            }
+            if resolved.starts_with(&root) {
+                return Ok(());
+            }
+        }
+        Err("Session restore path is outside provider roots".into())
+    })
+}
+pub fn delete_trashed_sessions(
+    requests: &[trash::RestoreSessionRequest],
+) -> Vec<trash::RestoreSessionOutcome> {
+    trash::delete_trashed_sessions(requests)
 }
 
 fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {

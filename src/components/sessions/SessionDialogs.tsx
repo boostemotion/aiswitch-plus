@@ -26,7 +26,7 @@ interface SessionDeleteDialogProps {
   onCancel: () => void;
 }
 
-/** 删除确认：按应用写清删了什么、没删什么。会话删除不经过废纸篓，不给撤销。 */
+/** 删除确认：按应用写清删了什么、没删什么。会话先移入废纸篓，可恢复。 */
 export function SessionDeleteDialog({
   targets,
   pending,
@@ -98,7 +98,7 @@ export function SessionDeleteDialog({
             </DialogTitle>
             <DialogDescription className="text-body text-fg-2">
               {t("sessionManager.deleteLead", {
-                defaultValue: "会从磁盘上永久删除，不经过废纸篓，无法撤销。",
+                defaultValue: "会话将移入废纸篓，可恢复到原位置。",
               })}
             </DialogDescription>
           </div>

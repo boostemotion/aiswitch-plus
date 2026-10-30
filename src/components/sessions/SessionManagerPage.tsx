@@ -1,3 +1,5 @@
+import { SessionTrashButton } from "./SessionTrashButton";
+import { ExportCodexHistoryButton } from "./ExportCodexHistoryButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -953,65 +955,68 @@ export function SessionManagerPage({
             </HelpTip>
           }
           actions={
-            <DropdownMenu>
-              <HoverTip content={t("common.more", { defaultValue: "更多" })}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="quiet"
-                    size="icon-compact"
-                    className="h-8 w-8"
-                    aria-label={t("sessionManager.moreActions", {
-                      defaultValue: "会话的更多操作",
-                    })}
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </HoverTip>
-              <DropdownMenuContent
-                align="end"
-                className="w-[196px] rounded-panel p-1 shadow-v7-md"
-              >
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => void refreshList()}
+            <>
+              <SessionTrashButton />
+              <DropdownMenu>
+                <HoverTip content={t("common.more", { defaultValue: "更多" })}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="quiet"
+                      size="icon-compact"
+                      className="h-8 w-8"
+                      aria-label={t("sessionManager.moreActions", {
+                        defaultValue: "会话的更多操作",
+                      })}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </HoverTip>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-[196px] rounded-panel p-1 shadow-v7-md"
                 >
-                  {t("sessionManager.refreshList", {
-                    defaultValue: "刷新列表",
-                  })}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => {
-                    enterSelection();
-                    focusSoon(["session-search"]);
-                  }}
-                >
-                  {t("sessionManager.selectMany", {
-                    defaultValue: "选择多个…",
-                  })}
-                </DropdownMenuItem>
-                {onOpenTerminalSettings && (
                   <DropdownMenuItem
                     className={sessionMenuItemClass}
-                    onSelect={onOpenTerminalSettings}
+                    onSelect={() => void refreshList()}
                   >
-                    {t("sessionManager.preferredTerminal", {
-                      defaultValue: "首选终端…",
+                    {t("sessionManager.refreshList", {
+                      defaultValue: "刷新列表",
                     })}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => setWhereOpen(true)}
-                >
-                  {t("sessionManager.whereMenu", {
-                    defaultValue: "会话记录在哪里…",
-                  })}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <DropdownMenuItem
+                    className={sessionMenuItemClass}
+                    onSelect={() => {
+                      enterSelection();
+                      focusSoon(["session-search"]);
+                    }}
+                  >
+                    {t("sessionManager.selectMany", {
+                      defaultValue: "选择多个…",
+                    })}
+                  </DropdownMenuItem>
+                  {onOpenTerminalSettings && (
+                    <DropdownMenuItem
+                      className={sessionMenuItemClass}
+                      onSelect={onOpenTerminalSettings}
+                    >
+                      {t("sessionManager.preferredTerminal", {
+                        defaultValue: "首选终端…",
+                      })}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className={sessionMenuItemClass}
+                    onSelect={() => setWhereOpen(true)}
+                  >
+                    {t("sessionManager.whereMenu", {
+                      defaultValue: "会话记录在哪里…",
+                    })}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
           }
         />
       )}
@@ -1349,6 +1354,7 @@ export function SessionManagerPage({
                   </span>
                 )}
               </span>
+              <ExportCodexHistoryButton sessions={selectedSessions} />
               <Button variant="neutral" size="regular" onClick={exitSelection}>
                 {t("common.cancel", { defaultValue: "取消" })}
               </Button>

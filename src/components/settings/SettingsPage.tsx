@@ -1,3 +1,9 @@
+import { YoloModeSettings } from "./YoloModeSettings";
+import { CliMonitorSettings } from "./CliMonitorSettings";
+import { CodexHistorySettings } from "./CodexHistorySettings";
+import { PluginsPanel } from "@/components/plugins/PluginsPanel";
+import { ManagedHomeSettings } from "./ManagedHomeSettings";
+import { ToolDiagnosticsSettings } from "./ToolDiagnosticsSettings";
 import {
   useCallback,
   useEffect,
@@ -9,6 +15,7 @@ import {
 } from "react";
 import {
   Database,
+  Sparkles,
   Folder,
   FolderOpen,
   Globe,
@@ -56,6 +63,7 @@ const SECTION_ICON: Record<
   SettingsSection,
   ComponentType<{ className?: string; strokeWidth?: number | string }>
 > = {
+  enhance: Sparkles,
   general: SlidersHorizontal,
   appConfig: Folder,
   routing: Route,
@@ -520,6 +528,17 @@ export function SettingsPage({
               </div>
             </SettingsBlock>
           </>
+        );
+      case "enhance":
+        return (
+          <div className="space-y-6">
+            <ManagedHomeSettings />
+            <YoloModeSettings />
+            <CliMonitorSettings />
+            <CodexHistorySettings />
+            <PluginsPanel />
+            <ToolDiagnosticsSettings />
+          </div>
         );
       case "about":
         return <AboutSection isPortable={isPortable} />;
