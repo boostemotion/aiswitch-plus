@@ -760,6 +760,7 @@ function ToolRow({
   const defaultInstall =
     report?.installs.find((install) => install.is_path_default) ??
     report?.installs[0];
+  const detectedVersion = info?.version ?? defaultInstall?.version;
   const otherInstalls = (report?.installs.length ?? 0) - 1;
   // 「诊断安装冲突」的结果优先（升级后会重新诊断），否则用打开页面时探测到的安装分布
   const installs = tools.toolDiagnostics[tool] ?? report?.installs;
@@ -767,17 +768,20 @@ function ToolRow({
   const isVersionLoading =
     Boolean(tools.loadingTools[tool]) ||
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
-  const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
+  const isOutdated = isUpdateAvailable(detectedVersion, info?.latest_version);
   const nodeGap = isOutdated ? info?.update_blocked_by_node : null;
-  const broken = Boolean(info?.installed_but_broken);
+  const broken = Boolean(
+    info?.installed_but_broken || (defaultInstall && !detectedVersion),
+  );
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const canUninstall = isToolPresent(info, report);
+  const detectionUnknown = !info && !report;
   const action: Exclude<ToolLifecycleAction, "uninstall"> | null =
     (busyAction !== "uninstall" ? busyAction : undefined) ??
-    (isVersionLoading || broken
+    (isVersionLoading || broken || detectionUnknown
       ? null
-      : !info?.version
+      : !detectedVersion
         ? "install"
         : isOutdated && !nodeGap
           ? "update"
@@ -798,12 +802,14 @@ function ToolRow({
     >
       <Loader2 className="h-4 w-4 animate-spin text-fg-3" />
     </span>
-  ) : info?.version ? (
+  ) : detectionUnknown ? (
+    <span className="text-caption text-fg-2">{t("common.unknown")}</span>
+  ) : detectedVersion ? (
     <div>
       <div className="font-mono text-body font-medium tabular-nums text-fg-1">
-        {info.version}
+        {detectedVersion}
       </div>
-      {isOutdated && info.latest_version && (
+      {isOutdated && info?.latest_version && (
         <div className="text-caption text-fg-2">
           {t("appsPage.newVersion", { version: info.latest_version })}
         </div>

@@ -847,6 +847,38 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
   });
 
+  it("uses the detected installation when the version probe returns no version", async () => {
+    missing.add("omp");
+    const list = mocks.listToolInstallations.getMockImplementation()!;
+    mocks.listToolInstallations.mockImplementationOnce(
+      async (tools: string[]) =>
+        ((await list(tools)) as ToolInstallationReport[]).map((item) =>
+          item.tool === "omp"
+            ? {
+                ...item,
+                installs: [
+                  {
+                    path: "C:/Users/me/AppData/Local/omp/omp.exe",
+                    version: "18.14.2",
+                    runnable: true,
+                    error: null,
+                    source: "system",
+                    is_path_default: true,
+                  },
+                ],
+              }
+            : item,
+        ),
+    );
+    await renderApps();
+    await waitFor(() =>
+      expect(card("Oh My Pi").getByText("18.14.2")).toBeInTheDocument(),
+    );
+    expect(
+      card("Oh My Pi").queryByRole("button", { name: "settings.toolInstall" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("offers only manual uninstall when a plan cannot be prepared", async () => {
     mocks.prepareToolUninstall.mockRejectedValueOnce(
       new Error("Unverified Homebrew owner: mise"),

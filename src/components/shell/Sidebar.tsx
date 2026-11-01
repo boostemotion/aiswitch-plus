@@ -220,7 +220,8 @@ function MainDirectory({
   const { t, i18n } = useTranslation();
   const { moneyShort } = useMoneyFormat();
   const { data: settings } = useSettingsQuery();
-  const { hasUpdate } = useUpdate();
+  const { hasUpdate, upstreamUpdate } = useUpdate();
+  const hasSettingsUpdate = hasUpdate || Boolean(upstreamUpdate?.available);
   const {
     appStatus,
     todayCost,
@@ -379,8 +380,10 @@ function MainDirectory({
           selected={false}
           icon={Settings}
           label={t("nav.settings")}
-          title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
-          dot={hasUpdate}
+          title={
+            hasSettingsUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")
+          }
+          dot={hasSettingsUpdate}
           dotTone="success"
           onClick={() => onSelectPage("settings")}
         />
@@ -711,7 +714,8 @@ function SettingsDirectory({
   onExitSettings,
 }: DirectoryProps) {
   const { t } = useTranslation();
-  const { hasUpdate } = useUpdate();
+  const { hasUpdate, upstreamUpdate } = useUpdate();
+  const hasSettingsUpdate = hasUpdate || Boolean(upstreamUpdate?.available);
   const { data: version } = useQuery({
     queryKey: ["app-version"],
     queryFn: () => getVersion(),
@@ -755,11 +759,11 @@ function SettingsDirectory({
             selected={settingsSection === section}
             icon={icon}
             label={t(`settings.sections.${section}`)}
-            dot={section === "about" && hasUpdate}
+            dot={section === "about" && hasSettingsUpdate}
             dotTone="success"
             endDot
             title={
-              section === "about" && hasUpdate
+              section === "about" && hasSettingsUpdate
                 ? t("nav.settingsHasUpdate")
                 : undefined
             }

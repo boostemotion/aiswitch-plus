@@ -22,6 +22,11 @@ import { WhatsNewDialog } from "@/components/WhatsNewDialog";
 import { WHATS_NEW_ENTRIES, entriesUpTo } from "@/lib/whatsNew";
 import ccswitchLogo from "@/assets/icons/app-icon.png";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { SessionMarkdown } from "@/components/sessions/reader/SessionMarkdown";
+import {
+  UPSTREAM_BASELINE_VERSION,
+  UPSTREAM_RELEASES_URL,
+} from "@/lib/upstreamUpdate";
 
 interface AboutSectionProps {
   isPortable: boolean;
@@ -53,8 +58,17 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     [version],
   );
 
-  const { hasUpdate, updateInfo, checkUpdate, resetDismiss, isChecking } =
-    useUpdate();
+  const {
+    hasUpdate,
+    updateInfo,
+    checkUpdate,
+    resetDismiss,
+    isChecking,
+    upstreamUpdate,
+    upstreamChecking,
+    upstreamError,
+    refreshUpstream,
+  } = useUpdate();
 
   useEffect(() => {
     let active = true;
@@ -154,143 +168,146 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   const displayVersion = version ?? t("common.unknown");
 
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
-      <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-        <img
-          src={ccswitchLogo}
-          alt=""
-          draggable={false}
-          className="h-10 w-10 shrink-0 p-1"
-        />
-        <div className="min-w-0 flex-1">
-          <div className="text-title text-fg-1">AIswitch+</div>
-          <div className="flex flex-wrap items-center gap-2 text-caption text-fg-2">
-            {isLoadingVersion ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+    <div className="space-y-5">
+      <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
+        <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+          <img
+            src={ccswitchLogo}
+            alt=""
+            draggable={false}
+            className="h-10 w-10 shrink-0 p-1"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-title text-fg-1">AIswitch+</div>
+            <div className="flex flex-wrap items-center gap-2 text-caption text-fg-2">
+              {isLoadingVersion ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <span className="tabular-nums">{`${t("common.version")} v${displayVersion}`}</span>
+              )}
+              {isPortable && (
+                <Badge
+                  variant="secondary"
+                  className="gap-1 px-1.5 py-0 text-badge"
+                >
+                  <Info className="h-3 w-3" />
+                  {t("settings.portableMode")}
+                </Badge>
+              )}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant={hasUpdate ? "solid" : "neutral"}
+            size="regular"
+            onClick={handleCheckUpdate}
+            disabled={isChecking || isDownloading}
+          >
+            {isDownloading ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t("settings.updating")}
+              </>
+            ) : hasUpdate ? (
+              <>
+                <Download className="h-3.5 w-3.5" />
+                {t("settings.updateTo", {
+                  version: updateInfo?.availableVersion ?? "",
+                })}
+              </>
+            ) : isChecking ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                {t("settings.checking")}
+              </>
             ) : (
-              <span className="tabular-nums">{`${t("common.version")} v${displayVersion}`}</span>
+              <>
+                <RefreshCw className="h-3.5 w-3.5" />
+                {t("settings.checkForUpdates")}
+              </>
+            )}
+          </Button>
+        </div>
+
+        {hasUpdate && updateInfo && (
+          <div className="space-y-1 px-5 py-4 text-body">
+            <p className="font-medium text-fg-1">
+              {t("settings.updateAvailable", {
+                version: updateInfo.availableVersion,
+              })}
+            </p>
+            {updateInfo.notes && (
+              <p className="line-clamp-3 text-fg-2">{updateInfo.notes}</p>
             )}
             {isPortable && (
-              <Badge
-                variant="secondary"
-                className="gap-1 px-1.5 py-0 text-badge"
-              >
-                <Info className="h-3 w-3" />
-                {t("settings.portableMode")}
-              </Badge>
+              <p className="text-fg-2">{t("settings.portableUpdateHint")}</p>
             )}
           </div>
-        </div>
-        <Button
-          type="button"
-          variant={hasUpdate ? "solid" : "neutral"}
-          size="regular"
-          onClick={handleCheckUpdate}
-          disabled={isChecking || isDownloading}
-        >
-          {isDownloading ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {t("settings.updating")}
-            </>
-          ) : hasUpdate ? (
-            <>
-              <Download className="h-3.5 w-3.5" />
-              {t("settings.updateTo", {
-                version: updateInfo?.availableVersion ?? "",
+        )}
+
+        <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+          <div className="min-w-0 flex-1 text-caption text-fg-2" role="status">
+            <span className="font-medium text-fg-1">
+              {t("settings.upstream.title", {
+                defaultValue: "Upstream CC Switch",
               })}
-            </>
-          ) : isChecking ? (
-            <>
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              {t("settings.checking")}
-            </>
-          ) : (
-            <>
-              <RefreshCw className="h-3.5 w-3.5" />
-              {t("settings.checkForUpdates")}
-            </>
-          )}
-        </Button>
-      </div>
-
-      {hasUpdate && updateInfo && (
-        <div className="space-y-1 px-5 py-4 text-body">
-          <p className="font-medium text-fg-1">
-            {t("settings.updateAvailable", {
-              version: updateInfo.availableVersion,
+            </span>
+            {" · "}
+            {t("settings.upstream.baseline", {
+              version: UPSTREAM_BASELINE_VERSION,
+              defaultValue: "Baseline v{{version}}",
             })}
-          </p>
-          {updateInfo.notes && (
-            <p className="line-clamp-3 text-fg-2">{updateInfo.notes}</p>
-          )}
-          {isPortable && (
-            <p className="text-fg-2">{t("settings.portableUpdateHint")}</p>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2 px-5 py-4">
-        {starPromptDismissed && (
-          <Button
-            type="button"
-            variant="neutral"
-            size="compact"
-            onClick={handleOpenGithub}
-          >
-            <Github className="h-3.5 w-3.5" />
-            {t("settings.github")}
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          onClick={() =>
-            settingsApi.openExternal(
-              "https://github.com/boostemotion/aiswitch-plus",
-            )
-          }
-        >
-          <Globe className="h-3.5 w-3.5" />
-          {t("settings.officialWebsite")}
-        </Button>
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          onClick={handleOpenReleaseNotes}
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          {t("settings.releaseNotes")}
-        </Button>
-        {recentEntries.length > 0 && (
-          <Button
-            type="button"
-            variant="neutral"
-            size="compact"
-            onClick={() => setWhatsNewOpen(true)}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {t("whatsNew.recentTitle")}
-          </Button>
-        )}
-      </div>
-
-      {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
-          关掉后链接行补回 GitHub 按钮 */}
-      {!starPromptDismissed && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-action-soft py-3.5 ps-5 pe-3">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <Star
-              aria-hidden="true"
-              className="h-5 w-5 shrink-0 animate-[spin_6s_linear_infinite] fill-amber-500 text-amber-500 motion-reduce:animate-none"
-            />
-            <p className="min-w-0 text-body text-fg-1">
-              {t("settings.starPrompt")}
-            </p>
+            {upstreamUpdate && (
+              <>
+                {" · "}
+                {t("settings.upstream.latest", {
+                  version: upstreamUpdate.version,
+                  defaultValue: "Latest v{{version}}",
+                })}
+              </>
+            )}
+            {upstreamUpdate?.available && (
+              <span className="ms-2 font-medium text-warning-text">
+                {t("settings.upstream.available", {
+                  defaultValue: "New upstream release",
+                })}
+              </span>
+            )}
+            {upstreamError && (
+              <span className="ms-2 text-warning-text">
+                {t("settings.upstream.error", { defaultValue: "Check failed" })}
+              </span>
+            )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={() => void refreshUpstream()}
+            disabled={upstreamChecking}
+          >
+            <RefreshCw
+              className={
+                upstreamChecking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"
+              }
+            />
+            {t("settings.upstream.check", { defaultValue: "Check upstream" })}
+          </Button>
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={() => void settingsApi.openExternal(UPSTREAM_RELEASES_URL)}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t("settings.upstream.releases", {
+              defaultValue: "Upstream releases",
+            })}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 px-5 py-4">
+          {starPromptDismissed && (
             <Button
               type="button"
               variant="neutral"
@@ -298,27 +315,117 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
               onClick={handleOpenGithub}
             >
               <Github className="h-3.5 w-3.5" />
-              {t("settings.starOnGithub")}
+              {t("settings.github")}
             </Button>
+          )}
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={() =>
+              settingsApi.openExternal(
+                "https://github.com/boostemotion/aiswitch-plus",
+              )
+            }
+          >
+            <Globe className="h-3.5 w-3.5" />
+            {t("settings.officialWebsite")}
+          </Button>
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={handleOpenReleaseNotes}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t("settings.releaseNotes")}
+          </Button>
+          {recentEntries.length > 0 && (
             <Button
               type="button"
-              variant="quiet"
-              size="icon-compact"
-              onClick={handleDismissStarPrompt}
-              aria-label={t("common.close")}
-              title={t("common.close")}
+              variant="neutral"
+              size="compact"
+              onClick={() => setWhatsNewOpen(true)}
             >
-              <X className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5" />
+              {t("whatsNew.recentTitle")}
             </Button>
-          </div>
+          )}
         </div>
-      )}
 
-      <WhatsNewDialog
-        open={whatsNewOpen}
-        onClose={() => setWhatsNewOpen(false)}
-        entries={recentEntries}
-      />
+        {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
+          关掉后链接行补回 GitHub 按钮 */}
+        {!starPromptDismissed && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-action-soft py-3.5 ps-5 pe-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Star
+                aria-hidden="true"
+                className="h-5 w-5 shrink-0 animate-[spin_6s_linear_infinite] fill-amber-500 text-amber-500 motion-reduce:animate-none"
+              />
+              <p className="min-w-0 text-body text-fg-1">
+                {t("settings.starPrompt")}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                onClick={handleOpenGithub}
+              >
+                <Github className="h-3.5 w-3.5" />
+                {t("settings.starOnGithub")}
+              </Button>
+              <Button
+                type="button"
+                variant="quiet"
+                size="icon-compact"
+                onClick={handleDismissStarPrompt}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <WhatsNewDialog
+          open={whatsNewOpen}
+          onClose={() => setWhatsNewOpen(false)}
+          entries={recentEntries}
+        />
+      </div>
+      {upstreamUpdate && (
+        <section
+          aria-label={t("settings.upstream.notes", {
+            defaultValue: "Upstream release notes",
+          })}
+          className="px-1 pb-4"
+        >
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 className="text-title text-fg-1">
+              {t("settings.upstream.notes", {
+                defaultValue: "Upstream release notes",
+              })}
+            </h2>
+            <span className="text-caption tabular-nums text-fg-2">
+              v{upstreamUpdate.version}
+            </span>
+          </div>
+          {upstreamUpdate.notes ? (
+            <div className="max-h-[520px] overflow-y-auto border-t border-border pt-4">
+              <SessionMarkdown content={upstreamUpdate.notes} />
+            </div>
+          ) : (
+            <p className="border-t border-border pt-4 text-body text-fg-2">
+              {t("settings.upstream.noNotes", {
+                defaultValue: "No release notes available",
+              })}
+            </p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -9,6 +9,10 @@ import React, {
 import type { UpdateInfo } from "../lib/updater";
 import { checkForUpdate } from "../lib/updater";
 import { extractErrorMessage } from "../utils/errorUtils";
+import {
+  checkUpstreamUpdate,
+  type UpstreamUpdate,
+} from "../lib/upstreamUpdate";
 
 interface UpdateContextValue {
   // 更新状态
@@ -24,6 +28,10 @@ interface UpdateContextValue {
   // 操作方法
   checkUpdate: () => Promise<boolean>;
   resetDismiss: () => void;
+  upstreamUpdate: UpstreamUpdate | null;
+  upstreamChecking: boolean;
+  upstreamError: boolean;
+  refreshUpstream: () => Promise<void>;
 }
 
 const UpdateContext = createContext<UpdateContextValue | undefined>(undefined);
@@ -37,6 +45,27 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   const [isChecking, setIsChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDismissed, setIsDismissed] = useState(false);
+  const [upstreamUpdate, setUpstreamUpdate] = useState<UpstreamUpdate | null>(
+    null,
+  );
+  const [upstreamChecking, setUpstreamChecking] = useState(false);
+  const [upstreamError, setUpstreamError] = useState(false);
+  const upstreamCheckingRef = useRef(false);
+
+  const refreshUpstream = useCallback(async () => {
+    if (upstreamCheckingRef.current) return;
+    upstreamCheckingRef.current = true;
+    setUpstreamChecking(true);
+    setUpstreamError(false);
+    try {
+      setUpstreamUpdate(await checkUpstreamUpdate());
+    } catch {
+      setUpstreamError(true);
+    } finally {
+      upstreamCheckingRef.current = false;
+      setUpstreamChecking(false);
+    }
+  }, []);
 
   // 从 localStorage 读取已关闭的版本
   useEffect(() => {
@@ -121,10 +150,11 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     // 延迟1秒后检查，避免影响启动体验
     const timer = setTimeout(() => {
       checkUpdate().catch(console.error);
+      void refreshUpstream();
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [checkUpdate]);
+  }, [checkUpdate, refreshUpstream]);
 
   const value: UpdateContextValue = {
     hasUpdate,
@@ -135,6 +165,10 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     dismissUpdate,
     checkUpdate,
     resetDismiss,
+    upstreamUpdate,
+    upstreamChecking,
+    upstreamError,
+    refreshUpstream,
   };
 
   return (

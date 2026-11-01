@@ -45,10 +45,10 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 ## 2026-11-01 本轮验证
 
-- `pnpm typecheck`、Rust 格式检查、`git diff --check` 通过；应用页和数据迁移界面组件测试 65/65、Rust 迁移测试 5/5、Oh My Pi 搜索路径测试 1/1 通过。
-- 使用上方 MSVC 环境及 `pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline` 构建 Windows x64；NSIS/MSI 均生成，未签名、未安装、未发布 Release。测试和构建不代表已完成真实安装器、升级或整体迁移验收。
-- NSIS：13,173,395 字节，SHA256 `6104B738DC1FCDBDA5070AEAAE918AAD08335B0B19D7B8171003270809AF3B26`。
-- MSI：18,149,376 字节，SHA256 `E635F69EA122B221C6A15C5F38F8F6BA0CAE19CC693936F909A0CFD87238F460`。
+- `pnpm typecheck`、Rust 格式检查、`git diff --check` 通过；上游提醒与应用页测试 63 项通过，上游说明界面测试单独重跑通过，Oh My Pi 本机完整查询检测到 `18.14.2`，受管路径兜底测试通过。截图中漏检的具体触发条件未复现。
+- 使用上方 MSVC 环境及 `pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline` 构建 Windows x64；NSIS/MSI 均生成且未签名，随后本机已运行新构建；未发布 GitHub Release。测试和构建不代表已完成真实安装器、升级或整体迁移验收。
+- NSIS：13,140,986 字节，SHA256 `4933AE3B54AB57CC01CFC59EB6A673E2F78289C6C827514C3F730C9A096FFD5F`。
+- MSI：18,173,952 字节，SHA256 `2D03CEC4FEA4C1EE9FE06452FEF3F0D85EDB0EADD64FA0162F42DBB0B13BA309`。
 
 ## 2026-10-30 本轮验证
 

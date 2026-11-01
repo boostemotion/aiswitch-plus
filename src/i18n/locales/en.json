@@ -969,6 +969,17 @@
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
+    "upstream": {
+      "title": "Upstream CC Switch",
+      "baseline": "Baseline v{{version}}",
+      "latest": "Latest v{{version}}",
+      "available": "New upstream release",
+      "error": "Check failed",
+      "notes": "Upstream release notes",
+      "noNotes": "No release notes available",
+      "check": "Check upstream",
+      "releases": "Upstream releases"
+    },
     "checkForUpdates": "Check for Updates",
     "updateTo": "Update to v{{version}}",
     "updating": "Updating...",

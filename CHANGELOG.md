@@ -7,6 +7,7 @@ Version: `4.0.21`; upstream baseline: `ddcb1117`. This section records fork chan
 - Redesign the trash dialog with separate header/list/footer, timestamps and selection counts. Close after all entries are permanently deleted; retain failures for retry.
 - Clarify migration boundaries and the remaining Codex Desktop stale-index limitation. Windows Antigravity accounts and the legacy encrypted account-file catalog remain unported.
 - Suggest per-tool program locations under `D:\AI`, detect the Oh My Pi Windows native entry, and reject some data-only moves that would orphan a program or session entry. Full program-and-data installation, migration, and upgrade verification remain unfinished.
+- Check upstream CC Switch releases independently of AIswitch+ updates and show the latest release notes. Also detect Oh My Pi under its configured managed home and use installation reports when the version probe is unavailable.
 - Validate frontend types, three trash component tests, four Rust trash tests, and Windows x64 NSIS/MSI packaging. See [feature inventory](docs/AISWITCH_PLUS_FEATURES_ZH.md) and [build record](docs/maintenance/windows-build-zh.md).
 
 ---

@@ -969,6 +969,17 @@
     "browsePlaceholderOmp": "例如：/home/<你的用户名>/.omp/agent",
     "browseDirectory": "浏览目录",
     "resetDefault": "恢复默认目录（需保存后生效）",
+    "upstream": {
+      "title": "上游 CC Switch",
+      "baseline": "当前底座 v{{version}}",
+      "latest": "最新 v{{version}}",
+      "available": "上游有新版本",
+      "error": "检查失败",
+      "notes": "上游更新说明",
+      "noNotes": "上游未提供更新说明",
+      "check": "检查上游",
+      "releases": "查看上游发布"
+    },
     "checkForUpdates": "检查更新",
     "updateTo": "更新到 v{{version}}",
     "updating": "更新中...",

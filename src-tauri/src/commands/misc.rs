@@ -2137,6 +2137,18 @@ fn push_unique_path(paths: &mut IndexSet<std::path::PathBuf>, path: std::path::P
     paths.insert(path);
 }
 
+#[cfg(target_os = "windows")]
+fn omp_managed_search_paths(home: Option<&str>, program: Option<&str>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(home) = home {
+        paths.push(crate::settings::resolve_override_path(home).join("program"));
+    }
+    if let Some(program) = program {
+        paths.push(PathBuf::from(program));
+    }
+    paths
+}
+
 fn push_env_single_dir(
     paths: &mut IndexSet<std::path::PathBuf>,
     value: Option<std::ffi::OsString>,
@@ -2672,6 +2684,16 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // prebuilt binary (`~/.local/bin`) and Homebrew are covered below.
         if !home.as_os_str().is_empty() {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let settings = crate::settings::get_settings();
+            let program = program_locations::managed_program_dir("omp");
+            for path in
+                omp_managed_search_paths(settings.omp_home_dir.as_deref(), program.as_deref())
+            {
+                push_unique_path(&mut search_paths, path);
+            }
         }
     }
     if !home.as_os_str().is_empty() {
@@ -10864,6 +10886,49 @@ mod tests {
         );
         // Other Bun-installable tools keep their previous search set.
         assert!(!build_tool_search_paths("gemini").contains(&bun_bin));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn omp_detects_program_in_managed_home_without_path_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("program");
+        std::fs::create_dir(&program).unwrap();
+        std::fs::write(program.join("omp.cmd"), "@echo off\r\necho omp/18.14.2\r\n").unwrap();
+        let paths = omp_managed_search_paths(root.path().to_str(), None);
+        match scan_cli_version_in("omp", &paths) {
+            ShellProbe::Found(version) => assert_eq!(version, "18.14.2"),
+            _ => panic!("managed Oh My Pi program was not detected"),
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    #[ignore = "requires an installed Oh My Pi executable"]
+    async fn omp_local_install_smoke_test() {
+        let path = dirs::data_local_dir().unwrap().join("omp").join("omp.exe");
+        assert!(path.is_file(), "Oh My Pi missing at {}", path.display());
+        match probe_local_version("omp", None, None, None) {
+            ShellProbe::Found(version) => println!("Oh My Pi detected: {version}"),
+            _ => panic!("Oh My Pi was not detected"),
+        }
+        let versions = get_tool_versions(Some(vec!["omp".into()]), None)
+            .await
+            .unwrap();
+        assert!(
+            versions[0].version.is_some(),
+            "version command did not find Oh My Pi"
+        );
+        let reports = list_tool_installations(vec!["omp".into()]).await.unwrap();
+        assert!(
+            !reports[0].installs.is_empty(),
+            "installation enumeration did not find Oh My Pi"
+        );
+        println!(
+            "Oh My Pi version: {:?}, installations: {}",
+            versions[0].version,
+            reports[0].installs.len()
+        );
     }
 
     #[cfg(target_os = "windows")]
