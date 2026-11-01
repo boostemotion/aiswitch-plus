@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-11-01。当前版本 `4.0.21`，开发分支 `codex/v4-upstream-rebuild`。
+更新日期：2026-11-01。当前源码版本 `4.0.23`，开发分支 `codex/v4-upstream-rebuild`。
 
 ## 项目与工具
 
@@ -38,12 +38,19 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 产物：
 
 - 程序：`src-tauri/target/release/cc-switch.exe`
-- NSIS：`src-tauri/target/release/bundle/nsis/AIswitch+_4.0.21_x64-setup.exe`
-- MSI：`src-tauri/target/release/bundle/msi/AIswitch+_4.0.21_x64_en-US.msi`
+- NSIS：`src-tauri/target/release/bundle/nsis/AIswitch+_4.0.23_x64-setup.exe`
+- MSI：`src-tauri/target/release/bundle/msi/AIswitch+_4.0.23_x64_en-US.msi`
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
 
-## 2026-11-01 本轮验证
+## 2026-11-01 的 4.0.23 构建验证
+
+- 官方 `v4.0.23` 合并后，TypeScript 类型与 Rust 格式检查通过；前端完整测试 276 个文件、3,494 项通过；Rust 隔离目录完整库测试 4,316 项通过、12 项忽略，包含 Claude/Codex YOLO、数据迁移和废纸篓回归。
+- Windows x64 NSIS/MSI 构建成功，程序产品名 `AIswitch+`、产品版本和文件版本均为 `4.0.23`。安装包未签名，未覆盖安装、未发布 GitHub Release；真实账号、数据迁移、升级与覆盖安装仍需单独验收。
+- NSIS：13,431,032 字节，SHA256 `6D6BC2CCB815EAC8F281DEF2D8F43F9C6613B31C970B00A523A7A7975EC96640`。
+- MSI：18,509,824 字节，SHA256 `AC59FF4185781F676285473515C6DDD482CBCC0C375E9610AE32072FB80C99D3`。
+
+## 2026-11-01 的 4.0.21 构建验证
 
 - `pnpm typecheck`、Rust 格式检查、`git diff --check` 通过；上游提醒与应用页测试 63 项通过，上游说明界面测试单独重跑通过，Oh My Pi 本机完整查询检测到 `18.14.2`，受管路径兜底测试通过。截图中漏检的具体触发条件未复现。
 - 使用上方 MSVC 环境及 `pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline` 构建 Windows x64；NSIS/MSI 均生成且未签名，随后本机已运行新构建；未发布 GitHub Release。测试和构建不代表已完成真实安装器、升级或整体迁移验收。

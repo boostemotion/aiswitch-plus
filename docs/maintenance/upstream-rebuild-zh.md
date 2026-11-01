@@ -4,7 +4,7 @@
 
 - 官方仓库：<https://github.com/farion1231/cc-switch>
 - 获取日期：2026-10-29。
-- 新底座：官方 `main`，`ddcb111765be66ed9e7e43e240497fd2c9576688`，应用版本 `4.0.21`。
+- 当前底座：官方 `v4.0.23` / `main`，`8be840557bacd89d592f13ddc1bee0586afaea14`；此前重建底座为 `ddcb111765be66ed9e7e43e240497fd2c9576688`（`4.0.21`）。
 - 开发分支：`codex/v4-upstream-rebuild`。
 - 旧实现参考：AIswitch+ `4aa13c6d8cb89f78ca818617090c1d63208f3955`。
 - 旧工作目录中的会话恢复规划、WSL CI 等未整体移植；旧分支与源码备份作历史参考，不依赖旧目录继续存在。
@@ -98,3 +98,9 @@ MSVC 工具实际存在，先前找不到 `cl.exe` 是新终端未加载开发�
 - 检测到 Pi、DeepSeek、Oh My Pi、MiniMax Code、Kimi Code、OpenCode 或 Antigravity 的部分目录嵌套会导致程序或数据入口失效时，拒绝对应的单独迁移。该检查只覆盖已识别路径，不是通用整体迁移或进程锁。
 - 本机手动整理 Pi、DeepSeek 的 npm Junction，使其直接指向各自 D 盘程序目录；npm 共享缓存调整到 `D:\DevTools\npm-cache`。这些是本机操作，不能作为产品功能或其他机器状态的证明。
 - 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收；MiniMax Code 和 Kimi Code 尚未安装，但包含在目标范围。目录功能现状统一维护在[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。
+
+## 2026-11-01 跟进 4.0.23
+
+以官方 `v4.0.23`（`8be84055`）为上游基线合并 `4.0.22` 和 `4.0.23` 更新。主要包括 DeepSeek Harness 账号、桌面/网页配置及会话用量导入，Kimi Code、MiniMax Code 和 Oh My Pi 原生供应商配置编辑，Claude 路由思考参数、授权中心批量刷新，以及会话用量和 Windows 界面修复。完整上游变更见 [4.0.22](../release-notes/v4.0.22-zh.md) 和 [4.0.23](../release-notes/v4.0.23-zh.md) 发布说明。
+
+保持 `com.aiswitch.desktop`、产品更新保护、六项特色入口和独立的上游更新提醒；上游版本提示的基线随之更新至 `4.0.23`。自动化回归不能替代真实账号、迁移与覆盖安装验收。

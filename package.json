@@ -1,6 +1,6 @@
 {
   "name": "ai-switch",
-  "version": "4.0.21",
+  "version": "4.0.23",
   "description": "AIswitch+ desktop assistant for AI coding CLIs",
   "type": "module",
   "scripts": {
@@ -89,6 +89,7 @@
     "smol-toml": "^1.4.2",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.3.1",
+    "yaml": "^2.8.1",
     "zod": "^4.1.12"
   }
 }
