@@ -6,7 +6,7 @@
 
 | 功能 | 入口 | 当前范围 |
 | --- | --- | --- |
-| 数据目录迁移与 Junction | 设置 → 应用增强 → CLI 数据目录迁移 | Windows 下支持 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、MiniMax Code、Kimi Code、DeepSeek Harness；支持选择目标、再次迁移、路径校验和实际目录检测 |
+| 程序与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下 npm 管理的 Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw、Pi、DeepSeek Harness 首次安装可选程序目录；安装后原 npm 入口保留 Junction，升级后自动恢复托管位置。Grok/MiniMax/Kimi/Antigravity 等官方安装器仍按原生安装器边界处理。数据目录另行支持 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、MiniMax Code、Kimi Code、DeepSeek Harness |
 | Codex 历史导入导出 | 设置 → 应用增强；会话页导出所选 | ZIP 导出、预览、选择性导入、冲突与哈希校验、mtime 保留、普通及压缩 rollout 兼容；导入成功后刷新会话查询；附带历史可见性修复 |
 | 会话废纸篓 | 会话页 → 废纸篓 | 支持的文件会话先移入产品废纸篓；批量恢复、全选/取消全选、二次确认后永久删除；展示供应商、会话 ID、删除时间及原路径 |
 | YOLO | 设置 → 应用增强 | Claude/Codex 独立或一键开启、状态检查、聚焦刷新、修改前备份和最近 10 份保留；跨供应商切换及路由接管已有回归覆盖 |
@@ -15,8 +15,8 @@
 
 ### 迁移边界
 
-- 应用页负责官方工具安装、升级与卸载；应用增强负责数据目录迁移。迁移前退出对应工具，并等待安装/升级/卸载结束；当前没有额外的跨操作互斥锁。
-- 本功能迁移各工具解析到的数据目录，不统一迁移 npm 全局程序、运行时或系统缓存。程序安装位置与数据位置分别管理；某台机器手工把程序迁到 D 盘，不代表应用自动具备所有程序整体迁移能力。
+- 应用页负责官方工具安装、升级与卸载；首次安装 npm 管理工具时可选择程序目录，应用会在安装完成后迁移包并保留原命令入口。应用增强负责数据目录迁移。迁移前退出对应工具，并等待安装/升级/卸载结束；当前没有额外的跨操作互斥锁。
+- 程序安装位置、数据位置和 Node/npm 运行时分别管理；程序迁移只托管应用支持的 npm 包，不迁移 Node 本体、npm 本体或其他无关全局包。升级后会重新校验程序目录和 Junction。
 - Codex Desktop 根目录、配置、认证和 SQLite 状态保留本地；只迁移允许的会话、归档和附件子目录，不将整个 Codex 根目录 Junction 到目标盘。
 - 路径以实际检测结果展示；不存在的目录显示“尚未生成数据目录”，建议目标不冒充当前目录。OpenCode 配置与数据目录分别显示。Pi 外部 `sessionDir` 和项目目录不在迁移范围。
 - Skills 存储迁移使用官方功能，插件存储有单独迁移入口。

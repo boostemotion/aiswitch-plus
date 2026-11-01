@@ -137,6 +137,10 @@ fn plan_and_removals(
         command,
         native,
         wsl_distro: None,
+        managed_program_dir: super::program_locations::program_dir_for_launcher(
+            tool,
+            Path::new(&inst.path),
+        ),
     };
     Ok((plan, removals))
 }
@@ -611,6 +615,7 @@ fn wsl_plan_and_process(
         command,
         native: false,
         wsl_distro: Some(distro.into()),
+        managed_program_dir: None,
     };
     Ok((plan, process))
 }

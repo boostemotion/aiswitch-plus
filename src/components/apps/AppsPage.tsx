@@ -42,7 +42,9 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { AppId } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
+import { isWindows } from "@/lib/platform";
+import { toast } from "@/lib/toast";
 import { providersApi } from "@/lib/api/providers";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
@@ -77,6 +79,7 @@ import {
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ToolInstallRow } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
@@ -88,6 +91,7 @@ import {
   TOOL_NAMES,
   toolDisplayName,
   useToolManagement,
+  PROGRAM_RELOCATABLE_TOOLS,
   WSL_SHELL_FLAG_OPTIONS,
   WSL_SHELL_OPTIONS,
   type ToolLifecycleAction,
@@ -255,6 +259,10 @@ export function AppsPage() {
   const [pendingUninstall, setPendingUninstall] = useState<ToolName | null>(
     null,
   );
+  const [pendingInstall, setPendingInstall] = useState<{
+    tool: ToolName;
+    target: string;
+  } | null>(null);
   const [expanded, setExpanded] = useState<Partial<Record<ToolName, boolean>>>(
     {},
   );
@@ -335,6 +343,20 @@ export function AppsPage() {
     );
   };
 
+  const chooseProgramDirectory = async (tool: ToolName) => {
+    try {
+      const base = await settingsApi.pickDirectory("D:\\AI\\Programs");
+      if (!base) return;
+      const normalizedBase = base.replace(/[\\/]+$/, "");
+      setPendingInstall({
+        tool,
+        target: `${normalizedBase}\\AIswitch+\\${tool}`,
+      });
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
+
   const renderRow = (row: Row) =>
     row.kind === "desktop" ? (
       <AppRow
@@ -371,6 +393,7 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        onChooseProgramDirectory={() => void chooseProgramDirectory(row.tool)}
       />
     );
 
@@ -618,6 +641,22 @@ export function AppsPage() {
         onConfirm={tools.handleConfirmUpgrade}
         onCancel={tools.handleCancelUpgrade}
       />
+      <ConfirmDialog
+        isOpen={pendingInstall !== null}
+        title="选择 CLI 程序位置"
+        message={`程序包将安装到：\n${pendingInstall?.target ?? ""}\n\nnpm 的原命令入口会保留为兼容 Junction。数据目录仍由「设置 → 应用增强 → CLI 数据目录迁移」单独管理。`}
+        confirmText="安装到此位置"
+        variant="info"
+        onConfirm={() => {
+          if (!pendingInstall) return;
+          const pending = pendingInstall;
+          setPendingInstall(null);
+          void tools.handleRunToolAction([pending.tool], "install", {
+            programDir: pending.target,
+          });
+        }}
+        onCancel={() => setPendingInstall(null)}
+      />
     </>
   );
 }
@@ -704,6 +743,7 @@ function ToolRow({
   expanded,
   onToggleExpanded,
   visibility,
+  onChooseProgramDirectory,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -711,6 +751,7 @@ function ToolRow({
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
+  onChooseProgramDirectory: () => void;
 }) {
   const { t } = useTranslation();
   const info = tools.toolVersionByName.get(tool);
@@ -781,7 +822,17 @@ function ToolRow({
     <Button
       variant="neutral"
       size="compact"
-      onClick={() => void tools.handleRunToolAction([tool], action)}
+      onClick={() => {
+        if (
+          action === "install" &&
+          isWindows() &&
+          PROGRAM_RELOCATABLE_TOOLS.has(tool)
+        ) {
+          onChooseProgramDirectory();
+        } else {
+          void tools.handleRunToolAction([tool], action);
+        }
+      }}
       disabled={isVersionLoading || isBusy}
       aria-busy={isBusy}
     >
@@ -799,7 +850,14 @@ function ToolRow({
   ) : null;
 
   const installHint = t(`appsPage.installHint.${tool}`, { defaultValue: "" });
-  const meta = defaultInstall ? (
+  const meta = report?.managed_program_dir ? (
+    <span
+      className="min-w-0 truncate font-mono"
+      title={report.managed_program_dir}
+    >
+      程序：{report.managed_program_dir}
+    </span>
+  ) : defaultInstall ? (
     <>
       <span className="min-w-0 truncate font-mono" title={defaultInstall.path}>
         {defaultInstall.path}

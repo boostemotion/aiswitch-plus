@@ -366,12 +366,14 @@ export const settingsApi = {
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
     uninstallPlan?: ToolUninstallPlan,
+    programDir?: string,
   ): Promise<void> {
     await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
       uninstallPlan,
+      programDir: programDir ?? null,
     });
   },
 
@@ -433,6 +435,7 @@ export interface ToolUninstallPlan {
   command: string;
   native: boolean;
   wsl_distro: string | null;
+  managed_program_dir?: string | null;
 }
 
 /** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
@@ -469,6 +472,7 @@ export interface ToolInstallationReport {
   anchored: boolean;
   /** 默认那处是认不出安装渠道的原生可执行文件：不执行升级，command 为空。 */
   unmanaged: boolean;
+  managed_program_dir?: string | null;
 }
 
 export interface RectifierConfig {

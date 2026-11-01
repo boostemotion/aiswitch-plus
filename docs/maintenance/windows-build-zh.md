@@ -9,6 +9,7 @@
 - 本机工具位于 `D:\DevTools\aiswitch`；原生工具位于其中的 `vs-build-tools`，不要作为旧版本缓存删除。
 - Rust 由 `rust-toolchain.toml` 固定，pnpm 由 `package.json` 固定；前端依赖使用 `pnpm-lock.yaml`，Rust 使用 `src-tauri/Cargo.lock`。
 - `node_modules/`、`dist/`、`src-tauri/target/` 是本机构建产物，不进入源码提交；删除缓存后重新构建可能需要重新获取依赖和打包工具。
+- 应用托管的程序目录记录在 `~/.cc-switch/managed-program-dirs.json`；它只记录 CLI 包目录，不记录认证或会话数据。
 
 ## 为什么普通终端找不到 cl.exe
 
@@ -54,3 +55,9 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 ## 同步与发布
 
 源码提交推送至 `origin` 当前 v4 分支；上游更新从 `upstream` 获取，保留共同祖先。旧分支保留作历史参考，不把旧壳层整体合入新版。发布 tag、上传安装包或覆盖默认分支作为独立发布操作。
+
+## 程序安装位置流程
+
+首次安装支持自定义位置的 npm CLI 时，在「应用」页选择目标程序目录。程序安装完成后，AIswitch+ 将 npm 包复制到所选位置，并在原 npm 包目录保留 Junction；`pi` 等原有命令入口继续有效。后续升级仍使用该 CLI 的官方升级命令，完成后重新检查并恢复托管目录。卸载会验证包名后删除托管程序目录，数据目录和用户配置单独保留。
+
+原生 PowerShell/独立安装器只有在安装器本身支持自定义目录时才能整体迁移；当前界面不会把这类工具显示成可选程序位置。程序迁移与「应用增强」里的数据迁移是两个步骤。

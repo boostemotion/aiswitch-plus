@@ -55,6 +55,15 @@ export const TOOL_NAMES = [
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
+export const PROGRAM_RELOCATABLE_TOOLS = new Set<ToolName>([
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "openclaw",
+  "pi",
+  "dsh",
+]);
 
 export function hermesUninstallMayLeaveFiles(plan: ToolUninstallPlan) {
   return isWindows() && plan.tool === "hermes" && !plan.wsl_distro;
@@ -662,6 +671,7 @@ export function useToolManagement() {
       action: ToolLifecycleAction,
       wslOverrides: Record<string, WslShellPreference>,
       uninstallPlan?: ToolUninstallPlan,
+      programDir?: string,
     ) => {
       const isBatch = toolNames.length > 1;
 
@@ -689,12 +699,15 @@ export function useToolManagement() {
                 action,
                 wslOverrides,
                 uninstallPlan,
+                programDir,
               );
             } else {
               await settingsApi.runToolLifecycleAction(
                 [toolName],
                 action,
                 wslOverrides,
+                undefined,
+                programDir,
               );
             }
             if (action === "uninstall") {
@@ -899,7 +912,11 @@ export function useToolManagement() {
     async (
       requestedTools: ToolName[],
       action: ToolLifecycleAction,
-      options?: { fromBatchEntry?: boolean; uninstallPlan?: ToolUninstallPlan },
+      options?: {
+        fromBatchEntry?: boolean;
+        uninstallPlan?: ToolUninstallPlan;
+        programDir?: string;
+      },
     ) => {
       const toolNames = requestedTools.filter(
         (name) => !toolManagementState.busyTools.has(name),
@@ -933,6 +950,7 @@ export function useToolManagement() {
             action,
             wslOverrides,
             options?.uninstallPlan,
+            options?.programDir,
           );
           return;
         }

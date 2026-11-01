@@ -15,6 +15,8 @@ use tauri::AppHandle;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
+#[path = "program_locations.rs"]
+mod program_locations;
 #[path = "tool_node_requirement.rs"]
 mod tool_node_requirement;
 #[path = "tool_uninstall.rs"]
@@ -300,6 +302,8 @@ pub struct ToolUninstallPlan {
     command: String,
     native: bool,
     wsl_distro: Option<String>,
+    #[serde(default)]
+    managed_program_dir: Option<String>,
 }
 
 /// One installation offered in the uninstall dialog: a plan, or why it must be removed manually.
@@ -322,6 +326,7 @@ pub async fn prepare_tool_uninstall(
         return Err(format!("Unsupported tool action target: {tool}"));
     }
     tokio::task::spawn_blocking(move || {
+        program_locations::remember_existing_managed_program(&tool)?;
         let pref = wsl_shell_by_tool
             .as_ref()
             .and_then(|prefs| prefs.get(&tool));
@@ -337,6 +342,7 @@ pub async fn run_tool_lifecycle_action(
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
     uninstall_plan: Option<ToolUninstallPlan>,
+    mut program_dir: Option<String>,
 ) -> Result<(), String> {
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
@@ -355,12 +361,27 @@ pub async fn run_tool_lifecycle_action(
                         .as_ref()
                         .and_then(|prefs| prefs.get(*tool));
                     tool_uninstall::uninstall(tool, pref, &plan)?;
+                    if let Some(managed_dir) = plan.managed_program_dir.as_deref() {
+                        program_locations::remove_managed_program(tool, &managed_dir)?;
+                    }
                 }
                 Ok(())
             })
             .await;
     }
     let action = ToolLifecycleAction::from_str(&action)?;
+    if program_dir.is_some()
+        && (!matches!(action, ToolLifecycleAction::Install) || requested.len() != 1)
+    {
+        return Err("自定义程序目录只能用于单个工具的首次安装".into());
+    }
+    if let Some(base) = program_dir.as_deref() {
+        if !program_locations::supports_custom_location(requested[0]) {
+            return Err(format!("{} 不支持自定义程序目录", requested[0]));
+        }
+        let target = program_locations::selected_target(base, requested[0])?;
+        program_dir = Some(target.to_string_lossy().into_owned());
+    }
     if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
             tool_node_requirement::ensure_update_node(tool).await?;
@@ -375,9 +396,29 @@ pub async fn run_tool_lifecycle_action(
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
     TOOL_LIFECYCLE
         .run(requested, move |tools| {
-            let command_line =
-                build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?;
-            run_tool_lifecycle_silently(&command_line, label, tools)
+            for tool in tools {
+                program_locations::remember_existing_managed_program(*tool)?;
+            }
+            let command_line = if program_dir.is_some() {
+                let tool = tools[0];
+                let npm = npm_install_command_for(tool)
+                    .ok_or_else(|| format!("{tool} 没有可托管的 npm 安装包"))?;
+                #[cfg(target_os = "windows")]
+                {
+                    format!("call {npm}")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    return Err("自定义 CLI 程序目录目前仅支持 Windows".into());
+                }
+            } else {
+                build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?
+            };
+            run_tool_lifecycle_silently(&command_line, label, tools)?;
+            for tool in tools {
+                program_locations::reconcile_managed_program(*tool, program_dir.as_deref())?;
+            }
+            Ok(())
         })
         .await
 }
@@ -4896,6 +4937,8 @@ pub struct ToolInstallationReport {
     /// 默认那处是认不出安装渠道的原生可执行文件（见 `UpdateCommand::Unmanaged`）：
     /// 不会执行升级，此时 `command` 为空；前端跳过该工具并提示用原安装方式升级。
     unmanaged: bool,
+    /// AIswitch+-managed npm payload location; distinct from the command shim path and data home.
+    managed_program_dir: Option<String>,
 }
 
 /// 探测各工具的安装分布：枚举所有安装、标记冲突、生成锚定升级命令。只读、无副作用。
@@ -4923,6 +4966,7 @@ pub async fn probe_tool_installations(
                 let is_conflict = is_conflicting(&installs);
                 ToolInstallationReport {
                     tool: tool.to_string(),
+                    managed_program_dir: program_locations::program_dir_for_display(tool),
                     installs,
                     is_conflict,
                     needs_confirmation,
