@@ -232,7 +232,7 @@ fn copy_to_stage(source: &Path, target: &Path) -> Result<PathBuf, String> {
             stage.display()
         )
     })?;
-    if let Err(error) = copy_directory_tree(source, &stage) {
+    if let Err(error) = copy_directory_tree(source, &stage, source) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
@@ -261,7 +261,7 @@ fn unique_sibling(path: &Path, prefix: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> {
+fn copy_directory_tree(source: &Path, destination: &Path, root: &Path) -> Result<(), String> {
     for entry in fs::read_dir(source)
         .map_err(|error| format!("Unable to read {}: {error}", source.display()))?
     {
@@ -270,7 +270,11 @@ fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> 
         let to = destination.join(entry.file_name());
         let metadata = fs::symlink_metadata(&from)
             .map_err(|error| format!("Unable to inspect {}: {error}", from.display()))?;
-        if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+        if metadata.file_type().is_symlink() && is_windows_symbolic_link(&from)? {
+            copy_symbolic_link(&from, &to, root)?;
+            continue;
+        }
+        if is_reparse_point(&metadata) {
             return Err(format!(
                 "Managed migration does not follow linked entries: {}",
                 from.display()
@@ -279,7 +283,7 @@ fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> 
         if metadata.is_dir() {
             fs::create_dir(&to)
                 .map_err(|error| format!("Unable to create {}: {error}", to.display()))?;
-            copy_directory_tree(&from, &to)?;
+            copy_directory_tree(&from, &to, root)?;
         } else if metadata.is_file() {
             fs::copy(&from, &to)
                 .map_err(|error| format!("Unable to copy {}: {error}", from.display()))?;
@@ -291,6 +295,83 @@ fn copy_directory_tree(source: &Path, destination: &Path) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn copy_symbolic_link(source: &Path, destination: &Path, root: &Path) -> Result<(), String> {
+    use std::os::windows::fs::{symlink_dir, symlink_file, FileTypeExt};
+
+    let target = fs::read_link(source)
+        .map_err(|error| format!("Unable to read symbolic link {}: {error}", source.display()))?;
+    if !target.is_absolute() {
+        return Err(format!(
+            "Managed migration cannot safely preserve a relative symbolic link: {}",
+            source.display()
+        ));
+    }
+    let resolved = fs::canonicalize(source).map_err(|error| {
+        format!(
+            "Unable to resolve symbolic link {}: {error}",
+            source.display()
+        )
+    })?;
+    let root = fs::canonicalize(root).map_err(|error| {
+        format!(
+            "Unable to resolve migration source {}: {error}",
+            root.display()
+        )
+    })?;
+    if resolved.starts_with(&root) {
+        return Err(format!(
+            "Managed migration cannot preserve a link into its source: {}",
+            source.display()
+        ));
+    }
+    let kind = fs::symlink_metadata(source)
+        .map_err(|error| {
+            format!(
+                "Unable to inspect symbolic link {}: {error}",
+                source.display()
+            )
+        })?
+        .file_type();
+    let result = if kind.is_symlink_dir() {
+        symlink_dir(&target, destination)
+    } else if kind.is_symlink_file() {
+        symlink_file(&target, destination)
+    } else {
+        return Err(format!(
+            "Managed migration encountered unsupported symbolic link target: {}",
+            source.display()
+        ));
+    };
+    result.map_err(|error| {
+        format!(
+            "Unable to preserve symbolic link {}: {error}",
+            destination.display()
+        )
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn is_windows_symbolic_link(path: &Path) -> Result<bool, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000000C;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut data = WIN32_FIND_DATAW::default();
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(format!(
+            "Unable to inspect link {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    unsafe { FindClose(handle) };
+    Ok(data.dwReserved0 == IO_REPARSE_TAG_SYMLINK)
 }
 
 #[cfg(target_os = "windows")]
@@ -460,5 +541,61 @@ mod tests {
             fs::read_to_string(source.join("source.json")).expect("source remains"),
             "source"
         );
+    }
+
+    #[test]
+    fn migration_preserves_symbolic_links_without_following_them() {
+        use std::os::windows::fs::symlink_dir;
+
+        let root = tempfile::TempDir::new().expect("create fixture");
+        let source = root.path().join(".omp").join("agent");
+        let destination = root.path().join("managed").join("omp");
+        let external = root.path().join("external-skills");
+        fs::create_dir_all(&source).expect("create source");
+        fs::create_dir_all(&external).expect("create external target");
+        fs::write(external.join("skill.md"), "external").expect("write external target");
+        symlink_dir(&external, source.join("skills")).expect("create symbolic link");
+
+        prepare(
+            &[mapping(
+                source.clone(),
+                destination.clone(),
+                destination.clone(),
+            )],
+            true,
+        )
+        .expect("migrate source with symbolic link");
+
+        let copied = destination.join("skills");
+        assert!(fs::symlink_metadata(&copied)
+            .expect("inspect copied link")
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(copied).expect("read copied link"), external);
+        assert_eq!(
+            fs::read_to_string(external.join("skill.md")).expect("external target remains"),
+            "external"
+        );
+        assert!(junction_matches(&source, &destination).expect("source stays compatible"));
+    }
+
+    #[test]
+    fn migration_refuses_nested_junction_and_keeps_source() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let external = root.path().join("external");
+        let target = root.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&external).unwrap();
+        fs::write(external.join("keep"), "data").unwrap();
+        junction::create(&external, source.join("linked")).unwrap();
+        assert!(prepare(
+            &[mapping(source.clone(), target.clone(), target.clone())],
+            true
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(external.join("keep")).unwrap(), "data");
+        assert!(junction::exists(source.join("linked")).unwrap());
+        assert!(!target.exists());
     }
 }
