@@ -473,6 +473,8 @@ export interface ToolInstallationReport {
   /** 默认那处是认不出安装渠道的原生可执行文件：不执行升级，command 为空。 */
   unmanaged: boolean;
   managed_program_dir?: string | null;
+  /** 默认命令入口解析 Junction 后的实际路径，仅用于显示。 */
+  resolved_default_path?: string | null;
 }
 
 export interface RectifierConfig {

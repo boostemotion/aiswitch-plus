@@ -850,12 +850,11 @@ function ToolRow({
   ) : null;
 
   const installHint = t(`appsPage.installHint.${tool}`, { defaultValue: "" });
-  const meta = report?.managed_program_dir ? (
-    <span
-      className="min-w-0 truncate font-mono"
-      title={report.managed_program_dir}
-    >
-      程序：{report.managed_program_dir}
+  const resolvedProgramPath =
+    report?.managed_program_dir ?? report?.resolved_default_path;
+  const meta = resolvedProgramPath ? (
+    <span className="min-w-0 truncate font-mono" title={resolvedProgramPath}>
+      程序：{resolvedProgramPath}
     </span>
   ) : defaultInstall ? (
     <>

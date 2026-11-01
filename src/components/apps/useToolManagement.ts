@@ -694,21 +694,38 @@ export function useToolManagement() {
             const previousLatestVersion = previousTool?.latest_version ?? null;
 
             if (action === "uninstall") {
-              await settingsApi.runToolLifecycleAction(
-                [toolName],
-                action,
-                wslOverrides,
-                uninstallPlan,
-                programDir,
-              );
+              if (programDir !== undefined) {
+                await settingsApi.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                  uninstallPlan,
+                  programDir,
+                );
+              } else {
+                await settingsApi.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                  uninstallPlan,
+                );
+              }
             } else {
-              await settingsApi.runToolLifecycleAction(
-                [toolName],
-                action,
-                wslOverrides,
-                undefined,
-                programDir,
-              );
+              if (programDir !== undefined) {
+                await settingsApi.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                  undefined,
+                  programDir,
+                );
+              } else {
+                await settingsApi.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                );
+              }
             }
             if (action === "uninstall") {
               const nextReports = { ...toolManagementState.installReports };

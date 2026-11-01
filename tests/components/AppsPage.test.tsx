@@ -30,6 +30,7 @@ type ToolVersions = Awaited<ReturnType<typeof settingsApi.getToolVersions>>;
 
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
+  pickDirectory: vi.fn(),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -172,6 +173,12 @@ async function openUninstall(name: string) {
   );
 }
 
+async function submitInstallWithDirectory(button: HTMLElement) {
+  fireEvent.click(button);
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "安装到此位置" }));
+}
+
 function updateButton(name: string) {
   return card(name).getByRole("button", { name: "settings.toolUpdate" });
 }
@@ -243,6 +250,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     mocks.copyText.mockReset().mockResolvedValue(undefined);
+    mocks.pickDirectory.mockReset().mockResolvedValue("D:\\AI\\Programs");
     outdated.add("claude").add("codex").add("gemini");
     mocks.getToolVersions
       .mockReset()
@@ -791,6 +799,35 @@ describe("AppsPage concurrent CLI upgrades", () => {
         plan,
       ),
     );
+  });
+
+  it("shows the resolved Junction target for the default installation", async () => {
+    const list = mocks.listToolInstallations.getMockImplementation()!;
+    mocks.listToolInstallations.mockImplementationOnce(
+      async (tools: string[]) =>
+        ((await list(tools)) as ToolInstallationReport[]).map((item) =>
+          item.tool === "grok"
+            ? {
+                ...item,
+                installs: [
+                  {
+                    path: "C:/Users/me/.grok/bin/grok.exe",
+                    version: "1.0.0",
+                    runnable: true,
+                    error: null,
+                    source: "system",
+                    is_path_default: true,
+                  },
+                ],
+                resolved_default_path: "D:/AI/grok/bin/grok.exe",
+              }
+            : item,
+        ),
+    );
+    await renderApps();
+    expect(
+      card("Grok Build").getByText("程序：D:/AI/grok/bin/grok.exe"),
+    ).toBeInTheDocument();
   });
 
   it("offers only manual uninstall when a plan cannot be prepared", async () => {
@@ -1358,7 +1395,11 @@ describe("AppsPage concurrent CLI upgrades", () => {
               : "settings.toolUpdate",
         });
       const view = await renderApps();
-      fireEvent.click(actionButton());
+      if (action === "install") {
+        await submitInstallWithDirectory(actionButton());
+      } else {
+        fireEvent.click(actionButton());
+      }
       await waitFor(() =>
         expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1),
       );
@@ -1394,14 +1435,15 @@ describe("AppsPage concurrent CLI upgrades", () => {
       );
       await renderApps();
       const versionChecks = mocks.getToolVersions.mock.calls.length;
-      fireEvent.click(
-        card("Claude Code").getByRole("button", {
-          name:
-            action === "install"
-              ? "settings.toolInstall"
-              : "settings.toolUpdate",
-        }),
-      );
+      const actionButton = card("Claude Code").getByRole("button", {
+        name:
+          action === "install" ? "settings.toolInstall" : "settings.toolUpdate",
+      });
+      if (action === "install") {
+        await submitInstallWithDirectory(actionButton);
+      } else {
+        fireEvent.click(actionButton);
+      }
       await waitFor(() =>
         expect(mocks.info).toHaveBeenCalledWith(
           "settings.toolActionInProgress",
@@ -1863,12 +1905,14 @@ describe("AppsPage concurrent CLI upgrades", () => {
       name: "settings.toolInstall",
     });
     expect(install).toBeEnabled();
-    fireEvent.click(install);
+    await submitInstallWithDirectory(install);
     await waitFor(() => expect(isReady("Codex")).toBe(true));
     expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
       ["codex"],
       "install",
       {},
+      undefined,
+      "D:\\AI\\Programs\\AIswitch+\\codex",
     );
     expect(updateButton("Claude Code")).toBeDisabled();
     await act(async () => claudeRun.resolve());

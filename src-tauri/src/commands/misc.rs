@@ -4939,6 +4939,37 @@ pub struct ToolInstallationReport {
     unmanaged: bool,
     /// AIswitch+-managed npm payload location; distinct from the command shim path and data home.
     managed_program_dir: Option<String>,
+    /// Resolved path of the default executable, with Windows Junctions expanded for display only.
+    resolved_default_path: Option<String>,
+}
+
+fn resolved_install_path_for_display(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        return text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+    }
+    #[cfg(not(target_os = "windows"))]
+    text.into_owned()
+}
+
+fn path_comparison_key(path: &str) -> String {
+    let normalized = path.replace('/', "\\");
+    #[cfg(target_os = "windows")]
+    let normalized = {
+        let normalized = normalized
+            .strip_prefix(r"\\?\UNC\")
+            .map(|unc| format!(r"\\{unc}"))
+            .or_else(|| normalized.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or(normalized);
+        normalized.trim_end_matches('\\').to_ascii_lowercase()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let normalized = normalized.trim_end_matches('\\').to_string();
+    normalized
 }
 
 /// 探测各工具的安装分布：枚举所有安装、标记冲突、生成锚定升级命令。只读、无副作用。
@@ -4964,9 +4995,18 @@ pub async fn probe_tool_installations(
                     UpdateCommand::Unmanaged => (String::new(), false, true),
                 };
                 let is_conflict = is_conflicting(&installs);
+                let resolved_default_path = installs
+                    .iter()
+                    .find(|install| install.is_path_default)
+                    .and_then(|install| {
+                        let resolved = resolved_install_path_for_display(&install.real);
+                        (path_comparison_key(&install.path) != path_comparison_key(&resolved))
+                            .then_some(resolved)
+                    });
                 ToolInstallationReport {
                     tool: tool.to_string(),
                     managed_program_dir: program_locations::program_dir_for_display(tool),
+                    resolved_default_path,
                     installs,
                     is_conflict,
                     needs_confirmation,
@@ -6613,6 +6653,24 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolved_install_display_normalizes_extended_windows_paths() {
+        let entry = r"C:\Users\me\.grok\bin\grok.exe";
+        let unchanged = r"\\?\C:\Users\me\.grok\bin\grok.exe";
+        let junction_target = r"\\?\D:\AI\grok\bin\grok.exe";
+
+        assert_eq!(path_comparison_key(entry), path_comparison_key(unchanged));
+        assert_ne!(
+            path_comparison_key(entry),
+            path_comparison_key(junction_target)
+        );
+        assert_eq!(
+            resolved_install_path_for_display(Path::new(junction_target)),
+            r"D:\AI\grok\bin\grok.exe"
+        );
+    }
 
     #[test]
     fn shell_command_missing_matches_shell_formats_only() {
