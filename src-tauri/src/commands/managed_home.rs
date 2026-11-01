@@ -7,6 +7,7 @@ pub enum AdditionalHomeTool {
     Mcode,
     Kimi,
     Dsh,
+    Omp,
 }
 
 #[cfg(target_os = "windows")]
@@ -17,6 +18,7 @@ impl AdditionalHomeTool {
             Self::Mcode => Ok(crate::mcode_config::data_dir()),
             Self::Kimi => Ok(crate::kimi_config::data_dir()),
             Self::Dsh => Ok(crate::dsh_config::data_dir()),
+            Self::Omp => crate::omp_config::get_omp_data_dir().map_err(|error| error.to_string()),
         }
     }
 
@@ -27,6 +29,7 @@ impl AdditionalHomeTool {
             Self::Mcode => (settings.mcode_home_dir, r"D:\AI\minimax"),
             Self::Kimi => (settings.kimi_home_dir, r"D:\AI\kimi"),
             Self::Dsh => (settings.dsh_home_dir, r"D:\AI\deepseek"),
+            Self::Omp => (settings.omp_home_dir, r"D:\AI\omp"),
         };
         saved
             .as_deref()
@@ -56,6 +59,7 @@ impl AdditionalHomeTool {
             Self::Mcode => settings.mcode_home_dir = path,
             Self::Kimi => settings.kimi_home_dir = path,
             Self::Dsh => settings.dsh_home_dir = path,
+            Self::Omp => settings.omp_home_dir = path,
         })
         .map_err(|error| error.to_string())
     }
@@ -452,6 +456,7 @@ mod tests {
                 "MAVIS_DATA_DIR",
                 "KIMI_CODE_HOME",
                 "DSH_HOME",
+                "PI_CONFIG_DIR",
             ];
             let previous = keys.iter().map(|&key| (key, env::var_os(key))).collect();
             for key in keys {
@@ -488,6 +493,7 @@ mod tests {
             (AdditionalHomeTool::Mcode, ".minimax"),
             (AdditionalHomeTool::Kimi, ".kimi-code"),
             (AdditionalHomeTool::Dsh, ".dsh"),
+            (AdditionalHomeTool::Omp, ".omp/agent"),
         ] {
             let source = tool.source().unwrap();
             assert_eq!(source, home.join(relative));

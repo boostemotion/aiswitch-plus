@@ -21,6 +21,7 @@ pub(crate) fn supports_custom_location(tool: &str) -> bool {
                 | "pi"
                 | "mcode"
                 | "dsh"
+                | "omp"
         )
 }
 
@@ -68,6 +69,33 @@ pub(crate) fn remove_managed_program(tool: &str, expected: &str) -> Result<(), S
             return Err("托管程序位置已变化，拒绝删除".into());
         }
         if !target.exists() {
+            let mut dirs = load();
+            dirs.remove(tool);
+            return save(&dirs);
+        }
+        if tool == "omp" {
+            let metadata = fs::symlink_metadata(&target)
+                .map_err(|e| format!("无法检查 Oh My Pi 程序目录: {e}"))?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("Oh My Pi 程序目录类型已变化，拒绝删除".into());
+            }
+            let executable = target.join("omp.exe");
+            match fs::symlink_metadata(&executable) {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                    fs::remove_file(&executable)
+                        .map_err(|e| format!("无法删除 Oh My Pi 程序文件: {e}"))?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err("Oh My Pi 程序文件类型已变化，拒绝删除".into()),
+            }
+            if fs::read_dir(&target)
+                .map_err(|e| format!("无法读取 Oh My Pi 程序目录: {e}"))?
+                .next()
+                .is_none()
+            {
+                fs::remove_dir(&target)
+                    .map_err(|e| format!("无法删除空的 Oh My Pi 程序目录: {e}"))?;
+            }
             let mut dirs = load();
             dirs.remove(tool);
             return save(&dirs);
@@ -129,6 +157,12 @@ pub(crate) fn program_dir_for_launcher(tool: &str, launcher: &Path) -> Option<St
     let target = saved(tool)?;
     #[cfg(target_os = "windows")]
     {
+        if tool == "omp" {
+            let executable = target.join("omp.exe");
+            let launcher = fs::canonicalize(launcher).ok()?;
+            let executable = fs::canonicalize(executable).ok()?;
+            return (launcher == executable).then(|| target.display().to_string());
+        }
         let source = npm_package_path(tool)?;
         let modules = source.ancestors().find(|path| {
             path.file_name()
@@ -149,6 +183,16 @@ pub(crate) fn program_dir_for_launcher(tool: &str, launcher: &Path) -> Option<St
 #[cfg(target_os = "windows")]
 pub(crate) fn selected_target(base: &str, tool: &str) -> Result<PathBuf, String> {
     let target = PathBuf::from(base);
+    if tool == "omp" {
+        validate_standalone_target(&target)?;
+        if target.exists()
+            && saved(tool).as_deref() != Some(target.as_path())
+            && has_entries(&target)?
+        {
+            return Err(format!("目标程序目录已有内容: {}", target.display()));
+        }
+        return Ok(target);
+    }
     let source = npm_package_path(tool).ok_or_else(|| "无法确定 npm 全局包目录".to_string())?;
     validate_target(&target, &source)?;
     if target.exists() && saved(tool).as_deref() != Some(target.as_path()) && has_entries(&target)?
@@ -156,6 +200,35 @@ pub(crate) fn selected_target(base: &str, tool: &str) -> Result<PathBuf, String>
         return Err(format!("目标程序目录已有内容: {}", target.display()));
     }
     Ok(target)
+}
+
+#[cfg(target_os = "windows")]
+fn validate_standalone_target(target: &Path) -> Result<(), String> {
+    if !target.is_absolute() {
+        return Err("程序目录必须是绝对路径".into());
+    }
+    if target
+        .to_string_lossy()
+        .chars()
+        .any(|c| c == '\0' || c == '\r' || c == '\n')
+    {
+        return Err("程序目录包含无效字符".into());
+    }
+    if fs::symlink_metadata(target).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err("程序目标不能是符号链接或 Junction".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn validate_omp_executable(target: &Path) -> Result<(), String> {
+    let executable = target.join("omp.exe");
+    let metadata = fs::symlink_metadata(&executable)
+        .map_err(|e| format!("无法验证 Oh My Pi 程序文件 {}: {e}", executable.display()))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("Oh My Pi 安装器没有在所选程序目录生成 omp.exe".into());
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -259,6 +332,9 @@ fn has_entries(path: &Path) -> Result<bool, String> {
 
 #[cfg(target_os = "windows")]
 pub(crate) fn remember_existing_managed_program(tool: &str) -> Result<(), String> {
+    if tool == "omp" {
+        return Ok(());
+    }
     if !supports_custom_location(tool) {
         return Ok(());
     }
@@ -290,6 +366,16 @@ pub(crate) fn reconcile_managed_program(
     requested_target: Option<&str>,
 ) -> Result<(), String> {
     if !supports_custom_location(tool) {
+        return Ok(());
+    }
+    if tool == "omp" {
+        let target = requested_target.map(PathBuf::from).or_else(|| saved(tool));
+        let Some(target) = target else {
+            return Ok(());
+        };
+        validate_standalone_target(&target)?;
+        validate_omp_executable(&target)?;
+        save_tool(tool, &target)?;
         return Ok(());
     }
     let source = npm_package_path(tool).ok_or_else(|| "无法确定 npm 全局包目录".to_string())?;
@@ -412,6 +498,25 @@ mod tests {
         assert!(validate_target(Path::new("relative"), source).is_err());
         assert!(validate_target(&source.join("nested"), source).is_err());
         assert!(validate_target(source.parent().unwrap(), source).is_err());
+    }
+
+    #[test]
+    fn omp_custom_target_must_be_an_empty_normal_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("omp");
+        assert!(selected_target(target.to_str().unwrap(), "omp").is_ok());
+
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("existing"), "keep").unwrap();
+        assert!(selected_target(target.to_str().unwrap(), "omp").is_err());
+    }
+
+    #[test]
+    fn omp_program_reconcile_requires_the_binary_in_the_selected_directory() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(validate_omp_executable(root.path()).is_err());
+        fs::write(root.path().join("omp.exe"), "binary").unwrap();
+        assert!(validate_omp_executable(root.path()).is_ok());
     }
 
     #[test]

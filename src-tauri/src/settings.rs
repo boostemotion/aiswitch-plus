@@ -575,6 +575,9 @@ pub struct AppSettings {
     pub pi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
+    /// Windows target for the Oh My Pi agent data Junction; separate from config-dir override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omp_home_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -723,6 +726,7 @@ impl Default for AppSettings {
             hermes_config_dir: None,
             pi_config_dir: None,
             omp_config_dir: None,
+            omp_home_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -820,6 +824,13 @@ impl AppSettings {
 
         self.omp_config_dir = self
             .omp_config_dir
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        self.omp_home_dir = self
+            .omp_home_dir
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())

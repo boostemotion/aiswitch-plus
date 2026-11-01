@@ -35,6 +35,7 @@ describe("managed data directories", () => {
     ["mcode", "MiniMax Code"],
     ["kimi", "Kimi Code"],
     ["dsh", "DeepSeek Harness"],
+    ["omp", "Oh My Pi"],
   ])(
     "migrates %s only after directory selection and confirmation",
     async (tool, name) => {
@@ -111,6 +112,6 @@ describe("managed data directories", () => {
     );
     await screen.findAllByText("E:/actual/data");
     expect(screen.queryByText("D:/AI/suggested")).not.toBeInTheDocument();
-    expect(screen.getAllByText("· 已迁移")).toHaveLength(9);
+    expect(screen.getAllByText("· 已迁移")).toHaveLength(10);
   });
 });

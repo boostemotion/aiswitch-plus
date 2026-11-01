@@ -6,7 +6,7 @@
 
 | 功能 | 入口 | 当前范围 |
 | --- | --- | --- |
-| 程序与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下 npm 管理的 Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw、Pi、DeepSeek Harness 首次安装可选程序目录；安装后原 npm 入口保留 Junction，升级后自动恢复托管位置。Grok/MiniMax/Kimi/Antigravity 等官方安装器仍按原生安装器边界处理。数据目录另行支持 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、MiniMax Code、Kimi Code、DeepSeek Harness |
+| 程序与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下 npm 管理的 Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw、Pi、DeepSeek Harness 首次安装可选程序目录；Oh My Pi 首次安装强制使用官方 Binary 安装器并写入所选目录；安装后原命令入口保留兼容性。Grok/MiniMax/Kimi/Antigravity 等其他官方安装器仍按原生安装器边界处理。数据目录另行支持 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、Oh My Pi、MiniMax Code、Kimi Code、DeepSeek Harness |
 | Codex 历史导入导出 | 设置 → 应用增强；会话页导出所选 | ZIP 导出、预览、选择性导入、冲突与哈希校验、mtime 保留、普通及压缩 rollout 兼容；导入成功后刷新会话查询；附带历史可见性修复 |
 | 会话废纸篓 | 会话页 → 废纸篓 | 支持的文件会话先移入产品废纸篓；批量恢复、全选/取消全选、二次确认后永久删除；展示供应商、会话 ID、删除时间及原路径 |
 | YOLO | 设置 → 应用增强 | Claude/Codex 独立或一键开启、状态检查、聚焦刷新、修改前备份和最近 10 份保留；跨供应商切换及路由接管已有回归覆盖 |

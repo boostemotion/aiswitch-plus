@@ -401,11 +401,15 @@ pub async fn run_tool_lifecycle_action(
             }
             let command_line = if program_dir.is_some() {
                 let tool = tools[0];
-                let npm = npm_install_command_for(tool)
-                    .ok_or_else(|| format!("{tool} 没有可托管的 npm 安装包"))?;
                 #[cfg(target_os = "windows")]
                 {
-                    format!("call {npm}")
+                    if tool == "omp" {
+                        omp_install_windows_command_at(program_dir.as_deref().unwrap())
+                    } else {
+                        let npm = npm_install_command_for(tool)
+                            .ok_or_else(|| format!("{tool} 没有可托管的 npm 安装包"))?;
+                        format!("call {npm}")
+                    }
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
@@ -807,6 +811,18 @@ fn omp_install_windows_command() -> String {
     format!(
         "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(OMP_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn omp_install_windows_command_at(install_dir: &str) -> String {
+    let script = format!(
+        "$env:PI_INSTALL_DIR = '{}'; & ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary",
+        install_dir.replace('\'', "''")
+    );
+    format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&script)
     )
 }
 
@@ -7765,6 +7781,28 @@ mod tests {
                 Some(format!("omp update || {OMP_INSTALL_UNIX}").as_str())
             );
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn omp_custom_program_install_forces_binary_installer_at_selected_directory() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+        let command = omp_install_windows_command_at(r"D:\AI\AIswitch+\omp");
+        let encoded = command
+            .split_whitespace()
+            .last()
+            .expect("encoded PowerShell script");
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let utf16: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let script = String::from_utf16(&utf16).unwrap();
+
+        assert!(script.contains("$env:PI_INSTALL_DIR = 'D:\\AI\\AIswitch+\\omp'"));
+        assert!(script.ends_with("-Binary"));
+        assert!(script.contains("https://omp.sh/install.ps1"));
     }
 
     #[test]

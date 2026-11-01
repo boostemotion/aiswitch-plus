@@ -830,6 +830,23 @@ describe("AppsPage concurrent CLI upgrades", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers Oh My Pi's selectable program directory on Windows", async () => {
+    missing.add("omp");
+    await renderApps();
+    await submitInstallWithDirectory(
+      card("Oh My Pi").getByRole("button", { name: "settings.toolInstall" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+        ["omp"],
+        "install",
+        {},
+        undefined,
+        "D:\\AI\\Programs\\AIswitch+\\omp",
+      ),
+    );
+  });
+
   it("offers only manual uninstall when a plan cannot be prepared", async () => {
     mocks.prepareToolUninstall.mockRejectedValueOnce(
       new Error("Unverified Homebrew owner: mise"),

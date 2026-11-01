@@ -63,6 +63,7 @@ export const PROGRAM_RELOCATABLE_TOOLS = new Set<ToolName>([
   "openclaw",
   "pi",
   "dsh",
+  "omp",
 ]);
 
 export function hermesUninstallMayLeaveFiles(plan: ToolUninstallPlan) {

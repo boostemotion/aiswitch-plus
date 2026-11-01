@@ -19,9 +19,10 @@ const TOOLS = [
   ["mcode", "MiniMax Code"],
   ["kimi", "Kimi Code"],
   ["dsh", "DeepSeek Harness"],
+  ["omp", "Oh My Pi"],
 ] as const;
 type Tool = (typeof TOOLS)[number][0];
-const ADDITIONAL_TOOLS = new Set<Tool>(["pi", "mcode", "kimi", "dsh"]);
+const ADDITIONAL_TOOLS = new Set<Tool>(["pi", "mcode", "kimi", "dsh", "omp"]);
 interface HomeStatus {
   managed: boolean;
   needsMigration: boolean;
