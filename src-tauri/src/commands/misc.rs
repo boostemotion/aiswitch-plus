@@ -16,7 +16,7 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 #[path = "program_locations.rs"]
-mod program_locations;
+pub(super) mod program_locations;
 #[path = "tool_node_requirement.rs"]
 mod tool_node_requirement;
 #[path = "tool_uninstall.rs"]
@@ -2640,7 +2640,7 @@ fn merge_path_segments_win(parts: &[&str]) -> String {
 /// 构建某工具的候选搜索目录（原生安装优先，PATH 兜底）。
 /// 单探兜底 (`scan_cli_version`) 与全量枚举 (`enumerate_tool_installations`) 共用，
 /// 确保两条路径看到的是同一组安装位置。
-fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
+pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
 
     // 常见的安装路径（原生安装优先）
@@ -2726,6 +2726,10 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
         if let Some(local_data) = dirs::data_local_dir() {
+            if tool == "omp" {
+                // The official Windows binary installer defaults to %LOCALAPPDATA%\omp.
+                push_unique_path(&mut search_paths, local_data.join("omp"));
+            }
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
                 // (#6061, #6047).
@@ -10854,6 +10858,10 @@ mod tests {
         let home = dirs::home_dir().expect("home should resolve");
         let bun_bin = home.join(".bun").join("bin");
         assert!(build_tool_search_paths("omp").contains(&bun_bin));
+        #[cfg(target_os = "windows")]
+        assert!(
+            build_tool_search_paths("omp").contains(&dirs::data_local_dir().unwrap().join("omp"))
+        );
         // Other Bun-installable tools keep their previous search set.
         assert!(!build_tool_search_paths("gemini").contains(&bun_bin));
     }

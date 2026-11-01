@@ -345,12 +345,12 @@ export function AppsPage() {
 
   const chooseProgramDirectory = async (tool: ToolName) => {
     try {
-      const base = await settingsApi.pickDirectory("D:\\AI\\Programs");
+      const base = await settingsApi.pickDirectory("D:\\AI");
       if (!base) return;
       const normalizedBase = base.replace(/[\\/]+$/, "");
       setPendingInstall({
         tool,
-        target: `${normalizedBase}\\AIswitch+\\${tool}`,
+        target: `${normalizedBase}\\${tool === "omp" ? "oh-my-pi" : tool}\\program`,
       });
     } catch (error) {
       toast.error(String(error));
@@ -644,7 +644,7 @@ export function AppsPage() {
       <ConfirmDialog
         isOpen={pendingInstall !== null}
         title="选择 CLI 程序位置"
-        message={`程序包将安装到：\n${pendingInstall?.target ?? ""}\n\nnpm 的原命令入口会保留为兼容 Junction。数据目录仍由「设置 → 应用增强 → CLI 数据目录迁移」单独管理。`}
+        message={`程序将安装到：\n${pendingInstall?.target ?? ""}\n\n${pendingInstall?.tool === "omp" ? "使用 Oh My Pi 官方二进制安装器，并将程序目录加入 PATH。" : "npm 的原包路径会保留为兼容 Junction。"}数据目录仍由「设置 → 应用增强 → CLI 数据目录迁移」单独管理。`}
         confirmText="安装到此位置"
         variant="info"
         onConfirm={() => {

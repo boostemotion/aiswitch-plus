@@ -28,13 +28,13 @@
 | 工具安装/更新诊断 | 设置 → 应用增强；记录真实子进程结果，最多保留 100 条日志 |
 | 只检查版本并打开发布页 | 前后端均禁用应用内下载安装；检查 AIswitch+ 自己的发布源，避免把官方安装包当作本产品更新 |
 
-目录迁移现增加 Pi、MiniMax Code、Kimi Code、DeepSeek Harness：分别使用官方适配器解析的 `.pi/agent`、`.minimax`、`.kimi-code`、`.dsh` 数据目录。沿用 Pi 设置目录及 `PI_CODING_AGENT_DIR`、`MINIMAX_DATA_DIR` / `MAVIS_DATA_DIR`、`KIMI_CODE_HOME`、`DSH_HOME` 环境变量规则；将当前数据目录迁往所选目标，原目录保留 Junction，不修改 CLI 环境变量或程序安装位置。Pi 的外部 `sessionDir` 和项目目录不在迁移范围内。数据树中有链接时沿用现有拒绝跟随策略，保留原数据并报告错误。
+目录迁移现增加 Pi、MiniMax Code、Kimi Code、DeepSeek Harness：分别使用官方适配器解析的 `.pi/agent`、`.minimax`、`.kimi-code`、`.dsh` 数据目录。沿用 Pi 设置目录及 `PI_CODING_AGENT_DIR`、`MINIMAX_DATA_DIR` / `MAVIS_DATA_DIR`、`KIMI_CODE_HOME`、`DSH_HOME` 环境变量规则；将当前数据目录迁往所选目标，原目录保留 Junction，不修改 CLI 环境变量或程序安装位置。Pi 的外部 `sessionDir` 和项目目录不在迁移范围内。迁移保留符合条件的外部绝对符号链接，不跟随嵌套 Junction；不支持的链接会使迁移报错。
 
 迁移前须退出对应工具，并等待安装、升级或卸载结束；本轮按用户决定未增加跨操作互斥锁，也未扩展到运行进程自动检测。
 
 2026-10-30 修正目录展示：状态接口独立返回实际存在的 `currentDirs`，解析 Junction 后显示真实目标；未迁移时显示当前数据目录，不存在时显示“尚未生成数据目录”。`targetDir` 仅作为目录选择器的建议目标，不再当作当前目录展示。OpenCode 分别展示实际配置和数据库所在目录，Codex 保留真实本地根目录显示。Codex 专属迁移说明仅在选择 Codex 时出现。
 
-本机 DeepSeek Harness 只读核对：npm 包及 `dsh --version` 均为 `0.2.1-rc.5`，`C:\Users\b1497\.dsh` 为指向 `D:\AI\deepseek` 的 Junction，保存的 `dshHomeDir` 与目标一致；目标为空，未验证实际会话读写或服务调用。
+2026-10-30 的 DeepSeek 空数据目录检查仅代表当时状态，不代表当前数据为空，也不代表已验证实际会话读写或服务调用。
 
 本轮目录展示修复验证：TypeScript 类型检查通过，6 项迁移界面测试、3 项后端目录检测与迁移测试通过，格式检查和差异检查通过；完整测试数量见下方上一轮记录，本轮未重复全量测试。
 
@@ -91,3 +91,10 @@ MiniMax Code 已恢复官方入口、默认显示和完整行为。按最新维�
 MSVC 工具实际存在，先前找不到 `cl.exe` 是新终端未加载开发环境；加载 `vcvars64.bat` 后后端测试和 release 编译成功。2026-10-30 19:27（Asia/Shanghai）NSIS/MSI 已重新生成，版本仍为 4.0.21。本轮未自动安装或创建 GitHub Release。产物大小、哈希及可复用构建命令见 [Windows 构建说明](./windows-build-zh.md)。
 
 本轮文档同步覆盖各语言 README 的产品边界、特色清单、功能审计、手册入口与会话删除说明、构建、贡献、支持和安全策略。旧版发布说明保留为历史，不改写成当前行为。
+
+## 2026-11-01 程序位置与迁移边界
+
+- 应用页默认建议 `D:\AI`，程序目标为 `<根目录>\<工具名>\program`；Oh My Pi 使用官方 Binary 安装器，补充其 Windows 默认原生入口检测。
+- 检测到 Pi、DeepSeek、Oh My Pi、MiniMax Code、Kimi Code、OpenCode 或 Antigravity 的部分目录嵌套会导致程序或数据入口失效时，拒绝对应的单独迁移。该检查只覆盖已识别路径，不是通用整体迁移或进程锁。
+- 本机手动整理 Pi、DeepSeek 的 npm Junction，使其直接指向各自 D 盘程序目录；npm 共享缓存调整到 `D:\DevTools\npm-cache`。这些是本机操作，不能作为产品功能或其他机器状态的证明。
+- 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收；MiniMax Code 和 Kimi Code 尚未安装，但包含在目标范围。目录功能现状统一维护在[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。

@@ -98,6 +98,7 @@ pub fn prepare_additional_home(
     #[cfg(target_os = "windows")]
     {
         let target = PathBuf::from(target_dir);
+        prevent_data_only_relocation_of_program(tool, &target)?;
         crate::managed_home::prepare(&tool.paths(target.clone())?, confirm_migration)?;
         tool.save_target(&target)?;
         Ok(target.display().to_string())
@@ -107,6 +108,77 @@ pub fn prepare_additional_home(
         let _ = (tool, confirm_migration);
         Err("managed_home_unsupported_platform".into())
     }
+}
+
+#[cfg(target_os = "windows")]
+fn prevent_data_only_relocation_of_program(
+    tool: AdditionalHomeTool,
+    target: &std::path::Path,
+) -> Result<(), String> {
+    let tool_name = match tool {
+        AdditionalHomeTool::Mcode => Some("mcode"),
+        AdditionalHomeTool::Kimi => Some("kimi"),
+        _ => None,
+    };
+    if let Some(name) = tool_name {
+        if search_paths_contain_nested_launcher(
+            &tool.source()?,
+            target,
+            name,
+            &super::misc::build_tool_search_paths(name),
+        ) {
+            return Err(format!("{name} 的程序入口位于当前数据目录内，单独迁移数据会导致入口失效；当前版本暂不能整体迁移此布局。"));
+        }
+    }
+    let program = match tool {
+        AdditionalHomeTool::Pi => {
+            super::misc::program_locations::program_dir_for_display("pi").map(PathBuf::from)
+        }
+        AdditionalHomeTool::Dsh => {
+            super::misc::program_locations::program_dir_for_display("dsh").map(PathBuf::from)
+        }
+        AdditionalHomeTool::Omp => dirs::data_local_dir()
+            .map(|path| path.join("omp").join("omp.exe"))
+            .filter(|path| path.is_file()),
+        _ => None,
+    };
+    let Some(program) = program else {
+        return Ok(());
+    };
+    if relocation_would_orphan(&tool.source()?, target, &program) {
+        return Err("程序位于当前数据目录内，单独迁移数据会导致程序入口失效；当前版本暂不能整体迁移此布局。".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn search_paths_contain_nested_launcher(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    name: &str,
+    search_paths: &[PathBuf],
+) -> bool {
+    search_paths.iter().any(|dir| {
+        ["exe", "cmd", "ps1"].iter().any(|extension| {
+            relocation_would_orphan(source, target, &dir.join(format!("{name}.{extension}")))
+        })
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn relocation_would_orphan(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    dependent: &std::path::Path,
+) -> bool {
+    let Ok(source) = std::fs::canonicalize(source) else {
+        return false;
+    };
+    let Ok(dependent) = std::fs::canonicalize(dependent) else {
+        return false;
+    };
+    let same_target = std::fs::canonicalize(target).is_ok_and(|value| value == source);
+    dependent.starts_with(&source) && !same_target
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -279,11 +351,16 @@ pub fn prepare_agy_home(target_dir: String, confirm_migration: bool) -> Result<S
     }
     #[cfg(target_os = "windows")]
     {
-        crate::agy_home::prepare_managed_agy_home(
-            Some(&PathBuf::from(target_dir)),
-            confirm_migration,
-        )
-        .map(|path| path.display().to_string())
+        let target = PathBuf::from(target_dir);
+        let data_link = crate::config::get_home_dir()
+            .join(".gemini")
+            .join("antigravity-cli");
+        let current = crate::agy_home::managed_agy_home_dir();
+        if relocation_would_orphan(&current, &target, &data_link) {
+            return Err("Antigravity 会话数据位于当前程序目录内，单独迁移程序会导致数据入口失效；当前版本暂不能整体迁移此布局。".into());
+        }
+        crate::agy_home::prepare_managed_agy_home(Some(&target), confirm_migration)
+            .map(|path| path.display().to_string())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -409,6 +486,13 @@ pub fn prepare_opencode_home(
     #[cfg(target_os = "windows")]
     {
         let target = PathBuf::from(target_dir);
+        let current = crate::settings::get_opencode_home_override_dir()
+            .unwrap_or_else(|| PathBuf::from(r"D:\AI\opencode"));
+        if let Some(program) = super::misc::program_locations::program_dir_for_display("opencode") {
+            if relocation_would_orphan(&current, &target, std::path::Path::new(&program)) {
+                return Err("OpenCode 程序位于当前工具目录内，单独迁移数据会将程序留在旧目录；当前版本暂不能整体迁移此布局。".into());
+            }
+        }
         crate::managed_home::prepare(&managed_opencode_paths(target.clone()), confirm_migration)?;
         crate::settings::set_opencode_home_override_dir(&target)
             .map_err(|error| format!("Unable to save OpenCode home setting: {error}"))?;
@@ -425,6 +509,48 @@ pub fn prepare_opencode_home(
 mod tests {
     use super::*;
     use std::{env, ffi::OsString, fs};
+
+    #[test]
+    fn additional_installers_cannot_be_orphaned_by_data_relocation() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("data");
+        let bin = source.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["mcode", "kimi"] {
+            fs::write(bin.join(format!("{name}.exe")), "program").unwrap();
+            assert!(search_paths_contain_nested_launcher(
+                &source,
+                &root.path().join("other"),
+                name,
+                std::slice::from_ref(&bin),
+            ));
+            assert!(!search_paths_contain_nested_launcher(
+                &source,
+                &source,
+                name,
+                std::slice::from_ref(&bin),
+            ));
+        }
+    }
+
+    #[test]
+    fn relocation_rejects_a_nested_live_program_but_allows_the_same_location() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("data");
+        let program = source.join("program");
+        fs::create_dir_all(&program).unwrap();
+        assert!(relocation_would_orphan(
+            &source,
+            &root.path().join("other"),
+            &program
+        ));
+        assert!(!relocation_would_orphan(&source, &source, &program));
+        assert!(!relocation_would_orphan(
+            &source,
+            &root.path().join("other"),
+            &root.path().join("missing")
+        ));
+    }
 
     #[test]
     fn detected_directories_exclude_missing_paths_and_resolve_junctions() {

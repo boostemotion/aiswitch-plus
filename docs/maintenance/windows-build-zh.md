@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-10-30。当前版本 `4.0.21`，开发分支 `codex/v4-upstream-rebuild`。
+更新日期：2026-11-01。当前版本 `4.0.21`，开发分支 `codex/v4-upstream-rebuild`。
 
 ## 项目与工具
 
@@ -43,6 +43,13 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
 
+## 2026-11-01 本轮验证
+
+- `pnpm typecheck`、Rust 格式检查、`git diff --check` 通过；应用页和数据迁移界面组件测试 65/65、Rust 迁移测试 5/5、Oh My Pi 搜索路径测试 1/1 通过。
+- 使用上方 MSVC 环境及 `pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline` 构建 Windows x64；NSIS/MSI 均生成，未签名、未安装、未发布 Release。测试和构建不代表已完成真实安装器、升级或整体迁移验收。
+- NSIS：13,173,395 字节，SHA256 `6104B738DC1FCDBDA5070AEAAE918AAD08335B0B19D7B8171003270809AF3B26`。
+- MSI：18,149,376 字节，SHA256 `E635F69EA122B221C6A15C5F38F8F6BA0CAE19CC693936F909A0CFD87238F460`。
+
 ## 2026-10-30 本轮验证
 
 - TypeScript 与相关组件 Prettier 检查通过。
@@ -58,8 +65,8 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 ## 程序安装位置流程
 
-首次安装支持自定义位置的 npm CLI 时，在「应用」页选择目标程序目录。程序安装完成后，AIswitch+ 将 npm 包复制到所选位置，并在原 npm 包目录保留 Junction；`pi` 等原有命令入口继续有效。Oh My Pi 首次安装会强制调用官方 Windows Binary 安装器，并通过 `PI_INSTALL_DIR` 写入所选目录，不走 Bun 全局包安装。后续升级仍使用该 CLI 的官方升级命令，完成后重新检查并恢复托管目录。卸载会验证包名或 `omp.exe` 后删除托管程序目录，数据目录和用户配置单独保留。Oh My Pi 的数据目录迁移在「应用增强」中单独管理。
+首次安装支持自定义位置的 npm CLI 时，在「应用」页选择根目录，建议位置为 `D:\AI`，程序目标为 `<根目录>\<工具名>\program`。npm 包安装后复制到目标，原包路径保留 Junction；Oh My Pi 使用官方 Windows Binary 安装器和 `PI_INSTALL_DIR`。数据目录仍需单独处理，DeepSeek 的自动目录名当前为 `dsh`。
 
 应用列表将默认命令实际可执行文件解析 Junction 后显示；因此显示的 D 盘路径可能与仍保留在 C 盘的命令入口不同。升级和卸载仍以原命令入口及后端安装探测结果为准。
 
-原生 PowerShell/独立安装器只有在安装器本身支持自定义目录时才能整体迁移；当前界面不会把这类工具显示成可选程序位置。程序迁移与「应用增强」里的数据迁移是两个步骤。
+升级流程尝试记录和恢复托管程序位置，但各工具官方更新器尚未完成端到端验收；不要假定更新后路径一定保持。MiniMax Code、Kimi Code 目前没有首次安装选址入口。程序选址与数据迁移是两个步骤，不构成整体迁移；详细范围及危险布局防护见[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。

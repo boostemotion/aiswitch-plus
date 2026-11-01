@@ -395,6 +395,18 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
     if normalized.contains("/node_modules/") || !is_native_executable(&inst.real) {
         return false;
     }
+    #[cfg(target_os = "windows")]
+    if tool == "omp" {
+        if let Some(local_data) = dirs::data_local_dir() {
+            let default_entry = local_data.join("omp").join("omp.exe");
+            if Path::new(&inst.path)
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&default_entry.to_string_lossy())
+            {
+                return true;
+            }
+        }
+    }
     match tool {
         "claude" => {
             normalized

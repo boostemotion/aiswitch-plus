@@ -250,7 +250,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     mocks.copyText.mockReset().mockResolvedValue(undefined);
-    mocks.pickDirectory.mockReset().mockResolvedValue("D:\\AI\\Programs");
+    mocks.pickDirectory.mockReset().mockResolvedValue("D:\\AI");
     outdated.add("claude").add("codex").add("gemini");
     mocks.getToolVersions
       .mockReset()
@@ -842,7 +842,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         "install",
         {},
         undefined,
-        "D:\\AI\\Programs\\AIswitch+\\omp",
+        "D:\\AI\\oh-my-pi\\program",
       ),
     );
   });
@@ -1929,7 +1929,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
       "install",
       {},
       undefined,
-      "D:\\AI\\Programs\\AIswitch+\\codex",
+      "D:\\AI\\codex\\program",
     );
     expect(updateButton("Claude Code")).toBeDisabled();
     await act(async () => claudeRun.resolve());
