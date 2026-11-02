@@ -12,8 +12,8 @@
 
 ## Version / 版本 / バージョン
 
-- Fork documentation: AIswitch+ v4.0.21, upstream baseline `ddcb1117`
-- Fork notes updated: 2026-10-30
+- Fork documentation: AIswitch+ v4.0.24, upstream main baseline `69b41cdb`
+- Fork notes updated: 2026-11-02
 - General chapters retain upstream documentation; historical examples may refer to older releases.
 - [AIswitch+ feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_ZH.md)
 - [Windows build instructions (中文)](../maintenance/windows-build-zh.md)
