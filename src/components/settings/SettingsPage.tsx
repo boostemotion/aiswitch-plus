@@ -4,6 +4,7 @@ import { CodexHistorySettings } from "./CodexHistorySettings";
 import { PluginsPanel } from "@/components/plugins/PluginsPanel";
 import { ManagedHomeSettings } from "./ManagedHomeSettings";
 import { ToolDiagnosticsSettings } from "./ToolDiagnosticsSettings";
+import { RtkSettings } from "./RtkSettings";
 import {
   useCallback,
   useEffect,
@@ -22,6 +23,7 @@ import {
   Info,
   Loader2,
   Route,
+  Terminal,
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -64,6 +66,7 @@ const SECTION_ICON: Record<
   ComponentType<{ className?: string; strokeWidth?: number | string }>
 > = {
   enhance: Sparkles,
+  rtk: Terminal,
   general: SlidersHorizontal,
   appConfig: Folder,
   routing: Route,
@@ -542,6 +545,8 @@ export function SettingsPage({
         );
       case "about":
         return <AboutSection isPortable={isPortable} />;
+      case "rtk":
+        return <RtkSettings />;
     }
   };
 

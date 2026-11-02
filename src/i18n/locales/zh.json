@@ -1115,7 +1115,8 @@
       "network": "网络",
       "data": "数据",
       "about": "关于",
-      "enhance": "应用增强"
+      "enhance": "应用增强",
+      "rtk": "RTK"
     },
     "appConfig": {
       "configDir": "配置目录"

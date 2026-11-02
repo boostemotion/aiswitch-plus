@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutGrid,
   Route,
+  Terminal,
   Server,
   Settings,
   SlidersHorizontal,
@@ -704,6 +705,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "network", icon: Globe },
   { section: "data", icon: Database },
   { section: "enhance", icon: Sparkles },
+  { section: "rtk", icon: Terminal },
   { section: "about", icon: Info },
 ];
 

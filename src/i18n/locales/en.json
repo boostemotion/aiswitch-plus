@@ -1115,7 +1115,8 @@
       "network": "Network",
       "data": "Data",
       "about": "About",
-      "enhance": "Enhancements"
+      "enhance": "Enhancements",
+      "rtk": "RTK"
     },
     "appConfig": {
       "configDir": "Config directory"

@@ -1569,6 +1569,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_rtk_status,
+            commands::install_rtk,
+            commands::set_rtk_agent,
             commands::get_tool_update_logs,
             commands::clear_tool_update_logs,
             commands::open_tool_update_log_folder,

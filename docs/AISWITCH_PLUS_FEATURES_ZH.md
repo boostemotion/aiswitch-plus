@@ -44,6 +44,8 @@
 - 产品更新保护：检查 `boostemotion/aiswitch-plus` 发布页，不在应用内下载安装，避免误装上游产品。
 - 上游跟进提醒：启动后检查官方 CC Switch 最新正式版，与本项目记录的上游底座版本比较；设置和关于页提示，并在关于页展示该版本的官方发布说明（最多 20,000 字符），可手动刷新或打开官方发布页。它独立于 AIswitch+ 自身更新，不下载或安装上游软件；合并新版底座后需同步更新 `src/lib/upstreamUpdate.ts` 的基线。仅显示最新正式版，不汇总中间版本。
 - Oh My Pi 检测：Windows 下除 PATH 和默认原生安装目录外，还检查已配置数据根目录的 `program` 子目录及已记录的受管程序目录；安装记录已识别但独立版本探测缺失时，应用页可使用安装记录显示版本。
+- RTK：设置 → RTK 显示安装版本及本机命令输出节省统计，并可管理 Claude Code、Codex、OpenCode、Antigravity、Pi 和 Oh My Pi 的 RTK 接入。Windows 可通过 WinGet 安装 RTK，要求 RTK 1.1.0 或更新版本；接入配置后不需要 AIswitch+ 在后台运行，修改后应重启对应 Agent。统计是 RTK 对命令输出的估算，不代表总 token 或费用节省。
+- OpenCode 和 Antigravity 使用 RTK 官方插件；关闭时重命名其插件入口以保留内容，重新开启时恢复。已存在不明文件或 OpenCode 配置位置与 RTK 安装位置不一致时拒绝覆盖。Codex Hook 还取决于所用 Codex 版本及其 Hook 功能配置。DeepSeek Harness、Kimi Code 和 Grok Build 暂无自动接入开关。
 
 ## 直接继承官方
 

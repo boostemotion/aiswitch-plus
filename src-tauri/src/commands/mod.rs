@@ -103,6 +103,8 @@ pub use plugin_market::*;
 
 mod tool_diagnostics;
 pub use tool_diagnostics::*;
+mod rtk;
+pub use rtk::*;
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) use misc::{login_shell_path, merge_path_segments, CommandDeadline};
