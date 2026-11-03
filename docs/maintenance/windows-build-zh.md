@@ -4,7 +4,7 @@
 
 ## 项目与工具
 
-- v4 源码：`D:\b1497\Downloads\aiswitch-plus-v4`；编译时进入此目录。
+- v4 源码：`D:\b1497\Downloads\aiswitch-plus`；编译时进入此目录。
 - `origin`：`https://github.com/boostemotion/aiswitch-plus.git`；`upstream`：`https://github.com/farion1231/cc-switch.git`。
 - 本机工具位于 `D:\DevTools\aiswitch`；原生工具位于其中的 `vs-build-tools`，不要作为旧版本缓存删除。
 - Rust 由 `rust-toolchain.toml` 固定，pnpm 由 `package.json` 固定；前端依赖使用 `pnpm-lock.yaml`，Rust 使用 `src-tauri/Cargo.lock`。

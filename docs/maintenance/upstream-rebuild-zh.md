@@ -80,7 +80,7 @@ MiniMax Code 已恢复官方入口、默认显示和完整行为。按最新维�
 - MSI：`src-tauri/target/release/bundle/msi/AIswitch+_4.0.21_x64_en-US.msi`。
 - 构建日志：`src-tauri/target/windows-build.log`。
 
-本次未执行安装。重新打包时只关闭了占用构建输出的 `aiswitch-plus-v4/src-tauri/target/release/cc-switch.exe` 测试进程，未关闭其他安装目录中的旧版。先退出其他实例，再直接运行最新测试 EXE，检查侧栏、账号中心与设置中的应用增强入口。直接运行仍会读取现有产品配置，不是隔离环境；迁移、历史恢复和删除等写入操作单独验收。
+本次未执行安装。重新打包时只关闭了占用构建输出的 `aiswitch-plus/src-tauri/target/release/cc-switch.exe` 测试进程，未关闭其他安装目录中的旧版。先退出其他实例，再直接运行最新测试 EXE，检查侧栏、账号中心与设置中的应用增强入口。直接运行仍会读取现有产品配置，不是隔离环境；迁移、历史恢复和删除等写入操作单独验收。
 
 ## 2026-10-30 废纸篓界面与本轮构建
 

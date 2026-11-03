@@ -469,9 +469,26 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let output = windows_lifecycle_command(&bat_file, &effective_path_string()).output();
+    let mut path = effective_path_string();
+    if label == "tool_update" && tools.contains(&"omp") && wsl_distro_for_tool("omp").is_none() {
+        let installs = enumerate_tool_installations("omp");
+        if let Some(install) = default_install(&installs) {
+            if let Some(parent) = Path::new(&install.path).parent() {
+                path = windows_omp_update_path(parent, &path)?;
+            }
+        }
+    }
+    let output = windows_lifecycle_command(&bat_file, &path).output();
 
     record_tool_lifecycle_output(command_line, label, tools, output)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_omp_update_path(directory: &Path, inherited: &str) -> Result<String, String> {
+    let paths = std::iter::once(directory.to_path_buf()).chain(std::env::split_paths(inherited));
+    std::env::join_paths(paths)
+        .map(|value| value.to_string_lossy().into_owned())
+        .map_err(|e| format!("无法设置 OMP 更新 PATH: {e}"))
 }
 
 #[cfg(target_os = "windows")]
@@ -9280,6 +9297,31 @@ mod tests {
     #[cfg(target_os = "windows")]
     mod windows_helpers {
         use super::super::*;
+
+        #[test]
+        fn omp_update_path_resolves_selected_binary_and_preserves_path() {
+            let temp = tempfile::tempdir().unwrap();
+            let selected = temp.path().join("omp path & 100% (test)");
+            let other = temp.path().join("other");
+            std::fs::create_dir_all(&selected).unwrap();
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(selected.join("omp.cmd"), "@echo selected\r\n").unwrap();
+            std::fs::write(other.join("omp.cmd"), "@echo other\r\n").unwrap();
+            let system = std::env::var("PATH").unwrap_or_default();
+            let inherited = std::env::join_paths(
+                std::iter::once(other.clone()).chain(std::env::split_paths(&system)),
+            )
+            .unwrap();
+            let path = windows_omp_update_path(&selected, &inherited.to_string_lossy()).unwrap();
+            let script = temp.path().join("check.bat");
+            std::fs::write(&script, "@echo off\r\ncall omp\r\n").unwrap();
+            let output = windows_lifecycle_command(&script, &path).output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "selected");
+            let paths: Vec<_> = std::env::split_paths(&path).collect();
+            assert_eq!(paths[0], selected);
+            assert_eq!(paths[1], other);
+        }
 
         #[test]
         fn win_quote_clean_path_stays_bare() {
