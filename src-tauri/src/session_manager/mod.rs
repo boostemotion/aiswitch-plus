@@ -184,12 +184,6 @@ fn delete_session_source(
             "Delete this session in DeepSeek Harness to keep its native history consistent".into(),
         );
     }
-    if provider_id == "kimi" {
-        return Err(
-            "Delete this session in Kimi Code to keep its session index and history consistent"
-                .into(),
-        );
-    }
     if provider_id == "agy" {
         return Err(
             "Delete this session in Antigravity to keep its binary store and summaries consistent"

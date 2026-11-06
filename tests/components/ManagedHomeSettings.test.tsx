@@ -14,7 +14,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/lib/api", () => ({
   settingsApi: { pickDirectory: mocks.pickDirectory },
 }));
-vi.mock("@/lib/platform", () => ({ isWindows: () => true }));
+vi.mock("@/lib/platform", () => ({
+  isWindows: () => true,
+  DRAG_REGION_ENABLED: true,
+  DRAG_REGION_ATTR: {},
+  DRAG_REGION_STYLE: {},
+}));
 
 describe("managed data directories", () => {
   beforeEach(() => {

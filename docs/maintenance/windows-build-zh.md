@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-11-02。当前源码版本 `4.0.24`，开发分支 `codex/v4-upstream-rebuild`。以下 `4.0.23` 安装包路径记录的是此前构建，不代表 `4.0.24` 安装包已构建。
+更新日期：2026-11-06。当前源码版本 `4.0.26`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 项目与工具
 
@@ -38,10 +38,17 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 产物：
 
 - 程序：`src-tauri/target/release/cc-switch.exe`
-- NSIS：`src-tauri/target/release/bundle/nsis/AIswitch+_4.0.23_x64-setup.exe`
-- MSI：`src-tauri/target/release/bundle/msi/AIswitch+_4.0.23_x64_en-US.msi`
+- NSIS：`src-tauri/target/release/bundle/nsis/AIswitch+_<版本>_x64-setup.exe`
+- MSI：`src-tauri/target/release/bundle/msi/AIswitch+_<版本>_x64_en-US.msi`
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
+
+## 2026-11-06 的 4.0.26 构建验证
+
+- 合并官方 `v4.0.25`、`v4.0.26` 及其后续主线后，`pnpm typecheck`、Rust 格式检查和 `git diff --check` 通过；前端完整测试 287 个文件、3,622 项通过，Rust 库测试 4,482 项通过、15 项忽略。
+- Windows x64 NSIS/MSI 构建成功，程序产品名 `AIswitch+`、产品版本和文件版本均为 `4.0.26`。安装包未签名、未安装覆盖当前版本、未发布 GitHub Release；真实账号、迁移、升级保持位置和覆盖安装仍需单独验收。
+- NSIS：14,161,186 字节，SHA256 `023F929F08F0A3A317089B6BE7AA329580C73607DC34A4E1024C624E05E1C999`。
+- MSI：19,566,592 字节，SHA256 `C01D98CD7303918954D44C56E2A52D75C379728313B377C10B3B275AE9F4CFBC`。
 
 ## 2026-11-01 的 4.0.23 构建验证
 
