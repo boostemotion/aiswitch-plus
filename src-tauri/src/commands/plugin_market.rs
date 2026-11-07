@@ -648,6 +648,7 @@ pub async fn migrate_plugin_storage(app: String, target_dir: String) -> Result<(
                 source,
                 current_target,
                 requested_target: target,
+                preserve_internal_junctions: false,
             }],
             true,
         )

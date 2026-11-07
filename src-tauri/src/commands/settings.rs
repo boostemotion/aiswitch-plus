@@ -16,6 +16,8 @@ fn merge_settings_for_save(
     incoming.mcode_home_dir = existing.mcode_home_dir.clone();
     incoming.kimi_home_dir = existing.kimi_home_dir.clone();
     incoming.dsh_home_dir = existing.dsh_home_dir.clone();
+    incoming.hermes_home_dir = existing.hermes_home_dir.clone();
+    incoming.omp_home_dir = existing.omp_home_dir.clone();
     match (&mut incoming.webdav_sync, &existing.webdav_sync) {
         // incoming 没有 webdav → 保留现有
         (None, _) => {
@@ -360,6 +362,8 @@ mod tests {
             mcode_home_dir: Some("D:/AI/minimax".into()),
             kimi_home_dir: Some("D:/AI/kimi".into()),
             dsh_home_dir: Some("D:/AI/deepseek".into()),
+            hermes_home_dir: Some("D:/AI/hermes".into()),
+            omp_home_dir: Some("D:/AI/omp".into()),
             ..AppSettings::default()
         };
         let merged = merge_settings_for_save(AppSettings::default(), &existing);
@@ -371,6 +375,8 @@ mod tests {
         assert_eq!(merged.mcode_home_dir, existing.mcode_home_dir);
         assert_eq!(merged.kimi_home_dir, existing.kimi_home_dir);
         assert_eq!(merged.dsh_home_dir, existing.dsh_home_dir);
+        assert_eq!(merged.hermes_home_dir, existing.hermes_home_dir);
+        assert_eq!(merged.omp_home_dir, existing.omp_home_dir);
     }
 
     #[test]

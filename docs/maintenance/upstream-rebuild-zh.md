@@ -11,6 +11,24 @@
 
 新版直接继承官方新版界面、侧栏、导航、账号流程、Stack、会话阅读器和协议实现。旧维护清单里的“保留经典界面”“保留顶部应用切换”“保留旧账号中心布局”等约束，在这条新开发线上由本决策取代。新版不合并旧分支的整个 App、设置页、供应商服务或数据库结构。
 
+## 2026-11-07 Hermes 整体迁移
+
+应用增强的 `CLI 数据目录迁移`新增 Hermes。默认目标为 `D:\AI\hermes`，并固定拆为 `home` 与 `desktop`：
+
+- `%LOCALAPPDATA%\hermes` → `<目标>\home`：包含 `hermes-agent` 程序本体、`bin`、会话、`state.db`、配置、认证、Skills、插件、运行时和缓存。
+- `%APPDATA%\Hermes` → `<目标>\desktop`：包含 Electron Desktop 的窗口、分区、本地存储和缓存状态。
+- 两处原位置分别保留 Junction，Hermes CLI 与 Desktop 继续使用原路径；升级后的文件也会落在目标盘。
+- 状态接口同时展示两个实际目录，未迁移时显示真实 C 盘来源，迁移后显示解析后的 D 盘目标。
+- 迁移前检查 Hermes Desktop、CLI 和 gateway；检测到运行进程时返回错误并在复制前停止，避免 SQLite、gateway 状态或 Desktop 文件在被写时迁移。
+- Hermes 安装内的 5 个 `node_modules` 内部 Junction 会在新根目录按相对目标重建；其他工具的嵌套 Junction 安全拒绝策略保持不变。
+- `hermes_config_dir` 与迁移目标分开：前者只覆盖 AIswitch+ 读取 `config.yaml` 的目录，后者记录 Hermes 自己的实际 Home，避免因配置覆盖误迁数据。
+
+本轮验证覆盖 Hermes Local + Roaming 首次迁移、内部 Junction 重建、再次迁移、实际目录状态、设置保存保留和运行进程检查；前端迁移确认流程 8 项、后端 `managed_home` 相关 15 项、TypeScript 类型检查及 Rust 非测试编译通过。真实约 5 GB 数据未在本轮自动搬迁，需从应用增强界面点击迁移后再做 `hermes --version`、`hermes dump`、`state.db` 和会话数据实机验收。
+
+Windows x64 NSIS/MSI 已重新构建成功，产品与文件版本均为 `4.0.26`，未签名、未安装、未发布。NSIS SHA256 为 `676EC927EA966ED6CF7A30CD6C28807E76C7A742C5A2CED9D696ACD3149166BF`，MSI SHA256 为 `BB1979A38F058DEE1AADDE2A53B0890D927D8CE3F86650B4B4C4479785620EF7`。
+
+2026-11-07 实机迁移验证：两处原路径均成为 Junction，分别为 `%LOCALAPPDATA%\hermes` → `D:\AI\Hermes\home`、`%APPDATA%\Hermes` → `D:\AI\Hermes\desktop`；5 个内部 Junction 全部改指向新根目录，`state.db`、`kanban.db`、`projects.db` 均为 `PRAGMA quick_check = ok`，`hermes dump` 正常，gateway 保持停止。首次启动时官方启动器因安装绝对路径变化判定依赖环境未提交并自动重建，完成后恢复正常；这是 Hermes 按安装路径哈希管理依赖的官方行为。
+
 ## 2026-11-06 跟进 4.0.26
 
 合并官方 `v4.0.25`、`v4.0.26` 及其后续主线，共 67 个提交、252 个文件。上游新增账号套餐显示、MCP 连通性检查、Codex 官方额度保护、自动汇率、DeepSeek Harness 主目录设置、Kimi Code 会话删除和多项会话/代理性能修复。

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AdditionalHomeTool {
+    Hermes,
     Pi,
     Mcode,
     Kimi,
@@ -12,19 +13,35 @@ pub enum AdditionalHomeTool {
 
 #[cfg(target_os = "windows")]
 impl AdditionalHomeTool {
-    fn source(self) -> Result<PathBuf, String> {
+    fn sources(self) -> Result<Vec<PathBuf>, String> {
         match self {
-            Self::Pi => crate::pi_config::get_pi_agent_dir().map_err(|error| error.to_string()),
-            Self::Mcode => Ok(crate::mcode_config::data_dir()),
-            Self::Kimi => Ok(crate::kimi_config::data_dir()),
-            Self::Dsh => Ok(crate::dsh_config::data_dir()),
-            Self::Omp => crate::omp_config::get_omp_data_dir().map_err(|error| error.to_string()),
+            Self::Hermes => Ok(vec![
+                crate::hermes_config::get_hermes_native_home_dir(),
+                crate::hermes_config::get_hermes_desktop_dir(),
+            ]),
+            Self::Pi => crate::pi_config::get_pi_agent_dir()
+                .map(|path| vec![path])
+                .map_err(|error| error.to_string()),
+            Self::Mcode => Ok(vec![crate::mcode_config::data_dir()]),
+            Self::Kimi => Ok(vec![crate::kimi_config::data_dir()]),
+            Self::Dsh => Ok(vec![crate::dsh_config::data_dir()]),
+            Self::Omp => crate::omp_config::get_omp_data_dir()
+                .map(|path| vec![path])
+                .map_err(|error| error.to_string()),
         }
+    }
+
+    fn source(self) -> Result<PathBuf, String> {
+        self.sources()?
+            .into_iter()
+            .next()
+            .ok_or_else(|| "managed_home:no_source_path".to_string())
     }
 
     fn target(self) -> PathBuf {
         let settings = crate::settings::get_settings();
         let (saved, fallback) = match self {
+            Self::Hermes => (settings.hermes_home_dir, r"D:\AI\hermes"),
             Self::Pi => (settings.pi_home_dir, r"D:\AI\pi"),
             Self::Mcode => (settings.mcode_home_dir, r"D:\AI\minimax"),
             Self::Kimi => (settings.kimi_home_dir, r"D:\AI\kimi"),
@@ -38,23 +55,49 @@ impl AdditionalHomeTool {
     }
 
     fn paths(self, target: PathBuf) -> Result<Vec<crate::managed_home::ManagedPath>, String> {
-        let source = self.source()?;
-        if !source.is_absolute() {
-            return Err(format!(
-                "CLI data directory must be absolute: {}",
-                source.display()
-            ));
+        let sources = self.sources()?;
+        let suffixes = match self {
+            Self::Hermes => vec!["home", "desktop"],
+            _ => vec![""],
+        };
+        if sources.len() != suffixes.len() {
+            return Err("managed_home:unexpected_source_count".to_string());
         }
-        Ok(vec![crate::managed_home::ManagedPath {
-            source,
-            current_target: self.target(),
-            requested_target: target,
-        }])
+        let current_root = self.target();
+        sources
+            .into_iter()
+            .zip(suffixes)
+            .map(|(source, suffix)| {
+                if !source.is_absolute() {
+                    return Err(format!(
+                        "CLI data directory must be absolute: {}",
+                        source.display()
+                    ));
+                }
+                let current_target = if suffix.is_empty() {
+                    current_root.clone()
+                } else {
+                    current_root.join(suffix)
+                };
+                let requested_target = if suffix.is_empty() {
+                    target.clone()
+                } else {
+                    target.join(suffix)
+                };
+                Ok(crate::managed_home::ManagedPath {
+                    source,
+                    current_target,
+                    requested_target,
+                    preserve_internal_junctions: matches!(self, Self::Hermes),
+                })
+            })
+            .collect()
     }
 
     fn save_target(self, target: &std::path::Path) -> Result<(), String> {
         let path = Some(target.to_string_lossy().into_owned());
         crate::settings::mutate_settings(|settings| match self {
+            Self::Hermes => settings.hermes_home_dir = path,
             Self::Pi => settings.pi_home_dir = path,
             Self::Mcode => settings.mcode_home_dir = path,
             Self::Kimi => settings.kimi_home_dir = path,
@@ -62,6 +105,14 @@ impl AdditionalHomeTool {
             Self::Omp => settings.omp_home_dir = path,
         })
         .map_err(|error| error.to_string())
+    }
+
+    fn ensure_no_running_processes(self) -> Result<(), String> {
+        if matches!(self, Self::Hermes) {
+            ensure_hermes_is_not_running()
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -75,7 +126,7 @@ pub fn get_additional_home_status(tool: AdditionalHomeTool) -> Result<ManagedHom
             managed: crate::managed_home::is_managed(&paths)?,
             needs_migration: crate::managed_home::requires_migration(&paths)?,
             target_dir: target.display().to_string(),
-            current_dirs: detect_current_dirs(&[tool.source()?])?,
+            current_dirs: detect_current_dirs(&tool.sources()?)?,
             desktop_compatible: false,
         })
     }
@@ -98,8 +149,29 @@ pub fn prepare_additional_home(
     #[cfg(target_os = "windows")]
     {
         let target = PathBuf::from(target_dir);
+        let previous_target = tool.target();
         prevent_data_only_relocation_of_program(tool, &target)?;
-        crate::managed_home::prepare(&tool.paths(target.clone())?, confirm_migration)?;
+        let paths = tool.paths(target.clone())?;
+        if confirm_migration && crate::managed_home::requires_migration(&paths)? {
+            tool.ensure_no_running_processes()?;
+        }
+        crate::managed_home::prepare(&paths, confirm_migration)?;
+        if matches!(tool, AdditionalHomeTool::Hermes)
+            && !previous_target
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&target.to_string_lossy())
+        {
+            // Hermes owns two leaf directories under one vendor root. managed_home
+            // removes each old leaf after relocation; remove the now-empty root too.
+            if let Err(error) = std::fs::remove_dir(&previous_target) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log::debug!(
+                        "Hermes old managed root was kept because it is not empty: {} ({error})",
+                        previous_target.display()
+                    );
+                }
+            }
+        }
         tool.save_target(&target)?;
         Ok(target.display().to_string())
     }
@@ -149,6 +221,61 @@ fn prevent_data_only_relocation_of_program(
         return Err("程序位于当前数据目录内，单独迁移数据会导致程序入口失效；当前版本暂不能整体迁移此布局。".into());
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_hermes_is_not_running() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$matches = @(Get-CimInstance Win32_Process | Where-Object {
+    $_.ProcessId -ne $PID -and (
+        $_.Name -ieq 'Hermes.exe' -or
+        ($_.ExecutablePath -and $_.ExecutablePath -match '(?i)[\\/]AppData[\\/]Local[\\/]hermes[\\/]') -or
+        ($_.CommandLine -and $_.CommandLine -match '(?i)hermes_cli(?:\.main|[\\/]main)')
+    )
+})
+if ($matches.Count -gt 0) {
+    $process = $matches[0]
+    Write-Output ("{0}:{1}" -f $process.ProcessId, $process.Name)
+    exit 2
+}
+"#;
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| format!("无法检查 Hermes 进程: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let detail = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if output.status.code() == Some(2) {
+        let process = if detail.is_empty() {
+            "Hermes".to_string()
+        } else {
+            detail
+        };
+        return Err(format!(
+            "Hermes 正在运行（{process}）。请先退出 Hermes Desktop、CLI 和 gateway，再开始迁移。"
+        ));
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(format!(
+        "无法确认 Hermes 是否已退出，迁移已取消。{}",
+        if stderr.is_empty() { detail } else { stderr }
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -377,6 +504,7 @@ fn managed_grok_paths(target: PathBuf) -> Vec<crate::managed_home::ManagedPath> 
         source: crate::config::get_home_dir().join(".grok"),
         current_target,
         requested_target: target,
+        preserve_internal_junctions: false,
     }]
 }
 
@@ -435,11 +563,13 @@ fn managed_opencode_paths(target: PathBuf) -> Vec<crate::managed_home::ManagedPa
             source: home.join(".config").join("opencode"),
             current_target: current_target.join("config"),
             requested_target: target.join("config"),
+            preserve_internal_junctions: false,
         },
         crate::managed_home::ManagedPath {
             source: home.join(".local").join("share").join("opencode"),
             current_target: current_target.join("data"),
             requested_target: target.join("data"),
+            preserve_internal_junctions: false,
         },
     ]
 }
@@ -583,12 +713,19 @@ mod tests {
                 "KIMI_CODE_HOME",
                 "DSH_HOME",
                 "PI_CONFIG_DIR",
+                "HERMES_HOME",
+                "APPDATA",
             ];
             let previous = keys.iter().map(|&key| (key, env::var_os(key))).collect();
             for key in keys {
                 env::remove_var(key);
             }
             env::set_var("CC_SWITCH_TEST_HOME", root.path());
+            env::set_var(
+                "HERMES_HOME",
+                root.path().join("AppData").join("Local").join("hermes"),
+            );
+            env::set_var("APPDATA", root.path().join("AppData").join("Roaming"));
             crate::settings::reload_settings().unwrap();
             Self {
                 _root: root,
@@ -607,6 +744,134 @@ mod tests {
             }
             crate::settings::reload_settings().unwrap();
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn hermes_migrates_local_home_and_desktop_as_one_vendor_root() {
+        let _home = IsolatedHome::new();
+        let home = crate::config::get_home_dir();
+        let local = home.join("AppData").join("Local").join("hermes");
+        let desktop = home.join("AppData").join("Roaming").join("Hermes");
+        fs::create_dir_all(local.join("sessions")).unwrap();
+        fs::create_dir_all(local.join("hermes-agent").join("apps").join("desktop")).unwrap();
+        fs::create_dir_all(local.join("hermes-agent").join("node_modules")).unwrap();
+        fs::create_dir_all(desktop.join("Partitions")).unwrap();
+        fs::write(local.join("hermes-agent.runtime"), "program").unwrap();
+        fs::write(
+            local
+                .join("hermes-agent")
+                .join("apps")
+                .join("desktop")
+                .join("package.json"),
+            "{\"name\":\"hermes-desktop\"}",
+        )
+        .unwrap();
+        fs::write(local.join("sessions/history.jsonl"), "session").unwrap();
+        fs::write(desktop.join("Preferences"), "desktop").unwrap();
+        junction::create(
+            local.join("hermes-agent").join("apps").join("desktop"),
+            local
+                .join("hermes-agent")
+                .join("node_modules")
+                .join("hermes"),
+        )
+        .unwrap();
+
+        let status = get_additional_home_status(AdditionalHomeTool::Hermes).unwrap();
+        assert!(!status.managed);
+        assert_eq!(
+            status.current_dirs,
+            detect_current_dirs(&[local.clone(), desktop.clone()]).unwrap()
+        );
+
+        let target_root = home.join("managed").join("hermes");
+        assert!(prepare_additional_home(
+            AdditionalHomeTool::Hermes,
+            target_root.display().to_string(),
+            false,
+        )
+        .is_err());
+        assert!(!junction::exists(&local).unwrap_or(false));
+        assert!(!junction::exists(&desktop).unwrap_or(false));
+
+        prepare_additional_home(
+            AdditionalHomeTool::Hermes,
+            target_root.display().to_string(),
+            true,
+        )
+        .unwrap();
+
+        let local_target = target_root.join("home");
+        let desktop_target = target_root.join("desktop");
+        assert_eq!(
+            fs::canonicalize(&local).unwrap(),
+            fs::canonicalize(&local_target).unwrap()
+        );
+        assert_eq!(
+            fs::canonicalize(&desktop).unwrap(),
+            fs::canonicalize(&desktop_target).unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(local.join("hermes-agent.runtime")).unwrap(),
+            "program"
+        );
+        assert_eq!(
+            fs::read_to_string(desktop.join("Preferences")).unwrap(),
+            "desktop"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                local
+                    .join("hermes-agent")
+                    .join("node_modules")
+                    .join("hermes")
+                    .join("package.json")
+            )
+            .unwrap(),
+            "{\"name\":\"hermes-desktop\"}"
+        );
+        assert_eq!(
+            get_additional_home_status(AdditionalHomeTool::Hermes)
+                .unwrap()
+                .current_dirs,
+            detect_current_dirs(&[local.clone(), desktop.clone()]).unwrap()
+        );
+
+        crate::settings::reload_settings().unwrap();
+        assert_eq!(AdditionalHomeTool::Hermes.target(), target_root);
+        let next_root = home.join("managed").join("hermes-relocated");
+        prepare_additional_home(
+            AdditionalHomeTool::Hermes,
+            next_root.display().to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(local.join("sessions/history.jsonl")).unwrap(),
+            "session"
+        );
+        assert_eq!(
+            fs::read_to_string(desktop.join("Preferences")).unwrap(),
+            "desktop"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                local
+                    .join("hermes-agent")
+                    .join("node_modules")
+                    .join("hermes")
+                    .join("package.json")
+            )
+            .unwrap(),
+            "{\"name\":\"hermes-desktop\"}"
+        );
+        assert!(!target_root.exists());
+        assert!(
+            get_additional_home_status(AdditionalHomeTool::Hermes)
+                .unwrap()
+                .managed
+        );
     }
 
     #[test]

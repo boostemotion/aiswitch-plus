@@ -55,6 +55,15 @@ pub fn get_hermes_dir() -> PathBuf {
         return override_dir;
     }
 
+    get_hermes_native_home_dir()
+}
+
+/// 获取 Hermes 自己实际使用的 Home，不读取 AIswitch+ 对配置目录的独立覆盖。
+///
+/// 目录迁移必须移动 Hermes 真正读写的位置，不能因为 AIswitch+ 只按其他目录
+/// 展示 `config.yaml` 就误迁那个目录。顺序与 Hermes 自身一致：
+/// `HERMES_HOME`（非空）优先，否则使用平台默认目录。
+pub fn get_hermes_native_home_dir() -> PathBuf {
     if let Some(raw) = std::env::var_os("HERMES_HOME") {
         let value = raw.to_string_lossy();
         let trimmed = value.trim();
@@ -64,6 +73,24 @@ pub fn get_hermes_dir() -> PathBuf {
     }
 
     default_hermes_dir()
+}
+
+/// Hermes Desktop（Electron）的 Roaming 用户数据目录。
+///
+/// 这部分与 `HERMES_HOME` 分离，保存窗口、缓存、分区和 Desktop 本地状态。
+/// 整体迁移时放在厂商根目录的 `desktop` 子目录，并通过 Junction 保持原路径可用。
+#[cfg(target_os = "windows")]
+pub fn get_hermes_desktop_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(|value| value.to_string_lossy().trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::config::get_home_dir()
+                .join("AppData")
+                .join("Roaming")
+        });
+    base.join("Hermes")
 }
 
 /// 平台默认 Hermes 目录(Windows):对齐 Hermes `_get_platform_default_hermes_home()`——
@@ -2520,6 +2547,31 @@ user_profile_enabled: false
                 dir, custom_path,
                 "settings override should win over HERMES_HOME, got {dir:?}"
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn migration_home_ignores_the_frontend_config_directory_override() {
+        with_test_home(|| {
+            let config_override = tempfile::tempdir().unwrap();
+            let native_home = tempfile::tempdir().unwrap();
+
+            let mut s = crate::settings::get_settings();
+            s.hermes_config_dir = Some(config_override.path().to_string_lossy().to_string());
+            crate::settings::update_settings(s).unwrap();
+            std::env::set_var("HERMES_HOME", native_home.path());
+
+            assert_eq!(get_hermes_dir(), config_override.path());
+            assert_eq!(
+                get_hermes_native_home_dir(),
+                native_home.path(),
+                "migration must target Hermes' own home instead of the AIswitch+ config override"
+            );
+
+            let mut s = crate::settings::get_settings();
+            s.hermes_config_dir = None;
+            crate::settings::update_settings(s).unwrap();
         });
     }
 

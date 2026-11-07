@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-11-06。当前源码版本 `4.0.26`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-11-07。当前源码版本 `4.0.26`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 项目与工具
 
@@ -42,6 +42,15 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 - MSI：`src-tauri/target/release/bundle/msi/AIswitch+_<版本>_x64_en-US.msi`
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
+
+## 2026-11-07 的 4.0.26 Hermes 迁移构建
+
+- 使用上方 MSVC 子进程和 `pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline` 构建成功；前端生产构建、Rust Release 编译和两种安装器均完成。
+- EXE 产品名 `AIswitch+`，产品版本和文件版本均为 `4.0.26`。安装包未签名、未执行安装、未发布 GitHub Release。
+- NSIS：14,155,285 字节，SHA256 `676EC927EA966ED6CF7A30CD6C28807E76C7A742C5A2CED9D696ACD3149166BF`。
+- MSI：19,550,208 字节，SHA256 `BB1979A38F058DEE1AADDE2A53B0890D927D8CE3F86650B4B4C4479785620EF7`。
+- Release EXE：51,574,272 字节，SHA256 `E1AEC641599F45E7C9D225951FB166048E6189C0FACD1C1236D69F72F82723B2`。
+- 本轮包含 Hermes Local Home + Roaming Desktop 整体迁移、内部 Junction 重建、运行进程检查和设置持久化修复。
 
 ## 2026-11-06 的 4.0.26 构建验证
 

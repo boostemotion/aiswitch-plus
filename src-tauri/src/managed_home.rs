@@ -12,6 +12,10 @@ pub struct ManagedPath {
     pub source: PathBuf,
     pub current_target: PathBuf,
     pub requested_target: PathBuf,
+    /// Preserve nested Junctions whose destinations stay inside this managed tree.
+    /// Disabled by default because most tools can keep their external links intact
+    /// only by leaving those entries outside the migration.
+    pub preserve_internal_junctions: bool,
 }
 
 #[cfg(target_os = "windows")]
@@ -115,11 +119,20 @@ fn prepare_one(path: &ManagedPath) -> Result<(), String> {
         if same_path(&path.current_target, &path.requested_target) {
             return Ok(());
         }
-        return relocate_junction(&path.source, &path.current_target, &path.requested_target);
+        return relocate_junction(
+            &path.source,
+            &path.current_target,
+            &path.requested_target,
+            path.preserve_internal_junctions,
+        );
     }
 
     if state.has_data {
-        return migrate_default_directory(&path.source, &path.requested_target);
+        return migrate_default_directory(
+            &path.source,
+            &path.requested_target,
+            path.preserve_internal_junctions,
+        );
     }
 
     if path.source.exists() {
@@ -140,11 +153,19 @@ fn prepare_one(path: &ManagedPath) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn migrate_default_directory(source: &Path, target: &Path) -> Result<(), String> {
-    let stage = copy_to_stage(source, target)?;
+fn migrate_default_directory(
+    source: &Path,
+    target: &Path,
+    preserve_internal_junctions: bool,
+) -> Result<(), String> {
+    let prepared = copy_to_stage(source, target, preserve_internal_junctions)?;
     remove_empty_target(target)?;
-    fs::rename(&stage, target)
+    fs::rename(&prepared.stage, target)
         .map_err(|error| format!("Unable to promote managed migration: {error}"))?;
+    if let Err(error) = materialize_internal_junctions(target, &prepared.junctions) {
+        let _ = fs::remove_dir_all(target);
+        return Err(error);
+    }
 
     let backup = unique_sibling(source, ".aiswitch-backup")?;
     if let Err(error) = fs::rename(source, &backup) {
@@ -170,11 +191,20 @@ fn relocate_junction(
     source: &Path,
     current_target: &Path,
     requested_target: &Path,
+    preserve_internal_junctions: bool,
 ) -> Result<(), String> {
-    let stage = copy_to_stage(current_target, requested_target)?;
+    let prepared = copy_to_stage(
+        current_target,
+        requested_target,
+        preserve_internal_junctions,
+    )?;
     remove_empty_target(requested_target)?;
-    fs::rename(&stage, requested_target)
+    fs::rename(&prepared.stage, requested_target)
         .map_err(|error| format!("Unable to promote managed relocation: {error}"))?;
+    if let Err(error) = materialize_internal_junctions(requested_target, &prepared.junctions) {
+        let _ = fs::remove_dir_all(requested_target);
+        return Err(error);
+    }
     delete_junction(source)?;
     if let Err(error) = create_junction(source, requested_target) {
         let _ = junction::create(current_target, source);
@@ -215,7 +245,24 @@ fn validate_target(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn copy_to_stage(source: &Path, target: &Path) -> Result<PathBuf, String> {
+#[derive(Debug)]
+struct PreservedJunction {
+    link_relative: PathBuf,
+    target_relative: PathBuf,
+}
+
+#[cfg(target_os = "windows")]
+struct PreparedCopy {
+    stage: PathBuf,
+    junctions: Vec<PreservedJunction>,
+}
+
+#[cfg(target_os = "windows")]
+fn copy_to_stage(
+    source: &Path,
+    target: &Path,
+    preserve_internal_junctions: bool,
+) -> Result<PreparedCopy, String> {
     let parent = target
         .parent()
         .ok_or_else(|| format!("Managed target has no parent: {}", target.display()))?;
@@ -232,11 +279,18 @@ fn copy_to_stage(source: &Path, target: &Path) -> Result<PathBuf, String> {
             stage.display()
         )
     })?;
-    if let Err(error) = copy_directory_tree(source, &stage, source) {
+    let mut junctions = Vec::new();
+    if let Err(error) = copy_directory_tree(
+        source,
+        &stage,
+        source,
+        preserve_internal_junctions,
+        &mut junctions,
+    ) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
-    Ok(stage)
+    Ok(PreparedCopy { stage, junctions })
 }
 
 #[cfg(target_os = "windows")]
@@ -261,7 +315,13 @@ fn unique_sibling(path: &Path, prefix: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn copy_directory_tree(source: &Path, destination: &Path, root: &Path) -> Result<(), String> {
+fn copy_directory_tree(
+    source: &Path,
+    destination: &Path,
+    source_root: &Path,
+    preserve_internal_junctions: bool,
+    junctions: &mut Vec<PreservedJunction>,
+) -> Result<(), String> {
     for entry in fs::read_dir(source)
         .map_err(|error| format!("Unable to read {}: {error}", source.display()))?
     {
@@ -271,10 +331,16 @@ fn copy_directory_tree(source: &Path, destination: &Path, root: &Path) -> Result
         let metadata = fs::symlink_metadata(&from)
             .map_err(|error| format!("Unable to inspect {}: {error}", from.display()))?;
         if metadata.file_type().is_symlink() && is_windows_symbolic_link(&from)? {
-            copy_symbolic_link(&from, &to, root)?;
+            copy_symbolic_link(&from, &to, source_root)?;
             continue;
         }
         if is_reparse_point(&metadata) {
+            if preserve_internal_junctions
+                && junction::exists(&from).unwrap_or(false)
+                && collect_internal_junction(&from, source_root, junctions)?
+            {
+                continue;
+            }
             return Err(format!(
                 "Managed migration does not follow linked entries: {}",
                 from.display()
@@ -283,7 +349,13 @@ fn copy_directory_tree(source: &Path, destination: &Path, root: &Path) -> Result
         if metadata.is_dir() {
             fs::create_dir(&to)
                 .map_err(|error| format!("Unable to create {}: {error}", to.display()))?;
-            copy_directory_tree(&from, &to, root)?;
+            copy_directory_tree(
+                &from,
+                &to,
+                source_root,
+                preserve_internal_junctions,
+                junctions,
+            )?;
         } else if metadata.is_file() {
             fs::copy(&from, &to)
                 .map_err(|error| format!("Unable to copy {}: {error}", from.display()))?;
@@ -293,6 +365,69 @@ fn copy_directory_tree(source: &Path, destination: &Path, root: &Path) -> Result
                 from.display()
             ));
         }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn collect_internal_junction(
+    source: &Path,
+    source_root: &Path,
+    junctions: &mut Vec<PreservedJunction>,
+) -> Result<bool, String> {
+    let canonical_source_root = fs::canonicalize(source_root).map_err(|error| {
+        format!(
+            "Unable to resolve migration source {}: {error}",
+            source_root.display()
+        )
+    })?;
+    let target = fs::canonicalize(source)
+        .map_err(|error| format!("Unable to resolve Junction {}: {error}", source.display()))?;
+    let Ok(target_relative) = target.strip_prefix(&canonical_source_root) else {
+        return Ok(false);
+    };
+    let link_relative = source.strip_prefix(source_root).map_err(|error| {
+        format!(
+            "Unable to locate Junction {} inside its migration source: {error}",
+            source.display()
+        )
+    })?;
+    junctions.push(PreservedJunction {
+        link_relative: link_relative.to_path_buf(),
+        target_relative: target_relative.to_path_buf(),
+    });
+    Ok(true)
+}
+
+#[cfg(target_os = "windows")]
+fn materialize_internal_junctions(
+    destination_root: &Path,
+    junctions: &[PreservedJunction],
+) -> Result<(), String> {
+    for preserved in junctions {
+        let link = destination_root.join(&preserved.link_relative);
+        let target = destination_root.join(&preserved.target_relative);
+        if !target.is_dir() {
+            return Err(format!(
+                "Internal Junction target was not copied: {}",
+                target.display()
+            ));
+        }
+        if let Some(parent) = link.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "Unable to create Junction parent {}: {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        junction::create(&target, &link).map_err(|error| {
+            format!(
+                "Unable to recreate internal Junction {} -> {}: {error}",
+                link.display(),
+                target.display()
+            )
+        })?;
     }
     Ok(())
 }
@@ -473,6 +608,18 @@ mod tests {
             source,
             current_target,
             requested_target,
+            preserve_internal_junctions: false,
+        }
+    }
+
+    fn mapping_with_internal_junctions(
+        source: PathBuf,
+        current_target: PathBuf,
+        requested_target: PathBuf,
+    ) -> ManagedPath {
+        ManagedPath {
+            preserve_internal_junctions: true,
+            ..mapping(source, current_target, requested_target)
         }
     }
 
@@ -597,5 +744,39 @@ mod tests {
         assert_eq!(fs::read_to_string(external.join("keep")).unwrap(), "data");
         assert!(junction::exists(source.join("linked")).unwrap());
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn opted_in_migration_rebuilds_internal_junctions_at_the_new_root() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("hermes");
+        let target = root.path().join("managed").join("hermes");
+        let actual = source.join("hermes-agent").join("apps").join("desktop");
+        fs::create_dir_all(&actual).unwrap();
+        fs::write(actual.join("package.json"), "{\"name\":\"hermes\"}").unwrap();
+        junction::create(&actual, source.join("hermes-agent").join("linked-desktop")).unwrap();
+
+        prepare(
+            &[mapping_with_internal_junctions(
+                source.clone(),
+                target.clone(),
+                target.clone(),
+            )],
+            true,
+        )
+        .expect("migrate an opted-in tree with internal Junctions");
+
+        let migrated_link = target.join("hermes-agent").join("linked-desktop");
+        let migrated_target = target.join("hermes-agent").join("apps").join("desktop");
+        assert!(junction::exists(&migrated_link).unwrap());
+        assert_eq!(
+            fs::canonicalize(&migrated_link).unwrap(),
+            fs::canonicalize(&migrated_target).unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(migrated_link.join("package.json")).unwrap(),
+            "{\"name\":\"hermes\"}"
+        );
+        assert!(junction_matches(&source, &target).unwrap());
     }
 }

@@ -15,6 +15,7 @@ const TOOLS = [
   ["grok", "Grok Build"],
   ["opencode", "OpenCode"],
   ["agy", "Antigravity"],
+  ["hermes", "Hermes"],
   ["pi", "Pi"],
   ["mcode", "MiniMax Code"],
   ["kimi", "Kimi Code"],
@@ -22,7 +23,14 @@ const TOOLS = [
   ["omp", "Oh My Pi"],
 ] as const;
 type Tool = (typeof TOOLS)[number][0];
-const ADDITIONAL_TOOLS = new Set<Tool>(["pi", "mcode", "kimi", "dsh", "omp"]);
+const ADDITIONAL_TOOLS = new Set<Tool>([
+  "hermes",
+  "pi",
+  "mcode",
+  "kimi",
+  "dsh",
+  "omp",
+]);
 interface HomeStatus {
   managed: boolean;
   needsMigration: boolean;
@@ -92,10 +100,15 @@ export function ManagedHomeSettings() {
     }
   };
 
+  const pendingMigrationNote =
+    pending?.tool === "hermes"
+      ? "\n\nHermes 会整体迁移整个 Hermes Home 和 Desktop 用户数据；程序、会话、配置、技能、插件及缓存都会随目录一起移动。"
+      : "";
+
   return (
     <SettingsBlock title="CLI 数据目录迁移">
       <p className="text-body text-fg-2">
-        选择新的数据目录，原路径保留兼容入口。迁移前请退出对应应用；升级工具会沿用现有位置。
+        选择新的程序或数据目录，原路径保留兼容入口。迁移前请退出对应应用；升级工具会沿用现有位置。
       </p>
       {error && <p className="text-body text-danger">{String(error)}</p>}
       <SettingsCard>
@@ -139,7 +152,7 @@ export function ManagedHomeSettings() {
       <ConfirmDialog
         isOpen={pending !== null}
         title="迁移 CLI 数据目录"
-        message={`将数据迁移到 ${pending?.path ?? ""}。\n请先退出对应 CLI / Desktop。${pending?.tool === "codex" ? "Codex 会把根目录、凭据和数据库留在本机，仅迁移静态会话数据。" : ""}`}
+        message={`将数据迁移到 ${pending?.path ?? ""}。\n请先退出对应 CLI / Desktop。${pendingMigrationNote}${pending?.tool === "codex" ? "Codex 会把根目录、凭据和数据库留在本机，仅迁移静态会话数据。" : ""}`}
         confirmText="开始迁移"
         variant="info"
         pending={busy !== null}

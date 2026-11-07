@@ -508,6 +508,8 @@ export interface Settings {
   openclawConfigDir?: string;
   // 覆盖 Hermes 配置目录（可选）
   hermesConfigDir?: string;
+  // Hermes 整体迁移的厂商根目录（后端维护，包含 home 与 desktop）
+  hermesHomeDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）

@@ -41,6 +41,7 @@ describe("managed data directories", () => {
     ["kimi", "Kimi Code"],
     ["dsh", "DeepSeek Harness"],
     ["omp", "Oh My Pi"],
+    ["hermes", "Hermes"],
   ])(
     "migrates %s only after directory selection and confirmation",
     async (tool, name) => {
@@ -65,7 +66,13 @@ describe("managed data directories", () => {
       });
       fireEvent.click(button);
       await screen.findByRole("button", { name: "开始迁移" });
-      expect(screen.getByRole("dialog")).not.toHaveTextContent("Codex 会把");
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).not.toHaveTextContent("Codex 会把");
+      if (tool === "hermes") {
+        expect(dialog).toHaveTextContent(
+          "整体迁移整个 Hermes Home 和 Desktop 用户数据",
+        );
+      }
       expect(
         mocks.invoke.mock.calls.some(([command]) =>
           command.startsWith("prepare_"),
@@ -117,6 +124,6 @@ describe("managed data directories", () => {
     );
     await screen.findAllByText("E:/actual/data");
     expect(screen.queryByText("D:/AI/suggested")).not.toBeInTheDocument();
-    expect(screen.getAllByText("· 已迁移")).toHaveLength(10);
+    expect(screen.getAllByText("· 已迁移")).toHaveLength(11);
   });
 });

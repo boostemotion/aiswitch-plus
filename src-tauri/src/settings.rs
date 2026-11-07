@@ -485,6 +485,9 @@ pub struct AppSettings {
     pub kimi_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_home_dir: Option<String>,
+    /// Hermes 整体迁移的厂商根目录；实际包含 `home` 与 `desktop` 两个受管子目录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hermes_home_dir: Option<String>,
     /// 是否跳过 Claude Code 初次安装确认
     #[serde(default)]
     pub skip_claude_onboarding: bool,
@@ -737,6 +740,7 @@ impl Default for AppSettings {
             mcode_home_dir: None,
             kimi_home_dir: None,
             dsh_home_dir: None,
+            hermes_home_dir: None,
             skip_claude_onboarding: false,
             launch_on_startup: false,
             silent_startup: false,
@@ -892,6 +896,13 @@ impl AppSettings {
 
         self.dsh_config_dir = self
             .dsh_config_dir
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        self.hermes_home_dir = self
+            .hermes_home_dir
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())

@@ -15,6 +15,7 @@ pub fn managed_claude_paths(target: PathBuf) -> Vec<crate::managed_home::Managed
         source: crate::config::get_home_dir().join(".claude"),
         current_target: managed_claude_home_dir(),
         requested_target: target,
+        preserve_internal_junctions: false,
     }]
 }
 
@@ -72,6 +73,7 @@ mod tests {
                 source: source.clone(),
                 current_target: target.clone(),
                 requested_target: target.clone(),
+                preserve_internal_junctions: false,
             }],
             true,
         )

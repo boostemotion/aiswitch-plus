@@ -1,12 +1,12 @@
 # AIswitch+ v4 特色功能清单
 
-更新日期：2026-11-06；当前源码版本：`4.0.26`。以 CC Switch 官方 `v4.0.26` 主线为底座并包含其后续提交，采用官方新版界面，通过独立模块接入必要增强。
+更新日期：2026-11-07；当前源码版本：`4.0.26`。以 CC Switch 官方 `v4.0.26` 主线为底座并包含其后续提交，采用官方新版界面，通过独立模块接入必要增强。
 
 ## 六项保留功能
 
 | 功能 | 入口 | 当前范围 |
 | --- | --- | --- |
-| 程序位置与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下部分工具可选首次安装的程序位置；多种 CLI 支持单独迁移数据目录。**尚不支持通用的一键整体安装或整体迁移**，详细范围和限制见下方 |
+| 程序位置与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下部分工具可选首次安装的程序位置；多种 CLI 支持单独迁移数据目录；Hermes 支持程序、Home、Desktop 状态和其他持久数据的整体迁移。**其他工具仍不保证通用的一键整体安装或整体迁移**，详细范围和限制见下方 |
 | Codex 历史导入导出 | 设置 → 应用增强；会话页导出所选 | ZIP 导出、预览、选择性导入、冲突与哈希校验、mtime 保留、普通及压缩 rollout 兼容；导入成功后刷新会话查询；附带历史可见性修复 |
 | 会话废纸篓 | 会话页 → 废纸篓 | 支持的文件会话先移入产品废纸篓；批量恢复、全选/取消全选、二次确认后永久删除；展示供应商、会话 ID、删除时间及原路径 |
 | YOLO | 设置 → 应用增强 | Claude/Codex 独立或一键开启、状态检查、聚焦刷新、修改前备份和最近 10 份保留；跨供应商切换及路由接管已有回归覆盖 |
@@ -16,10 +16,13 @@
 ### 迁移边界
 
 - Windows 应用页对 Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw、Pi、DeepSeek Harness 和 Oh My Pi 提供首次安装程序位置选择。默认建议根目录为 `D:\AI`，目标为 `<根目录>\<工具名>\program`；Oh My Pi 使用 `oh-my-pi`，DeepSeek 当前使用命令名 `dsh`。Oh My Pi 使用官方 Binary 安装器，其余使用 npm。MiniMax Code、Kimi Code、Grok 和 Antigravity 当前没有该选择入口。
-- 应用增强中的数据迁移与程序安装位置是两个独立操作，不会自动把程序、会话、附件、缓存和配置一起迁移。覆盖 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、Oh My Pi、MiniMax Code、Kimi Code、DeepSeek Harness 的对应受管路径；Antigravity 入口主要处理程序目录，不等同于所有会话数据迁移。
+- 应用增强中的数据迁移与程序安装位置通常是两个独立操作，不会自动把程序、会话、附件、缓存和配置一起迁移。普通数据目录迁移覆盖 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、Oh My Pi、MiniMax Code、Kimi Code、DeepSeek Harness 的对应受管路径；Antigravity 入口主要处理程序目录，不等同于所有会话数据迁移。
+- Hermes 使用独立整体布局：`%LOCALAPPDATA%\hermes` 整体迁往所选根目录的 `home`，`%APPDATA%\Hermes` 整体迁往 `desktop`，默认厂商根目录为 `D:\AI\hermes`。两处原路径分别保留 Junction；程序、会话、配置、认证、Skills、插件、缓存及 Desktop 用户状态均随目录移动。AIswitch+ 的 `hermes_config_dir` 只影响配置读取覆盖，不会被误当作 Hermes 实际 Home。
+- Hermes 安装中的内部 Junction 会在新根目录按相对目标安全重建；只接受仍位于 Hermes 管理树内的 Junction。迁移器会在复制前检查 Hermes Desktop、CLI 和 gateway，检测到运行进程时返回错误并停止迁移。
+- Hermes 的依赖环境按安装绝对路径哈希。首次从新根目录启动时，官方启动器可能提示 `no dependency environment is committed for this install` 并自动执行依赖修复，或要求运行 `hermes pm repair`；等待修复完成后即可继续使用，会话、配置和 SQLite 数据不会因此被重置。
 - 对部分检测到程序入口或会话数据位于待迁移目录内的布局，程序会拒绝单独迁移，避免破坏入口或遗漏程序。该防护依赖可探测的路径，不覆盖所有安装方式，不能替代整体迁移。
 - 程序安装位置、数据位置和 Node/npm 运行时分别管理；Node/npm 本体及其他全局包不随工具迁移。升级前记录托管位置、升级后尝试检查和恢复，但各官方安装器与自更新方式尚未逐项端到端验证，不能保证所有工具升级后保持位置。
-- 迁移前退出对应工具，并等待安装、升级和卸载结束；当前没有跨操作互斥锁，也未保证自动检测全部运行进程。复制、多个入口切换、回滚和真实数据一致性尚需各工具专项验收。
+- 迁移前退出对应工具，并等待安装、升级和卸载结束；当前没有通用跨操作互斥锁。Hermes 已有 Desktop、CLI、gateway 运行检查，其他工具仍不保证自动检测全部运行进程。复制、多个入口切换、回滚和真实数据一致性尚需各工具专项验收。
 - Codex Desktop 根目录、配置、认证和 SQLite 状态保留本地；只迁移允许的会话、归档和附件子目录，不将整个 Codex 根目录 Junction 到目标盘。
 - 路径以实际检测结果展示；不存在的目录显示“尚未生成数据目录”，建议目标不冒充当前目录。OpenCode 配置与数据目录分别显示。Pi 外部 `sessionDir` 和项目目录不在迁移范围。
 - Skills 存储迁移使用官方功能，插件存储有单独迁移入口。
