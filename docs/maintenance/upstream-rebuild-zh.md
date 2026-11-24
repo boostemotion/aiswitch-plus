@@ -3,13 +3,21 @@
 ## 基线与维护方向
 
 - 官方仓库：<https://github.com/farion1231/cc-switch>
-- 获取日期：2026-11-06。
-- 当前底座：官方 `v4.0.26` 主线；此前重建底座为 `v4.0.24`，更早为 `4.0.21`。
+- 获取日期：2026-11-24。
+- 当前底座：官方 `v4.0.40` 主线（合并至 `3b8e5f3f`）；此前重建底座为 `v4.0.26`、`v4.0.24`，更早为 `4.0.21`。
 - 开发分支：`codex/v4-upstream-rebuild`。
 - 旧实现参考：AIswitch+ `4aa13c6d8cb89f78ca818617090c1d63208f3955`。
 - 旧工作目录中的会话恢复规划、WSL CI 等未整体移植；旧分支与源码备份作历史参考，不依赖旧目录继续存在。
 
 新版直接继承官方新版界面、侧栏、导航、账号流程、Stack、会话阅读器和协议实现。旧维护清单里的“保留经典界面”“保留顶部应用切换”“保留旧账号中心布局”等约束，在这条新开发线上由本决策取代。新版不合并旧分支的整个 App、设置页、供应商服务或数据库结构。
+
+## 2026-11-24 跟进 4.0.40
+
+合并官方 `v4.0.27` 至 `v4.0.40` 以及主线后续提交 `3b8e5f3f`。这一轮引入统一插件管理器、Antigravity CLI 插件、隐私过滤、Grok 官方账号卡、缓存命中率统计、SQLite/WAL 与代理热路径优化、会话内容搜索和会话用量扫描优化，并继续完善 DeepSeek Harness、Kimi Code、Oh My Pi、Claude Code 和 Codex 的兼容性。
+
+冲突处理以少维护为原则：插件市场、安装、卸载、启停和 Antigravity 支持使用上游 `plugin_manager`；AIswitch+ 只保留 Claude/Codex 插件目录 Junction 迁移。目录迁移、历史导入导出、废纸篓、YOLO、完成通知、RTK、工具生命周期日志和品牌身份继续作为独立模块保留。上游自动更新框架已合并，但由于本仓库尚未发布签名的 Tauri updater 清单，产品更新入口仍只打开 AIswitch+ 发布页，避免误装官方 CC Switch。
+
+本轮前端 `pnpm typecheck` 与 Rust `cargo check --lib --locked` 通过。Cargo 锁文件按合并后的依赖重新解析，新增 `secret-service`、通知和 Windows 依赖；后续仍需运行完整前端/Rust 测试、Windows Release 打包和真实迁移/升级验收。
 
 ## 2026-11-07 Hermes 整体迁移
 

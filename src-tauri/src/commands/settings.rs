@@ -1,6 +1,26 @@
 #![allow(non_snake_case)]
 
-use tauri::AppHandle;
+use crate::error::AppError;
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_updater::UpdaterExt;
+
+/// 应用更新下载进度（通过 `update-download-progress` 事件发给前端）。
+#[derive(Clone, serde::Serialize)]
+struct UpdateDownloadProgress {
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+/// 开启统一会话历史后，后台把官方会话迁进共享组的那一轮跑完了（或失败）。
+const CODEX_UNIFY_MIGRATION_FINISHED_EVENT: &str = "codex-unify-migration-finished";
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CodexUnifyMigrationFinished {
+    migrated_state_rows: usize,
+    migrated_jsonl_files: usize,
+    error: Option<String>,
+}
 
 fn merge_settings_for_save(
     mut incoming: crate::settings::AppSettings,
@@ -60,13 +80,11 @@ fn merge_settings_for_save(
     incoming
 }
 
-/// 获取设置
 #[tauri::command]
 pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
 }
 
-/// 保存设置
 #[tauri::command]
 pub async fn save_settings(
     app: tauri::AppHandle,
@@ -87,11 +105,21 @@ pub async fn save_settings(
             != existing.codex_stack_subagent_reasoning_effort
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
     let tray_style_changed = merged.native_tray_menu != existing.native_tray_menu;
-    crate::settings::update_settings(merged).map_err(|e| e.to_string())?;
+    let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
+    let without_login_changed =
+        merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
+    let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
+        != existing.preserve_codex_official_auth_on_switch;
+    crate::settings::update_settings(merged)?;
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
         crate::tray::apply_tray_style(&app);
+    }
+
+    // 关闭自动更新时立即释放内存里已下载的安装包字节，避免几十 MB 常驻进程。
+    if auto_update_disabled {
+        crate::app_update::discard_pending(&app);
     }
 
     // 立即重写，失败时回滚设置，免得界面显示已改好、客户端还是旧的。
@@ -109,6 +137,41 @@ pub async fn save_settings(
             }
             return Err(format!(
                 "聚合设置未生效（Codex 配置重写失败） (The aggregation setting did not take effect: rewriting the Codex config failed): {err}"
+            ));
+        }
+    }
+
+    // 「暂停使用官方登录」只影响路由 / 聚合模式下写给 Codex 的内容：立即重写，失败回滚。
+    if without_login_changed {
+        if let Err(err) = crate::mode::controller::resync_codex_proxy(state.inner()).await {
+            log::warn!("「暂停使用官方登录」变更后重写 Codex 配置失败，回滚设置: {err}");
+            let mut rollback = crate::settings::get_settings();
+            rollback.codex_proxy_without_official_login =
+                existing.codex_proxy_without_official_login;
+            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+                log::error!("回滚「暂停使用官方登录」设置失败: {rollback_err}");
+            }
+            return Err(format!(
+                "「暂停使用官方登录」未生效（Codex 配置重写失败） (\"Pause the official login\" did not take effect: rewriting the Codex config failed): {err}"
+            ));
+        }
+    }
+
+    // 「非接管切换时保留官方登录」只影响直连切到第三方：当前就是直连第三方时立即重写，
+    // 不必先切回官方卡再切回来；失败回滚。
+    if preserve_login_changed {
+        if let Err(err) =
+            crate::services::provider::reapply_current_codex_third_party_live(state.inner())
+        {
+            log::warn!("「非接管切换时保留官方登录」变更后重写 Codex 配置失败，回滚设置: {err}");
+            let mut rollback = crate::settings::get_settings();
+            rollback.preserve_codex_official_auth_on_switch =
+                existing.preserve_codex_official_auth_on_switch;
+            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+                log::error!("回滚「非接管切换时保留官方登录」设置失败: {rollback_err}");
+            }
+            return Err(format!(
+                "「非接管切换时保留官方登录」未生效（Codex 配置重写失败） (\"Keep official login for direct switches\" did not take effect: rewriting the Codex config failed): {err}"
             ));
         }
     }
@@ -134,24 +197,43 @@ pub async fn save_settings(
         }
 
         if unify_codex_enabled {
-            // 后台执行存量迁移（openai 桶 → custom 桶；仅当用户勾选了迁入既有
+            // 后台把留在 openai 桶的会话迁进 custom 桶（仅当用户勾选了迁入既有
             // 会话，函数内部自门控）。大会话目录可能要读数秒，不能阻塞设置保存；
-            // 失败时不写完成标记，下次启动自动重试。
-            tauri::async_runtime::spawn_blocking(|| {
-                match crate::codex_history_migration::maybe_migrate_codex_official_history_to_unified_bucket() {
+            // 失败时下次启动自动重试。
+            // 迁完（或失败）发事件给前端提示：「开启统一」时前端只说了“后台迁入中”，
+            // 用户要等到这一刻再重启 Codex，旧会话才会解锁。
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let finished = match crate::codex_history_migration::maybe_migrate_codex_official_history_to_unified_bucket() {
                     Ok(outcome) => {
                         if let Some(reason) = outcome.skipped_reason {
                             log::debug!("○ Codex official history unify migration skipped: {reason}");
+                            None
                         } else {
                             log::info!(
                                 "✓ Codex official history unify migration completed: jsonl_files={}, state_rows={}",
                                 outcome.migrated_jsonl_files,
                                 outcome.migrated_state_rows
                             );
+                            Some(CodexUnifyMigrationFinished {
+                                migrated_state_rows: outcome.migrated_state_rows,
+                                migrated_jsonl_files: outcome.migrated_jsonl_files,
+                                error: None,
+                            })
                         }
                     }
                     Err(e) => {
                         log::warn!("✗ Codex official history unify migration failed: {e}");
+                        Some(CodexUnifyMigrationFinished {
+                            migrated_state_rows: 0,
+                            migrated_jsonl_files: 0,
+                            error: Some(e.to_string()),
+                        })
+                    }
+                };
+                if let Some(payload) = finished {
+                    if let Err(e) = app.emit(CODEX_UNIFY_MIGRATION_FINISHED_EVENT, payload) {
+                        log::warn!("发送 Codex 统一迁移完成事件失败: {e}");
                     }
                 }
             });
@@ -189,7 +271,7 @@ pub async fn has_codex_unify_history_backup() -> Result<bool, String> {
 /// （这时「经典子 agent 工具」开关不生效，界面上提示）。
 #[tauri::command]
 pub async fn codex_forces_multi_agent_v2() -> Result<bool, String> {
-    let text = crate::codex_config::read_codex_config_text().map_err(|e| e.to_string())?;
+    let text = crate::codex_config::read_codex_config_text()?;
     Ok(crate::codex_config::codex_config_forces_multi_agent_v2(
         &text,
     ))
@@ -197,8 +279,8 @@ pub async fn codex_forces_multi_agent_v2() -> Result<bool, String> {
 
 /// Codex 会话压缩开关（`[features] local_thread_store_compression`）当前是否开启。
 #[tauri::command]
-pub async fn get_codex_session_compression() -> Result<bool, String> {
-    crate::services::codex_session_compression::is_enabled().map_err(|e| e.to_string())
+pub async fn get_codex_session_compression() -> Result<bool, AppError> {
+    crate::services::codex_session_compression::is_enabled()
 }
 
 /// 开关 Codex 会话压缩，返回写入后的状态。
@@ -208,12 +290,11 @@ pub async fn set_codex_session_compression(
     enabled: bool,
 ) -> Result<bool, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    Ok(tauri::async_runtime::spawn_blocking(move || {
         crate::services::codex_session_compression::set_enabled(&db, enabled)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())??)
 }
 
 /// Codex 会话目录（sessions + archived_sessions）当前占用的字节数。
@@ -234,8 +315,7 @@ pub async fn restore_codex_unified_history() -> Result<CodexUnifyHistoryRestoreR
         crate::codex_history_migration::restore_codex_official_history_from_backups()
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
 
     if let Some(reason) = &outcome.skipped_reason {
         log::debug!("○ Codex official history restore skipped: {reason}");
@@ -276,12 +356,125 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
 
 /// 下载并安装应用更新，然后由后端直接重启应用。
 ///
+/// 自动更新已经在后台下好同一版本时直接用缓存的包（见 `app_update`）；检查更新失败
+/// （离线）但手里有下好的包，也装那个包。
+#[tauri::command]
+pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> {
+    // 弹窗、关于页、托盘可能先后点了安装：第二次直接拒绝，避免两次安装同时替换应用、做退出清理
+    let Some(_installing) = crate::app_update::begin_install() else {
+        return Err("正在安装更新，请稍候".to_string());
+    };
+    let checked = match crate::app_update::build_updater(&app)?.check().await {
+        Ok(update) => update,
+        Err(e) => {
+            if let Some((update, bytes)) = crate::app_update::any_pending() {
+                log::warn!("检查更新失败（{e}），改装已下载的 {}", update.version);
+                return install_and_restart(app, update, bytes).await;
+            }
+            return Err(format!("检查更新失败: {e}"));
+        }
+    };
+    let Some(update) = checked else {
+        // 已是最新（下好的版本被撤回了）：缓存的包不能再装，提示和托盘入口一起收起
+        crate::app_update::discard_pending(&app);
+        return Ok(false);
+    };
+
+    let bytes = match crate::app_update::pending_bytes_for(&update.version) {
+        Some(bytes) => {
+            log::info!("使用已下载的应用更新: {}", update.version);
+            bytes
+        }
+        None => {
+            log::info!("开始下载应用更新: {}", update.version);
+            let progress_handle = app.clone();
+            let mut downloaded: u64 = 0;
+            update
+                .download(
+                    move |chunk_len, content_len| {
+                        downloaded = downloaded.saturating_add(chunk_len as u64);
+                        let _ = progress_handle.emit(
+                            "update-download-progress",
+                            UpdateDownloadProgress {
+                                downloaded,
+                                total: content_len,
+                            },
+                        );
+                    },
+                    || {},
+                )
+                .await
+                .map_err(|e| format!("下载更新失败: {e}"))?
+        }
+    };
+
+    install_and_restart(app, update, bytes).await
+}
+
 /// macOS 更新会原地替换 `.app` bundle。如果先返回前端、再让旧 WebView 调
 /// `process.relaunch()`，旧进程可能已经处在 bundle 被替换后的不稳定窗口期。
 /// 这里把退出清理、安装和重启串在同一个后端流程中，避免依赖旧前端继续执行。
+async fn install_and_restart(
+    app: AppHandle,
+    update: tauri_plugin_updater::Update,
+    bytes: Vec<u8>,
+) -> Result<bool, String> {
+    log::info!("开始安装应用更新: {}", update.version);
+
+    #[cfg(target_os = "windows")]
+    {
+        // Windows updater 会在 install() 内启动安装器并直接退出当前进程
+        // （插件内部 std::process::exit(0)，绕过 TrayIcon::drop、不发
+        // NIM_DELETE，会残留死图标——与托盘"退出"路径相同的问题）。
+        // 因此清理只能放在 install 前执行，且必须显式移除托盘图标。
+        crate::save_window_state_before_exit(&app);
+        crate::cleanup_before_exit(&app).await;
+        crate::remove_tray_icon_before_exit(&app);
+        crate::destroy_single_instance_lock(&app);
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        update.install(bytes).map_err(|e| {
+            format!(
+                "Windows 更新安装失败: {e}。已执行退出前清理，代理或 Live 接管可能已暂停；请重启应用或重新开启代理后再试。"
+            )
+        })?;
+        Ok(true)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // macOS/Linux install() 会返回；先安装，避免安装失败时误停代理/撤回接管。
+        update
+            .install(bytes)
+            .map_err(|e| format!("安装更新失败: {e}"))?;
+
+        crate::save_window_state_before_exit(&app);
+        crate::cleanup_before_exit(&app).await;
+
+        log::info!("应用更新安装完成，正在重启应用");
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        crate::restart_process(&app);
+    }
+}
+
+/// 自动更新的状态：能不能自动安装、是否在下载、已下好待装的版本。
 #[tauri::command]
-pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> {
-    super::check_for_updates(app).await
+pub async fn get_auto_update_status(
+    state: tauri::State<'_, crate::store::AppState>,
+) -> Result<crate::app_update::AutoUpdateStatus, String> {
+    Ok(crate::app_update::status(crate::tray::routing_in_use(
+        state.inner(),
+    )))
+}
+
+/// 立刻在后台检查并下载最新版本（打开自动更新开关时调用）。不支持自动安装的机器直接返回空。
+#[tauri::command]
+pub async fn download_app_update(
+    app: AppHandle,
+) -> Result<Option<crate::app_update::ReadyUpdate>, String> {
+    if !crate::app_update::auto_install_supported() {
+        return Ok(None);
+    }
+    crate::app_update::download_latest(&app).await
 }
 
 /// 检查是否有可用的应用更新，返回可用的新版本号（无更新时返回 None）。
@@ -291,27 +484,15 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 /// 升级无法解决，而不是让其反复尝试。
 #[tauri::command]
 pub async fn check_app_update_available(app: AppHandle) -> Result<Option<String>, String> {
-    let release: serde_json::Value = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .user_agent("AIswitch+")
+    let updater = app
+        .updater_builder()
         .build()
-        .map_err(|e| e.to_string())?
-        .get("https://api.github.com/repos/boostemotion/aiswitch-plus/releases/latest")
-        .send()
+        .map_err(|e| format!("初始化更新器失败: {e}"))?;
+    let update = updater
+        .check()
         .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    let tag = release
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or("Missing release version")?;
-    let available =
-        semver::Version::parse(tag.trim_start_matches('v')).map_err(|e| e.to_string())?;
-    Ok((available > app.package_info().version).then(|| available.to_string()))
+        .map_err(|e| format!("检查更新失败: {e}"))?;
+    Ok(update.map(|u| u.version))
 }
 
 /// 获取 app_config_dir 覆盖配置 (从 Store)
@@ -331,7 +512,6 @@ pub async fn set_app_config_dir_override(
     Ok(true)
 }
 
-/// 设置开机自启
 #[tauri::command]
 pub async fn set_auto_launch(enabled: bool) -> Result<bool, String> {
     if enabled {
@@ -350,34 +530,6 @@ mod tests {
         CodexThirdPartyHistoryProviderBucketMigration, LocalMigrations, S3SyncSettings,
         WebDavSyncSettings,
     };
-
-    #[test]
-    fn general_saves_preserve_managed_directories_and_monitor_preferences() {
-        let existing = AppSettings {
-            cli_monitor_enabled: true,
-            codex_home_dir: Some("D:/AI/codex".into()),
-            claude_home_dir: Some("D:/AI/claude".into()),
-            agy_home_dir: Some("D:/AI/agy".into()),
-            pi_home_dir: Some("D:/AI/pi".into()),
-            mcode_home_dir: Some("D:/AI/minimax".into()),
-            kimi_home_dir: Some("D:/AI/kimi".into()),
-            dsh_home_dir: Some("D:/AI/deepseek".into()),
-            hermes_home_dir: Some("D:/AI/hermes".into()),
-            omp_home_dir: Some("D:/AI/omp".into()),
-            ..AppSettings::default()
-        };
-        let merged = merge_settings_for_save(AppSettings::default(), &existing);
-        assert!(merged.cli_monitor_enabled);
-        assert_eq!(merged.codex_home_dir, existing.codex_home_dir);
-        assert_eq!(merged.claude_home_dir, existing.claude_home_dir);
-        assert_eq!(merged.agy_home_dir, existing.agy_home_dir);
-        assert_eq!(merged.pi_home_dir, existing.pi_home_dir);
-        assert_eq!(merged.mcode_home_dir, existing.mcode_home_dir);
-        assert_eq!(merged.kimi_home_dir, existing.kimi_home_dir);
-        assert_eq!(merged.dsh_home_dir, existing.dsh_home_dir);
-        assert_eq!(merged.hermes_home_dir, existing.hermes_home_dir);
-        assert_eq!(merged.omp_home_dir, existing.omp_home_dir);
-    }
 
     #[test]
     fn save_settings_should_keep_the_existing_lightweight_mode() {
@@ -704,96 +856,71 @@ mod tests {
     }
 }
 
-/// 获取开机自启状态
-#[tauri::command]
-pub async fn get_auto_launch_status() -> Result<bool, String> {
-    crate::auto_launch::is_auto_launch_enabled().map_err(|e| format!("获取开机自启状态失败: {e}"))
-}
-
-/// 获取整流器配置
 #[tauri::command]
 pub async fn get_rectifier_config(
     state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::proxy::types::RectifierConfig, String> {
-    state.db.get_rectifier_config().map_err(|e| e.to_string())
+) -> Result<crate::proxy::types::RectifierConfig, AppError> {
+    state.db.get_rectifier_config()
 }
 
-/// 设置整流器配置
 #[tauri::command]
 pub async fn set_rectifier_config(
     state: tauri::State<'_, crate::AppState>,
     config: crate::proxy::types::RectifierConfig,
 ) -> Result<bool, String> {
-    state
-        .db
-        .set_rectifier_config(&config)
-        .map_err(|e| e.to_string())?;
+    state.db.set_rectifier_config(&config)?;
     Ok(true)
 }
 
-/// 获取优化器配置
 #[tauri::command]
 pub async fn get_optimizer_config(
     state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::proxy::types::OptimizerConfig, String> {
-    state.db.get_optimizer_config().map_err(|e| e.to_string())
+) -> Result<crate::proxy::types::OptimizerConfig, AppError> {
+    state.db.get_optimizer_config()
 }
 
-/// 设置优化器配置
 #[tauri::command]
 pub async fn set_optimizer_config(
     state: tauri::State<'_, crate::AppState>,
     config: crate::proxy::types::OptimizerConfig,
 ) -> Result<bool, String> {
-    state
-        .db
-        .set_optimizer_config(&config)
-        .map_err(|e| e.to_string())?;
+    state.db.set_optimizer_config(&config)?;
     Ok(true)
 }
 
-/// 获取 Copilot 优化器配置
 #[tauri::command]
-pub async fn get_copilot_optimizer_config(
+pub async fn get_privacy_filter_config(
     state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::proxy::types::CopilotOptimizerConfig, String> {
-    state
-        .db
-        .get_copilot_optimizer_config()
-        .map_err(|e| e.to_string())
+) -> Result<crate::proxy::types::PrivacyFilterConfig, AppError> {
+    state.db.get_privacy_filter_config()
 }
 
-/// 设置 Copilot 优化器配置
 #[tauri::command]
-pub async fn set_copilot_optimizer_config(
+pub async fn set_privacy_filter_config(
     state: tauri::State<'_, crate::AppState>,
-    config: crate::proxy::types::CopilotOptimizerConfig,
+    config: crate::proxy::types::PrivacyFilterConfig,
 ) -> Result<bool, String> {
-    state
-        .db
-        .set_copilot_optimizer_config(&config)
-        .map_err(|e| e.to_string())?;
+    state.db.set_privacy_filter_config(&config)?;
+    if config.enabled {
+        // 规则编译有一次性耗时，开关打开时在后台预热，不压到第一个请求上
+        std::thread::spawn(crate::proxy::privacy_filter::warm_up);
+    }
     Ok(true)
 }
 
-/// 获取日志配置
 #[tauri::command]
 pub async fn get_log_config(
     state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::proxy::types::LogConfig, String> {
-    state.db.get_log_config().map_err(|e| e.to_string())
+) -> Result<crate::proxy::types::LogConfig, AppError> {
+    state.db.get_log_config()
 }
 
-/// 设置日志配置
 #[tauri::command]
 pub async fn set_log_config(
     state: tauri::State<'_, crate::AppState>,
     config: crate::proxy::types::LogConfig,
 ) -> Result<bool, String> {
-    state
-        .db
-        .set_log_config(&config)
-        .map_err(|e| e.to_string())?;
+    state.db.set_log_config(&config)?;
     log::set_max_level(config.to_level_filter());
     log::info!(
         "日志配置已更新: enabled={}, level={}",

@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-11-07。当前源码版本 `4.0.26`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-11-24。当前源码版本 `4.0.40`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 项目与工具
 

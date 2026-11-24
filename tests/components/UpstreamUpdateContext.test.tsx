@@ -2,17 +2,28 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-vi.mock("@/lib/updater", () => ({
+vi.mock("@/lib/updater", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/updater")>()),
   checkForUpdate: vi.fn().mockResolvedValue({ status: "up-to-date" }),
 }));
 vi.mock("@/lib/upstreamUpdate", () => ({
-  checkUpstreamUpdate: vi
-    .fn()
-    .mockResolvedValue({
-      version: "4.0.23",
-      available: true,
-      notes: "更新说明",
+  checkUpstreamUpdate: vi.fn().mockResolvedValue({
+    version: "4.0.23",
+    available: true,
+    notes: "更新说明",
+  }),
+}));
+vi.mock("@/lib/api/settings", () => ({
+  settingsApi: {
+    getAutoUpdateStatus: vi.fn().mockResolvedValue({
+      supported: true,
+      enabled: false,
+      downloading: false,
+      ready: null,
+      routingInUse: false,
     }),
+    downloadAppUpdate: vi.fn().mockResolvedValue(null),
+  },
 }));
 
 import { UpdateProvider, useUpdate } from "@/contexts/UpdateContext";

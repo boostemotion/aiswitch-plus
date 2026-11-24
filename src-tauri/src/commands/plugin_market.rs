@@ -1,12 +1,7 @@
-//! 插件市场管理（AIswitch+ 特色功能）
+//! 插件存储迁移（AIswitch+ 特色功能）
 //!
-//! 统一管理 Claude Code / Codex 的原生插件市场：市场源的添加/移除/更新、
-//! 插件的浏览/安装/卸载/启停。所有操作都通过各家 CLI 的原生子命令完成
-//! （`claude plugin …` / `codex plugin …`），不手改插件注册表 JSON / config.toml，
-//! 避免与 CLI 运行时写文件冲突。安装直接从市场源行上的按钮发起（源名@源名），
-//! 无市场浏览列表、无批量安装；官方/内置市场源及其插件对界面隐藏。
-//!
-//! Windows 下所有子进程 spawn 都带 CREATE_NO_WINDOW，GUI 触发不闪控制台。
+//! 插件市场、安装、卸载和启停统一使用上游 `plugin_manager`；这里只保留把
+//! Claude Code / Codex 插件目录迁到其他磁盘的 Junction 兼容入口。
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -434,7 +429,7 @@ fn storage_entry(app: PluginApp) -> Result<PluginStorageEntry, String> {
 
 // ========== Tauri 命令 ==========
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn list_plugin_marketplaces(app: String) -> Result<Vec<PluginMarketplace>, String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -453,7 +448,7 @@ pub async fn list_plugin_marketplaces(app: String) -> Result<Vec<PluginMarketpla
     .map_err(|e| format!("插件市场任务执行失败: {e}"))?
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn add_plugin_marketplace(app: String, source: String) -> Result<(), String> {
     let source = source.trim().to_string();
     if source.is_empty() {
@@ -515,7 +510,7 @@ fn cleanup_marketplace_leftovers(app: PluginApp, name: &str) {
     }
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn remove_plugin_marketplace(app: String, name: String) -> Result<(), String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -532,7 +527,7 @@ pub async fn remove_plugin_marketplace(app: String, name: String) -> Result<(), 
     .map_err(|e| format!("移除插件市场任务执行失败: {e}"))?
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn update_plugin_marketplaces(app: String) -> Result<(), String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -549,7 +544,7 @@ pub async fn update_plugin_marketplaces(app: String) -> Result<(), String> {
 /// Codex 官方运行时自带的市场/插件已在此过滤。
 /// 列出已安装插件。官方/内置市场源及其插件已在解析层过滤；
 /// 界面不再提供市场浏览列表（安装直接从市场源行上的按钮发起）。
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn list_plugins(app: String) -> Result<Vec<PluginEntry>, String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -564,7 +559,7 @@ pub async fn list_plugins(app: String) -> Result<Vec<PluginEntry>, String> {
     .map_err(|e| format!("读取插件列表任务执行失败: {e}"))?
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn install_plugin(app: String, plugin_id: String) -> Result<(), String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -576,7 +571,7 @@ pub async fn install_plugin(app: String, plugin_id: String) -> Result<(), String
     .map_err(|e| format!("安装插件任务执行失败: {e}"))?
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn uninstall_plugin(app: String, plugin_id: String) -> Result<(), String> {
     let app = PluginApp::parse(&app)?;
     let exe = resolve_cli_invocation(app)?;
@@ -590,7 +585,7 @@ pub async fn uninstall_plugin(app: String, plugin_id: String) -> Result<(), Stri
 
 /// 启用/停用插件。Codex CLI 无对应子命令（启停写在 config.toml [plugins] 段，
 /// 与 ChatGPT 桌面端共写同一文件的风险高），v1 仅 Claude 支持，其余返回明确错误。
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_plugin_enabled(
     app: String,
     plugin_id: String,

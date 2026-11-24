@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { settingsApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { SessionMeta } from "@/types";
@@ -10,6 +11,7 @@ export function ExportCodexHistoryButton({
 }: {
   sessions: SessionMeta[];
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const codex = sessions.filter((session) => session.providerId === "codex");
   if (codex.length === 0) return null;
@@ -25,7 +27,11 @@ export function ExportCodexHistoryButton({
         path,
         codex.map((session) => session.sessionId),
       );
-      toast.success(`已导出 ${result.exportedSessionCount} 个 Codex 会话`);
+      toast.success(
+        t("sessionManager.codexHistoryExportCompleted", {
+          count: result.exportedSessionCount,
+        }),
+      );
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -45,7 +51,7 @@ export function ExportCodexHistoryButton({
       ) : (
         <Download className="size-3.5" />
       )}
-      导出 {codex.length} 个 Codex 会话
+      {t("sessionManager.codexHistoryExportButton", { count: codex.length })}
     </Button>
   );
 }

@@ -139,7 +139,7 @@ export function PluginsPanel() {
   };
 
   const runPluginAction = async (
-    action: () => Promise<void>,
+    action: () => Promise<unknown>,
     successKey: string,
   ) => {
     try {

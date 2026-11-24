@@ -1,5 +1,5 @@
 use super::misc::decode_command_output;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -90,7 +90,7 @@ fn retain_latest_tool_update_logs(path: &Path) -> Result<(), String> {
 
 pub(crate) fn append_tool_update_log(entry: ToolUpdateLogEntry) {
     use std::io::Write;
-    static LOG_LOCK: Lazy<std::sync::Mutex<()>> = Lazy::new(|| std::sync::Mutex::new(()));
+    static LOG_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
 
     let _guard = LOG_LOCK.lock().ok();
     let path = tool_update_log_path();

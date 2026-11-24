@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, RefreshCw } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -37,6 +38,7 @@ const names: Record<string, string> = {
 };
 
 export function RtkSettings() {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const status = useQuery({
@@ -48,7 +50,7 @@ export function RtkSettings() {
     mutationFn: () => invoke("install_rtk"),
     onSuccess: async () => {
       await refresh();
-      toast.success("RTK 安装完成");
+      toast.success(t("rtk.installComplete"));
     },
     onError: (e) => toast.error(String(e)),
   });
@@ -56,7 +58,7 @@ export function RtkSettings() {
     setBusy(true);
     try {
       await invoke("set_rtk_agent", { agent: agent.id, enabled });
-      toast.success("设置已更新，请重启对应 Agent");
+      toast.success(t("rtk.settingUpdated"));
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -74,7 +76,7 @@ export function RtkSettings() {
             size="compact"
             onClick={() => void refresh()}
             disabled={status.isFetching}
-            title="刷新"
+            title={t("rtk.refresh")}
           >
             <RefreshCw
               className={status.isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"}
@@ -86,7 +88,7 @@ export function RtkSettings() {
           <SettingsRow
             label={
               status.data?.version ??
-              (status.isLoading ? "检测中" : "未检测到 RTK")
+              (status.isLoading ? t("rtk.checking") : t("rtk.notDetected"))
             }
             description={status.data?.binary ?? undefined}
             control={
@@ -98,26 +100,29 @@ export function RtkSettings() {
                   onClick={() => install.mutate()}
                 >
                   <Download className="h-4 w-4" />
-                  安装 RTK
+                  {t("rtk.install")}
                 </Button>
               )
             }
           />
           {status.data?.summary && (
             <SettingsRow
-              label={`已处理 ${status.data.summary.total_commands} 条命令`}
-              description={`估算节省 ${status.data.summary.total_saved.toLocaleString()} token，命令输出减少 ${status.data.summary.avg_savings_pct.toFixed(1)}%`}
+              label={t("rtk.commandsProcessed", {
+                count: status.data.summary.total_commands,
+              })}
+              description={t("rtk.savings", {
+                saved: status.data.summary.total_saved.toLocaleString(),
+                percent: status.data.summary.avg_savings_pct.toFixed(1),
+              })}
             />
           )}
         </SettingsCard>
-        <p className="text-caption text-fg-2">
-          统计来自本机 RTK，不区分 Agent。节省比例仅针对命令输出，并非总费用。
-        </p>
+        <p className="text-caption text-fg-2">{t("rtk.statsNote")}</p>
         {status.error && (
           <p className="text-caption text-danger">{String(status.error)}</p>
         )}
       </SettingsBlock>
-      <SettingsBlock title="Agent">
+      <SettingsBlock title={t("rtk.agents")}>
         <SettingsCard>
           {status.data?.agents.map((agent) => (
             <SettingsRow
@@ -130,8 +135,8 @@ export function RtkSettings() {
                     {agent.manageable
                       ? ""
                       : ["deepseek", "kimi", "grok"].includes(agent.id)
-                        ? "RTK 暂不支持"
-                        : "此开关尚未适配"}
+                        ? t("rtk.unsupported")
+                        : t("rtk.notAdapted")}
                   </span>
                   <Switch
                     aria-label={names[agent.id]}
@@ -149,7 +154,7 @@ export function RtkSettings() {
             />
           ))}
         </SettingsCard>
-        <p className="text-caption text-fg-2">更改后重启对应 Agent。</p>
+        <p className="text-caption text-fg-2">{t("rtk.restartHint")}</p>
       </SettingsBlock>
     </div>
   );

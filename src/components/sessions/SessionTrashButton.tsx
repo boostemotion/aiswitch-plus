@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Clock3, Inbox, Loader2, Trash2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -28,6 +29,7 @@ interface Outcome {
 }
 
 export function SessionTrashButton() {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -85,7 +87,7 @@ export function SessionTrashButton() {
     <>
       <Button variant="neutral" size="compact" onClick={() => setOpen(true)}>
         <Trash2 className="size-3.5" />
-        废纸篓
+        {t("sessionManager.trashButton", { defaultValue: "废纸篓" })}
       </Button>
       <Dialog
         open={open}
@@ -101,15 +103,25 @@ export function SessionTrashButton() {
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <DialogTitle>会话废纸篓</DialogTitle>
+                  <DialogTitle>
+                    {t("sessionManager.trashTitle", {
+                      defaultValue: "会话废纸篓",
+                    })}
+                  </DialogTitle>
                   {!isLoading && !error && (
                     <span className="rounded-control bg-subtle px-2 py-0.5 text-caption text-fg-2">
-                      {data.length} 项
+                      {t("sessionManager.trashItems", {
+                        count: data.length,
+                        defaultValue: "{{count}} 项",
+                      })}
                     </span>
                   )}
                 </div>
                 <DialogDescription className="mt-1">
-                  可将会话恢复到原位置，或永久删除其废纸篓副本。
+                  {t("sessionManager.trashDescription", {
+                    defaultValue:
+                      "已删除的会话可恢复到原始位置，不会覆盖任何已存在的文件。",
+                  })}
                 </DialogDescription>
               </div>
             </div>
@@ -125,21 +137,37 @@ export function SessionTrashButton() {
             ) : isLoading ? (
               <div className="flex min-h-52 flex-col items-center justify-center gap-3 text-fg-2">
                 <Loader2 className="size-5 animate-spin" />
-                <span className="text-sm">正在加载废纸篓</span>
+                <span className="text-sm">
+                  {t("sessionManager.trashLoading", {
+                    defaultValue: "正在加载废纸篓...",
+                  })}
+                </span>
               </div>
             ) : data.length === 0 ? (
               <div className="flex min-h-52 flex-col items-center justify-center gap-2 text-center">
                 <span className="flex size-12 items-center justify-center rounded-full bg-subtle text-fg-3">
                   <Inbox className="size-6" />
                 </span>
-                <p className="mt-1 text-sm font-medium text-fg-1">废纸篓为空</p>
-                <p className="text-caption text-fg-2">删除的会话会显示在这里</p>
+                <p className="mt-1 text-sm font-medium text-fg-1">
+                  {t("sessionManager.trashEmpty", {
+                    defaultValue: "废纸篓为空",
+                  })}
+                </p>
+                <p className="text-caption text-fg-2">
+                  {t("sessionManager.trashEmptyHint", {
+                    defaultValue: "删除的会话会显示在这里",
+                  })}
+                </p>
               </div>
             ) : (
               <>
                 <div className="mb-2 flex items-center justify-between gap-3">
                   <p className="text-caption text-fg-2">
-                    已选择 {ids.length} / {data.length}
+                    {t("sessionManager.trashSelectedCount", {
+                      selected: ids.length,
+                      total: data.length,
+                      defaultValue: "已选择 {{selected}} / {{total}}",
+                    })}
                   </p>
                   <Button
                     variant="quiet"
@@ -153,7 +181,13 @@ export function SessionTrashButton() {
                       )
                     }
                   >
-                    {ids.length === data.length ? "取消全选" : "全选"}
+                    {ids.length === data.length
+                      ? t("sessionManager.trashClearSelection", {
+                          defaultValue: "取消全选",
+                        })
+                      : t("sessionManager.trashSelectAll", {
+                          defaultValue: "全选",
+                        })}
                   </Button>
                 </div>
                 <div className="max-h-[min(52vh,30rem)] min-h-0 overflow-y-auto rounded-control border border-border">
@@ -201,8 +235,13 @@ export function SessionTrashButton() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle/30 px-5 py-3 sm:px-6">
             <span className="text-caption text-fg-2">
               {ids.length > 0
-                ? `已选择 ${ids.length} 项`
-                : "选择会话以执行操作"}
+                ? t("sessionManager.trashSelected", {
+                    count: ids.length,
+                    defaultValue: "已选择 {{count}} 项",
+                  })
+                : t("sessionManager.trashSelectionHint", {
+                    defaultValue: "选择会话以执行操作",
+                  })}
             </span>
             <div className="flex flex-wrap justify-end gap-2">
               <Button
@@ -211,7 +250,7 @@ export function SessionTrashButton() {
                 disabled={busy}
                 onClick={() => setOpen(false)}
               >
-                关闭
+                {t("common.close", { defaultValue: "关闭" })}
               </Button>
               <Button
                 variant="neutral"
@@ -220,7 +259,9 @@ export function SessionTrashButton() {
                 onClick={() => void run(false)}
               >
                 <ArchiveRestore className="size-3.5" />
-                恢复所选
+                {t("sessionManager.trashRestoreSelected", {
+                  defaultValue: "恢复所选",
+                })}
               </Button>
               <Button
                 variant="destructive"
@@ -229,7 +270,9 @@ export function SessionTrashButton() {
                 onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 className="size-3.5" />
-                永久删除所选
+                {t("sessionManager.trashDeleteSelected", {
+                  defaultValue: "永久删除所选",
+                })}
               </Button>
             </div>
           </div>
@@ -237,8 +280,14 @@ export function SessionTrashButton() {
       </Dialog>
       <ConfirmDialog
         isOpen={confirmDelete}
-        title="永久删除会话"
-        message={`将永久删除所选的 ${ids.length} 个会话，无法恢复。`}
+        title={t("sessionManager.trashDeleteConfirmTitle", {
+          defaultValue: "彻底删除会话",
+        })}
+        message={t("sessionManager.trashDeleteConfirmMessage", {
+          count: ids.length,
+          defaultValue:
+            "将永久删除废纸篓中选中的 {{count}} 个会话，文件将直接从磁盘移除，无法恢复。\n\n此操作不可撤销。",
+        })}
         pending={busy}
         onConfirm={() => void run(true)}
         onCancel={() => setConfirmDelete(false)}

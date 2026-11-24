@@ -105,8 +105,9 @@ pub(crate) fn remove_managed_program(tool: &str, expected: &str) -> Result<(), S
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err("托管程序目录类型已变化，拒绝删除".into());
         }
-        let package =
-            super::npm_package_for(tool).ok_or_else(|| format!("{tool} 没有关联的 npm 包"))?;
+        let package = super::tool_spec(tool)
+            .npm_package
+            .ok_or_else(|| format!("{tool} 没有关联的 npm 包"))?;
         let manifest: serde_json::Value = serde_json::from_slice(
             &fs::read(target.join("package.json"))
                 .map_err(|e| format!("无法验证托管程序包: {e}"))?,
@@ -241,7 +242,7 @@ fn npm_package_path(tool: &str) -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let package = super::npm_package_for(tool)?;
+    let package = super::tool_spec(tool).npm_package?;
     let output = Command::new("cmd.exe")
         .args(["/D", "/C", "npm root -g"])
         .env("PATH", super::effective_path_string())

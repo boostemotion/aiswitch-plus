@@ -12,8 +12,8 @@
 
 ## Version / 版本 / バージョン
 
-- Fork documentation: AIswitch+ v4.0.26
-- Fork notes updated: 2026-11-06
+- Fork documentation: AIswitch+ v4.0.40
+- Fork notes updated: 2026-11-24
 - General chapters retain upstream documentation; historical examples may refer to older releases.
 - [AIswitch+ feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_ZH.md)
 - [Windows build instructions (中文)](../maintenance/windows-build-zh.md)

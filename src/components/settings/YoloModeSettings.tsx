@@ -32,13 +32,18 @@ function YoloModeCard({
   disabled = false,
   onEnable,
 }: YoloModeCardProps) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:bg-subtle disabled:cursor-default disabled:opacity-100"
       disabled={disabled || enabled || pending}
       onClick={onEnable}
-      aria-label={enabled ? `${name} 已开启` : `开启 ${name} 自动审批`}
+      aria-label={
+        enabled
+          ? t("enhance.yoloEnabledWithName", { name })
+          : t("enhance.yoloEnableWithName", { name })
+      }
     >
       <div className="flex items-center gap-2.5">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-subtle ring-1 ring-border">
@@ -49,7 +54,7 @@ function YoloModeCard({
       {enabled ? (
         <span className="flex items-center gap-1 text-xs text-green-500">
           <CheckCircle2 className="size-3.5" />
-          已开启
+          {t("enhance.yoloEnabled")}
         </span>
       ) : (
         <span className="flex items-center gap-1 text-xs text-fg-2">
@@ -58,7 +63,9 @@ function YoloModeCard({
           ) : (
             <Circle className="size-3.5" />
           )}
-          {pending ? "正在开启..." : "点击开启"}
+          {pending
+            ? t("enhance.yoloEnabling")
+            : t("enhance.yoloClickToEnable")}
         </span>
       )}
     </button>

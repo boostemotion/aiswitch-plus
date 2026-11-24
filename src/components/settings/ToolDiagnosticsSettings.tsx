@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/lib/toast";
 import { SettingsBlock } from "./SettingsLayout";
@@ -17,6 +18,7 @@ interface ToolLog {
 }
 
 export function ToolDiagnosticsSettings() {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const {
     data = [],
@@ -38,7 +40,7 @@ export function ToolDiagnosticsSettings() {
   };
   return (
     <SettingsBlock
-      title="工具安装与更新日志"
+      title={t("toolDiagnostics.title")}
       actions={
         <>
           <Button
@@ -47,14 +49,14 @@ export function ToolDiagnosticsSettings() {
             disabled={isFetching}
             onClick={() => void refetch()}
           >
-            刷新
+            {t("toolDiagnostics.refresh")}
           </Button>
           <Button
             variant="neutral"
             size="compact"
             onClick={() => void run("open_tool_update_log_folder")}
           >
-            打开日志目录
+            {t("toolDiagnostics.openFolder")}
           </Button>
           <Button
             variant="quiet"
@@ -62,18 +64,16 @@ export function ToolDiagnosticsSettings() {
             disabled={!data.length}
             onClick={() => void run("clear_tool_update_logs")}
           >
-            清空日志
+            {t("toolDiagnostics.clear")}
           </Button>
         </>
       }
     >
-      <p className="text-caption text-fg-2">
-        保留最近 100 条记录，显示最近 20 条。
-      </p>
+      <p className="text-caption text-fg-2">{t("toolDiagnostics.retention")}</p>
       {error && <p className="text-body text-danger">{String(error)}</p>}
       <div className="divide-y divide-border rounded-panel border border-border bg-surface">
         {!data.length && (
-          <p className="p-4 text-body text-fg-2">暂无安装或更新记录</p>
+          <p className="p-4 text-body text-fg-2">{t("toolDiagnostics.empty")}</p>
         )}
         {data.slice(0, 20).map((entry, index) => (
           <details
@@ -81,7 +81,10 @@ export function ToolDiagnosticsSettings() {
             className="p-3 text-body"
           >
             <summary className="cursor-pointer">
-              {entry.success ? "成功" : "失败"} · {entry.tools.join(", ")} ·{" "}
+              {entry.success
+                ? t("toolDiagnostics.success")
+                : t("toolDiagnostics.failure")}{" "}
+              · {entry.tools.join(", ")} ·{" "}
               {entry.action} · {new Date(entry.timestamp).toLocaleString()}
             </summary>
             <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-all text-caption text-fg-2">
