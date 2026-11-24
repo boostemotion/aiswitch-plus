@@ -193,6 +193,12 @@ export default defineWorkspace([
         ...NODE_ISOLATED_INCLUDE,
       ],
       pool: "forks",
+      poolOptions: {
+        forks: {
+          minForks: 1,
+          maxForks: 4,
+        },
+      },
       isolate: true,
     },
   },
