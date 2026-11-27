@@ -1614,9 +1614,13 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
 /// 「应用」页安装概览里的一处安装：只有路径和来源，不跑命令。
 #[derive(Debug, serde::Serialize)]
 pub(super) struct ToolInstallLocation {
-    path: String,
-    source: &'static str,
-    is_path_default: bool,
+    pub(super) path: String,
+    pub(super) source: &'static str,
+    pub(super) is_path_default: bool,
+    /// Canonical executable path used only to resolve Windows Junctions before
+    /// the lightweight overview is serialized.
+    #[serde(skip)]
+    pub(super) real: PathBuf,
 }
 
 /// 「应用」页打开时的安装概览：和诊断 / 升级预检同一份定位（同样的去重与默认判定），
@@ -1637,12 +1641,14 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
             source: infer_install_source_for_tool(tool, &default, &default),
             path: shown.display().to_string(),
             is_path_default: true,
+            real: std::fs::canonicalize(&default).unwrap_or(default),
         });
     }
     locations.extend(located.into_iter().map(|install| ToolInstallLocation {
         path: install.path.display().to_string(),
         source: install.source,
         is_path_default: install.is_path_default,
+        real: install.real,
     }));
     locations
 }

@@ -483,6 +483,10 @@ export interface ToolInstallationOverview {
   tool: string;
   installs: ToolInstallationPath[];
   is_wsl?: boolean;
+  /** AIswitch+ 托管的程序实体目录，优先于启动器路径显示。 */
+  managed_program_dir?: string | null;
+  /** 默认启动器解析 Junction 后的实体路径，仅用于显示。 */
+  resolved_default_path?: string | null;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */

@@ -1026,6 +1026,67 @@ pub struct ToolInstallationReport {
     /// 默认那处是认不出安装渠道的原生可执行文件（见 `UpdateCommand::Unmanaged`）：
     /// 不会执行升级，此时 `command` 为空；前端跳过该工具并提示用原安装方式升级。
     unmanaged: bool,
+    /// AIswitch+ 托管的程序实体目录；与命令行启动器路径、数据目录分别独立。
+    managed_program_dir: Option<String>,
+    /// 默认启动器解析 Junction 后的实体路径，仅用于界面展示。
+    resolved_default_path: Option<String>,
+}
+
+fn resolved_install_path_for_display(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        return text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+    }
+    #[cfg(not(target_os = "windows"))]
+    text.into_owned()
+}
+
+fn managed_program_dir_for_launcher(tool: &str, launcher: Option<&str>) -> Option<String> {
+    launcher
+        .and_then(|path| program_locations::program_dir_for_launcher(tool, Path::new(path)))
+        .map(|path| resolved_install_path_for_display(Path::new(&path)))
+}
+
+fn path_comparison_key(path: &str) -> String {
+    let normalized = path.replace('/', "\\");
+    #[cfg(target_os = "windows")]
+    let normalized = {
+        let normalized = normalized
+            .strip_prefix(r"\\?\UNC\")
+            .map(|unc| format!(r"\\{unc}"))
+            .or_else(|| normalized.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or(normalized);
+        normalized.trim_end_matches('\\').to_ascii_lowercase()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let normalized = normalized.trim_end_matches('\\').to_string();
+    normalized
+}
+
+fn resolved_default_install_path(installs: &[ToolInstallation]) -> Option<String> {
+    installs
+        .iter()
+        .find(|install| install.is_path_default)
+        .and_then(|install| {
+            let resolved = resolved_install_path_for_display(&install.real);
+            (path_comparison_key(&install.path) != path_comparison_key(&resolved))
+                .then_some(resolved)
+        })
+}
+
+fn resolved_default_location_path(installs: &[ToolInstallLocation]) -> Option<String> {
+    installs
+        .iter()
+        .find(|install| install.is_path_default)
+        .and_then(|install| {
+            let resolved = resolved_install_path_for_display(&install.real);
+            (path_comparison_key(&install.path) != path_comparison_key(&resolved))
+                .then_some(resolved)
+        })
 }
 
 /// 探测各工具的安装分布：枚举所有安装、标记冲突、生成锚定升级命令。只读、无副作用。
@@ -1051,8 +1112,18 @@ pub async fn probe_tool_installations(
                     UpdateCommand::Unmanaged => (String::new(), false, true),
                 };
                 let is_conflict = is_conflicting(&installs);
+                let managed_program_dir = managed_program_dir_for_launcher(
+                    tool,
+                    installs
+                        .iter()
+                        .find(|install| install.is_path_default)
+                        .map(|install| install.path.as_str()),
+                );
+                let resolved_default_path = resolved_default_install_path(&installs);
                 ToolInstallationReport {
                     tool: tool.to_string(),
+                    managed_program_dir,
+                    resolved_default_path,
                     installs,
                     is_conflict,
                     needs_confirmation,
@@ -1075,6 +1146,10 @@ pub struct ToolInstallationOverview {
     installs: Vec<ToolInstallLocation>,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
+    /// AIswitch+ 托管的程序实体目录；优先于启动器和 Junction 展开路径。
+    managed_program_dir: Option<String>,
+    /// 默认启动器解析 Junction 后的实体路径，仅用于界面展示。
+    resolved_default_path: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -1086,10 +1161,21 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let installs = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool,
+                managed_program_dir: managed_program_dir_for_launcher(
+                    tool,
+                    installs
+                        .iter()
+                        .find(|install| install.is_path_default)
+                        .map(|install| install.path.as_str()),
+                ),
+                resolved_default_path: resolved_default_location_path(&installs),
+                installs,
+                is_wsl: tool_runs_in_wsl(tool),
+            }
         })
     });
     futures::future::join_all(tasks)
@@ -1193,6 +1279,97 @@ mod tests {
             actual, expected,
             "tests/config/tools.json 和 TOOLS 不一致；确认改动后用 CC_SWITCH_UPDATE_GOLDEN=1 重新生成，再同步前端 TOOL_DISPLAY_NAMES"
         );
+    }
+
+    #[test]
+    fn installation_report_exposes_resolved_and_managed_program_paths() {
+        let installs = vec![ToolInstallation {
+            path: r"C:\Users\b1497\AppData\Roaming\npm\pi.cmd".to_string(),
+            version: Some("1.5.0".to_string()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "npm-global".to_string(),
+            is_path_default: true,
+            real: PathBuf::from(r"D:\AI\PI\program\dist\bundle\cli.js"),
+        }];
+
+        let resolved_default_path = resolved_default_install_path(&installs);
+        assert_eq!(
+            resolved_default_path.as_deref(),
+            Some(r"D:\AI\PI\program\dist\bundle\cli.js")
+        );
+
+        let report = ToolInstallationReport {
+            tool: "pi".to_string(),
+            installs,
+            is_conflict: false,
+            needs_confirmation: false,
+            command: "npm update -g @earendil-works/pi-coding-agent".to_string(),
+            anchored: true,
+            unmanaged: false,
+            managed_program_dir: Some(r"D:\AI\PI\program".to_string()),
+            resolved_default_path,
+        };
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["managed_program_dir"], r"D:\AI\PI\program");
+        assert_eq!(
+            json["resolved_default_path"],
+            r"D:\AI\PI\program\dist\bundle\cli.js"
+        );
+
+        let locations = vec![ToolInstallLocation {
+            path: r"C:\Users\b1497\AppData\Local\agy\bin\agy.exe".to_string(),
+            source: "system",
+            is_path_default: true,
+            real: PathBuf::from(r"D:\AI\agy\bin\agy.exe"),
+        }];
+        let overview = ToolInstallationOverview {
+            tool: "agy",
+            resolved_default_path: resolved_default_location_path(&locations),
+            managed_program_dir: None,
+            installs: locations,
+            is_wsl: false,
+        };
+        let overview_json = serde_json::to_value(overview).unwrap();
+        assert_eq!(
+            overview_json["resolved_default_path"],
+            r"D:\AI\agy\bin\agy.exe"
+        );
+        assert!(overview_json["installs"][0].get("real").is_none());
+    }
+
+    #[test]
+    fn unresolved_default_path_is_not_repeated_in_the_ui_report() {
+        let installs = vec![ToolInstallation {
+            path: r"C:\Tools\codex.cmd".to_string(),
+            version: None,
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "manual".to_string(),
+            is_path_default: true,
+            real: PathBuf::from(r"C:\Tools\codex.cmd"),
+        }];
+
+        assert_eq!(resolved_default_install_path(&installs), None);
+    }
+
+    #[test]
+    fn display_paths_strip_windows_extended_path_prefix() {
+        assert_eq!(
+            resolved_install_path_for_display(Path::new(r"\\?\D:\AI\PI\program")),
+            r"D:\AI\PI\program"
+        );
+        assert_eq!(
+            resolved_install_path_for_display(Path::new(r"\\?\UNC\server\share\program")),
+            r"\\server\share\program"
+        );
+    }
+
+    #[test]
+    fn managed_program_path_requires_a_detected_default_launcher() {
+        assert_eq!(managed_program_dir_for_launcher("pi", None), None);
     }
 
     #[test]

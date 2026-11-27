@@ -184,6 +184,39 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(notInstalled.queryByText("Claude Code")).toBeNull();
   });
 
+  it("shows managed and Junction-resolved program locations from the lightweight overview", async () => {
+    mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
+      tools.map((tool) =>
+        report(tool, {
+          managed_program_dir:
+            tool === "pi" ? "D:\\AI\\PI\\program" : null,
+          resolved_default_path:
+            tool === "grok" ? "D:\\AI\\grok\\bin\\grok.exe" : null,
+          installs: [
+            {
+              path:
+                tool === "pi"
+                  ? "C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd"
+                  : "C:\\Users\\me\\.grok\\bin\\grok.exe",
+              version: "1.0.0",
+              runnable: true,
+              error: null,
+              source: "system",
+              is_path_default: true,
+            },
+          ],
+        }),
+      ),
+    );
+
+    await renderApps();
+
+    expect(card("Pi").getByTitle("D:\\AI\\PI\\program")).toBeInTheDocument();
+    expect(
+      card("Grok Build").getByTitle("D:\\AI\\grok\\bin\\grok.exe"),
+    ).toBeInTheDocument();
+  });
+
   it("groups Claude Desktop by whether it is installed, not whether it is connected", async () => {
     mocks.desktopStatus = {
       supported: true,

@@ -155,16 +155,28 @@ pub(crate) fn program_dir_for_display(tool: &str) -> Option<String> {
 }
 
 pub(crate) fn program_dir_for_launcher(tool: &str, launcher: &Path) -> Option<String> {
-    let target = saved(tool)?;
+    let target = saved(tool);
     #[cfg(target_os = "windows")]
     {
         if tool == "omp" {
+            let target = target?;
             let executable = target.join("omp.exe");
             let launcher = fs::canonicalize(launcher).ok()?;
             let executable = fs::canonicalize(executable).ok()?;
             return (launcher == executable).then(|| target.display().to_string());
         }
         let source = npm_package_path(tool)?;
+        let metadata = fs::symlink_metadata(&source).ok()?;
+        if !metadata.file_type().is_symlink() {
+            return None;
+        }
+        let resolved_source = fs::canonicalize(&source).ok()?;
+        if let Some(target) = target.as_deref() {
+            let expected = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+            if resolved_source != expected {
+                return None;
+            }
+        }
         let modules = source.ancestors().find(|path| {
             path.file_name()
                 .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("node_modules"))
@@ -172,12 +184,13 @@ pub(crate) fn program_dir_for_launcher(tool: &str, launcher: &Path) -> Option<St
         let prefix = modules.parent()?;
         let launcher_dir = fs::canonicalize(launcher.parent()?).ok()?;
         let prefix = fs::canonicalize(prefix).ok()?;
-        return (launcher_dir == prefix).then(|| target.display().to_string());
+        return (launcher_dir == prefix)
+            .then(|| target.unwrap_or(resolved_source).display().to_string());
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = launcher;
-        Some(target.display().to_string())
+        target.map(|path| path.display().to_string())
     }
 }
 
