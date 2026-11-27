@@ -1,6 +1,6 @@
 # AIswitch+ v4
 
-当前源码版本 **4.0.40**，以官方 CC Switch `v4.0.40` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
+当前源码版本 **4.0.43**，以官方 CC Switch `v4.0.43` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
 
 保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件管理**。另保留 RTK 命令输出压缩、工具安装/更新日志、AIswitch+ 品牌及产品发布页更新保护。Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
 
@@ -385,6 +385,7 @@ For detailed guides on every feature, check out the **[User Manual](docs/user-ma
 | MiniMax Code | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Kimi Code | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
+| CodeBuddy | Coexist | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
 
 - **Switch**: only one provider is active at a time; **Coexist**: multiple providers are written into the tool's own config at the same time, and you pick one inside the tool.
 - **Local Routing**: CC Switch forwards requests on your machine and converts API formats; see [Local Routing & Failover](#local-routing--failover) below. Claude Desktop providers can use "Direct" or "Model Mapping"; with "Model Mapping", requests go through local routing.
@@ -423,7 +424,7 @@ For detailed guides on every feature, check out the **[User Manual](docs/user-ma
 
 ### MCP, Prompts & Skills
 
-- **Unified MCP panel** — Manage all MCP servers in one place, choose which tools to sync each one to (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Hermes, Pi, MiniMax Code, Kimi Code, Oh My Pi), import existing configs from each tool, and import via Deep Link
+- **Unified MCP panel** — Manage all MCP servers in one place, choose which tools to sync each one to (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Hermes, Pi, MiniMax Code, Kimi Code, Oh My Pi, CodeBuddy), import existing configs from each tool, and import via Deep Link
 - **Prompts** — A per-tool prompt library with a Markdown editor; enabling a prompt writes it to that tool's prompt file (CLAUDE.md / AGENTS.md / GEMINI.md), and the file's existing content is saved back to the library first, so nothing is lost. Pi can also edit SYSTEM.md, APPEND_SYSTEM.md, and prompt templates
 - **Skills** — Search skills.sh, or install in one click from GitHub repos or ZIP files; check for updates and update all in one click; sync to each tool automatically, via symlinks only, or via copies only; you can optionally store them in `~/.agents/skills`
 - All three panels support search, and MCP and Skills can also be enabled or disabled all at once per tool; providers, MCP servers, and prompts are edited full-page in the content area, and you're warned before leaving with unsaved changes

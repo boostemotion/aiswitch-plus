@@ -15,6 +15,7 @@ import {
   checkUpstreamUpdate,
   type UpstreamUpdate,
 } from "../lib/upstreamUpdate";
+import { notifyBackgroundTaskFailed } from "../lib/backgroundTaskNotice";
 
 interface UpdateContextValue {
   // 更新状态
@@ -198,7 +199,9 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
       recheckedVersionRef.current !== readyVersion
     ) {
       recheckedVersionRef.current = readyVersion;
-      checkUpdate().catch(console.error);
+      checkUpdate().catch((err) =>
+        notifyBackgroundTaskFailed("updateCheck", err),
+      );
     }
   }, [readyVersion, updateInfo?.availableVersion, checkUpdate]);
 
@@ -246,7 +249,9 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // 延迟1秒后检查，避免影响启动体验
     const timer = setTimeout(() => {
-      checkUpdate().catch(console.error);
+      checkUpdate().catch((err) =>
+        notifyBackgroundTaskFailed("updateCheck", err),
+      );
       void refreshUpstream();
     }, 1000);
 

@@ -372,6 +372,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["code0", "code0ai", "aggregator", "relay", "gateway", "gpt"],
     defaultColor: "#20C050",
   },
+  codebuddy: {
+    name: "codebuddy",
+    displayName: "CodeBuddy",
+    category: "ai-provider",
+    keywords: ["codebuddy", "tencent", "cbc"],
+    defaultColor: "currentColor",
+  },
   cohere: {
     name: "cohere",
     displayName: "Cohere",
@@ -440,6 +447,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
       "gateway",
     ],
     defaultColor: "#000000",
+  },
+  zcode: {
+    name: "zcode",
+    displayName: "ZCode",
+    category: "ai-provider",
+    keywords: ["zcode", "z.ai", "zhipu", "glm", "agent", "coding"],
+    defaultColor: "#7C3AED",
   },
   teamorouter: {
     name: "teamorouter",
