@@ -47,10 +47,10 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 - 使用上方 MSVC 子进程和离线 Tauri 命令构建成功；前端生产构建、Rust Release 编译、NSIS 与 MSI 打包全部完成。默认 16 CGU 首次在本机 LLVM 阶段触发 OOM，随后以 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4`、`CARGO_BUILD_JOBS=1` 降低峰值后构建成功。
 - EXE、NSIS 的产品名均为 `AISwitch+`，产品版本和文件版本均为 `4.0.47`；全部产物未签名。
-- Release EXE：55,463,936 字节，SHA256 `2D2F80BEB5F6099AF2E15ED4BA5BF10C8D279A75579C3A3FF0FAB4F717D159B5`。
-- NSIS：15,907,112 字节，SHA256 `D8F3900E572E045B14A21CE2D9B9FA451A1DBCC0F3C53F9596459093E02E81B6`。
-- MSI：21,504,000 字节，SHA256 `C3CA2FAD5923B5297AD64C9E65A1DE1CC6EBD4D6216A7891E1FA71B7CED210A6`。
-- 本轮构建包含官方 `4.0.47` 全部更新、六项 Plus 功能、可移植会话恢复命令和模型能力自动匹配；模型选择时会优先采用供应商 `/models` 返回的窗口、输出上限、扩展思考、图片输入和思考档位。本轮未自动安装、未覆盖现有安装、未发布 GitHub Release。
+- Release EXE：55,463,936 字节，SHA256 `990DCE918094B5E07EAFB2667F7EFD5A1E5082D4FD6A995D56A8DB1E56C8BF8D`。
+- NSIS：15,908,736 字节，SHA256 `CCBAEC97B52A03577147A350C35E110E30A3CB26CE7B8A42083E6C452CF18630`。
+- MSI：21,504,000 字节，SHA256 `1A1820B02E699306613C808E3680C1EE4B9DB2D74071BD7570C6763C85044BB0`。
+- 本轮构建包含官方 `4.0.47` 全部更新、六项 Plus 功能、可移植会话恢复命令和模型能力自动匹配；公共补全入口会让所有使用模型列表的表单优先采用供应商 `/models` 返回的窗口、输出上限、扩展思考、图片输入和思考档位。本轮未自动安装、未覆盖现有安装、未发布 GitHub Release。
 
 ## 2026-11-07 的 4.0.26 Hermes 迁移构建
 

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import type { FetchedModel } from "@/lib/api/model-fetch";
 import type { PresetModelSource } from "@/lib/modelMetadata";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -22,7 +23,7 @@ const presets = (): PresetModelSource[] => [
   },
 ];
 
-const renderFill = () => {
+const renderFill = (fetchedModels: FetchedModel[] = []) => {
   const client = createTestQueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -33,6 +34,7 @@ const renderFill = () => {
         baseUrl: "https://api.example.com/v1",
         presets,
         prefetch: false,
+        fetchedModels,
       }),
     { wrapper },
   );
@@ -108,6 +110,37 @@ describe("useModelMetadataFill", () => {
     expect(apply).toHaveBeenCalledWith({
       contextWindow: 1_050_000,
       maxOutputTokens: 128_000,
+      sources: ["provider"],
+    });
+  });
+
+  it("uses capabilities from the selected fetched model automatically", () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { result } = renderFill([
+      {
+        id: "workbuddy/deepseek-v4.1-flash",
+        ownedBy: null,
+        contextWindow: 1_000_000,
+        maxOutputTokens: 393_216,
+        reasoning: true,
+        inputModalities: ["text", "image"],
+        reasoningEfforts: ["none", "low", "high", "max"],
+      },
+    ]);
+    const apply = vi.fn(() => true);
+
+    result.current("workbuddy/deepseek-v4.1-flash", apply);
+
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 393_216,
+      reasoning: true,
+      inputModalities: ["text", "image"],
+      reasoningEfforts: ["none", "low", "high", "max"],
       sources: ["provider"],
     });
   });

@@ -188,6 +188,7 @@ export function ZCodeFormFields({
     baseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) =>
     fillModelMetadata(

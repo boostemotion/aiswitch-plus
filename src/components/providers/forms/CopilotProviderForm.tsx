@@ -489,6 +489,7 @@ export function CopilotProviderForm({
     baseUrl,
     presets: piPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const fillModelMetadataFor = (modelId: string, silent?: boolean) =>
     fillModelMetadata(

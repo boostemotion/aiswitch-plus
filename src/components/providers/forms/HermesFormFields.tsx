@@ -199,6 +199,7 @@ export function HermesFormFields({
     baseUrl,
     presets: hermesPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const fetchedModelsById = useMemo(
     () => new Map(fetchedModels.map((model) => [model.id, model])),

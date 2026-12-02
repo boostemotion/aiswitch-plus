@@ -327,6 +327,7 @@ export function KimiProviderForm({
     baseUrl,
     presets: kimiPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   // 补全可能晚到：读最新的配置，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) =>

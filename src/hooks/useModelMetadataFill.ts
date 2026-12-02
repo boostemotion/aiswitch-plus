@@ -8,12 +8,14 @@ import {
   type OpenRouterModelsResponse,
 } from "@/lib/openRouterModels";
 import {
+  metadataFromFetchedModel,
   resolveModelMetadata,
   type KnownModelMetadata,
   type ModelMetadataSource,
   type PresetModelSource,
   type ResolvedModelMetadata,
 } from "@/lib/modelMetadata";
+import type { FetchedModel } from "@/lib/api/model-fetch";
 import { useLatestRef } from "./useLatestRef";
 
 const FILLED_TOAST_ID = "model-metadata-filled";
@@ -35,10 +37,12 @@ export function useModelMetadataFill({
   baseUrl,
   presets,
   prefetch,
+  fetchedModels,
 }: {
   baseUrl: string;
   presets: () => readonly PresetModelSource[];
   prefetch: boolean;
+  fetchedModels: readonly FetchedModel[];
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -125,6 +129,12 @@ export function useModelMetadataFill({
         reportedMetadata?: KnownModelMetadata;
       },
     ): void => {
+      const fetchedMetadata = metadataFromFetchedModel(
+        fetchedModels.find((model) => model.id === modelId),
+      );
+      const reportedMetadata = options?.reportedMetadata
+        ? { ...fetchedMetadata, ...options.reportedMetadata }
+        : fetchedMetadata;
       const resolve = (
         modelsDev?: ModelsDevResponse,
         openRouterModels?: OpenRouterModelsResponse,
@@ -134,7 +144,7 @@ export function useModelMetadataFill({
           presets: presetsRef.current(),
           modelsDev,
           openRouterModels,
-          reportedMetadata: options?.reportedMetadata,
+          reportedMetadata,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
         if (metadata && apply(metadata) && !options?.silent) {
@@ -179,6 +189,6 @@ export function useModelMetadataFill({
           });
       }
     },
-    [baseUrlRef, notify, presetsRef, queryClient],
+    [baseUrlRef, fetchedModels, notify, presetsRef, queryClient],
   );
 }

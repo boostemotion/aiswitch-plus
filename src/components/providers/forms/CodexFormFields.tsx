@@ -897,6 +897,7 @@ export function CodexFormFields({
     baseUrl: codexBaseUrl,
     presets: codexPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   // 补全要在「改模型名」提交后立刻读到那一行，所以这两处经 ref 同步提交。
   const [catalogRowsRef, commitCatalogRows] = useCommittableRef(

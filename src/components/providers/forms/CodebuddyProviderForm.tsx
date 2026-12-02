@@ -276,6 +276,7 @@ export function CodebuddyProviderForm({
     baseUrl: url,
     presets: codebuddyPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const selectFetchedModel = (id: string) => {
     setModelId(id);

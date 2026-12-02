@@ -355,6 +355,7 @@ export function WorkBuddyProviderForm({
     baseUrl,
     presets: piPresetModelSources,
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const fillModelMetadataFor = (id: string, silent?: boolean) =>
     fillModelMetadata(

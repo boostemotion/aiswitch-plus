@@ -363,6 +363,7 @@ export function AgyGatewayFields({
     baseUrl: metadataBaseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
   });
   const fillRow = (rowId: string, id: string, silent?: boolean) =>
     fillModelMetadata(
