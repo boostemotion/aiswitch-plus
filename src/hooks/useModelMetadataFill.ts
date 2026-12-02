@@ -73,6 +73,7 @@ export function useModelMetadataFill({
         const models = [...batch.models];
         const fromProvider = batch.sources.has("provider");
         const fromPreset = batch.sources.has("preset");
+        const fromBuiltin = batch.sources.has("builtin");
         const fromModelsDev = batch.sources.has("models-dev");
         const fromOpenRouter = batch.sources.has("openrouter");
         batch.models.clear();
@@ -89,6 +90,13 @@ export function useModelMetadataFill({
             ? [
                 t("providerForm.modelMetadataSourcePreset", {
                   defaultValue: "预设",
+                }),
+              ]
+            : []),
+          ...(fromBuiltin
+            ? [
+                t("providerForm.modelMetadataSourceBuiltin", {
+                  defaultValue: "内置模型目录",
                 }),
               ]
             : []),

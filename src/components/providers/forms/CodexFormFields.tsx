@@ -945,6 +945,23 @@ export function CodexFormFields({
     [catalogRowsRef, commitCatalogRows, fillModelMetadata],
   );
 
+  const metadataFillAttemptedRef = useRef(new Set<string>());
+  const fetchedModelsRevisionRef = useRef(0);
+  useEffect(() => {
+    fetchedModelsRevisionRef.current += 1;
+  }, [fetchedModels]);
+  useEffect(() => {
+    const revision = fetchedModelsRevisionRef.current;
+    for (const row of catalogRows) {
+      const modelId = row.model.trim();
+      if (!modelId) continue;
+      const attemptKey = `${revision}\n${row.rowId}\n${modelId}`;
+      if (metadataFillAttemptedRef.current.has(attemptKey)) continue;
+      metadataFillAttemptedRef.current.add(attemptKey);
+      fillCatalogRowMetadata(row.rowId, modelId, { silent: true });
+    }
+  }, [catalogRows, fillCatalogRowMetadata]);
+
   // 旧版对无法识别地址的 GPT 中转统一写入 272K。这个值实际上是常见的自动
   // 压缩阈值，不是 GPT-6 等模型的真实窗口。只有供应商级显式配置或本次
   // `/models` 明确报告了别的窗口时才修复这一精确旧值；其他手动值不静默改写。

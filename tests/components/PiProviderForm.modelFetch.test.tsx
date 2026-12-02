@@ -381,6 +381,56 @@ describe("PiProviderForm model fetching", () => {
     expect(screen.getByLabelText("pi.form.modelName")).toHaveValue("");
   });
 
+  it("fills built-in capabilities on an existing model row without reselecting it", async () => {
+    const user = userEvent.setup();
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="built-in-metadata"
+        submitLabel="Save built-in model"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        initialData={{
+          name: "Built-in metadata",
+          settingsConfig: {
+            name: "Built-in metadata",
+            baseUrl: "https://relay.example/v1",
+            apiKey: "literal-key",
+            api: "openai-completions",
+            models: [
+              {
+                id: "workbuddy/deepseek-v4.1-flash",
+                name: "workbuddy/deepseek-v4.1-flash",
+                reasoning: false,
+                input: ["text"],
+                contextWindow: 1_048_576,
+                maxTokens: 16_384,
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    const configEditor = screen.getByLabelText(
+      "provider.configJson",
+    ) as HTMLTextAreaElement;
+
+    await waitFor(() =>
+      expect(JSON.parse(configEditor.value).models[0]).toMatchObject({
+        id: "workbuddy/deepseek-v4.1-flash",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 1_048_576,
+        maxTokens: 16_384,
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "展开或收起模型详情" }),
+    );
+    expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
+    expect(screen.getByLabelText("pi.form.imageInput")).toBeChecked();
+  });
+
   it("leaves a fetched model unknown to presets and models.dev on Pi defaults", async () => {
     const user = userEvent.setup();
     server.use(

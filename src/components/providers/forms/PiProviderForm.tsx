@@ -1082,42 +1082,63 @@ export function PiProviderForm({
 
   // 补上模型已知的窗口、输出上限、推理、图片输入和思考档位。补全可能晚到：
   // 读最新的模型行，确认这一行仍是这个模型再补。
-  const fillModelMetadataFor = (
-    key: string,
-    id: string,
-    options?: {
-      silent?: boolean;
-      reportedMetadata?: KnownModelMetadata;
+  const fillModelMetadataFor = useCallback(
+    (
+      key: string,
+      id: string,
+      options?: {
+        silent?: boolean;
+        reportedMetadata?: KnownModelMetadata;
+      },
+    ) => {
+      const row = modelsRef.current.find((model) => model.key === key);
+      // 模型单独指向别的地址时，按它实际请求的地址查参数。
+      const rowBaseUrl =
+        row && piModelProtocol(row, protocolRef.current).baseUrl;
+      fillModelMetadata(
+        id,
+        (metadata) => {
+          const current = modelsRef.current.find((model) => model.key === key);
+          if (current?.id !== id) return false;
+          const filled = fillPiModelDraft(
+            current,
+            metadata,
+            protocolRef.current,
+            !isOmp,
+          );
+          if (!metadataFilledAnything(current, filled)) return false;
+          return commitModelsRef.current(
+            modelsRef.current.map((model) =>
+              model.key === key ? filled : model,
+            ),
+          );
+        },
+        {
+          baseUrl: rowBaseUrl,
+          silent: options?.silent,
+          reportedMetadata: options?.reportedMetadata,
+        },
+      );
     },
-  ) => {
-    const row = modelsRef.current.find((model) => model.key === key);
-    // 模型单独指向别的地址时，按它实际请求的地址查参数。
-    const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
-    fillModelMetadata(
-      id,
-      (metadata) => {
-        const current = modelsRef.current.find((model) => model.key === key);
-        if (current?.id !== id) return false;
-        const filled = fillPiModelDraft(
-          current,
-          metadata,
-          protocolRef.current,
-          !isOmp,
-        );
-        if (!metadataFilledAnything(current, filled)) return false;
-        return commitModelsRef.current(
-          modelsRef.current.map((model) =>
-            model.key === key ? filled : model,
-          ),
-        );
-      },
-      {
-        baseUrl: rowBaseUrl,
-        silent: options?.silent,
-        reportedMetadata: options?.reportedMetadata,
-      },
-    );
-  };
+    [fillModelMetadata, isOmp],
+  );
+
+  const metadataFillAttemptedRef = useRef(new Set<string>());
+  const fetchedModelsRevisionRef = useRef(0);
+  useEffect(() => {
+    fetchedModelsRevisionRef.current += 1;
+  }, [fetchedModels]);
+  useEffect(() => {
+    const revision = fetchedModelsRevisionRef.current;
+    for (const model of models) {
+      const id = model.id.trim();
+      if (!id) continue;
+      const attemptKey = `${revision}\n${model.key}\n${id}`;
+      if (metadataFillAttemptedRef.current.has(attemptKey)) continue;
+      metadataFillAttemptedRef.current.add(attemptKey);
+      fillModelMetadataFor(model.key, id, { silent: true });
+    }
+  }, [fillModelMetadataFor, models]);
 
   const selectFetchedModelId = (key: string, id: string) => {
     changeModelId(key, id);

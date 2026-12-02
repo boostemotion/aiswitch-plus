@@ -48,6 +48,7 @@ export interface KnownModelMetadata {
 export type ModelMetadataSource =
   | "provider"
   | "preset"
+  | "builtin"
   | "models-dev"
   | "openrouter";
 
@@ -70,6 +71,48 @@ export interface PresetModelSource {
 export const CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW = 272_000;
 export const LEGACY_GPT_CONTEXT_WINDOW_CAP =
   CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW;
+
+/**
+ * 本地已经核对过、且不依赖某一家中转地址的精确模型元数据。
+ * 只在供应商实报、同地址预设和 models.dev 都没给出对应字段时兜底。
+ */
+const BUILTIN_MODEL_METADATA = new Map<string, KnownModelMetadata>([
+  [
+    "codex-auto-review",
+    {
+      contextWindow: 272_000,
+      reasoning: true,
+      reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      inputModalities: ["text", "image"],
+    },
+  ],
+  [
+    "deepseek-v4.1-flash",
+    {
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072,
+      reasoning: true,
+      reasoningEfforts: ["low", "high", "max"],
+      inputModalities: ["text", "image"],
+    },
+  ],
+  [
+    "deepseek-v4.1-flash-1017",
+    {
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072,
+      reasoning: true,
+      reasoningEfforts: ["low", "high", "max"],
+      inputModalities: ["text", "image"],
+    },
+  ],
+]);
+
+function findBuiltinModel(modelId: string): KnownModelMetadata | undefined {
+  const withoutNamespace =
+    modelId.trim().split("/").at(-1)?.toLowerCase() ?? "";
+  return BUILTIN_MODEL_METADATA.get(withoutNamespace);
+}
 
 /** 是不是 OpenAI 的 GPT 模型（`gpt-6-astra`、`openai/gpt-5.6-sol`、`openai-gpt-6-1-sol`）。 */
 export function isGptModelId(modelId: string): boolean {
@@ -431,7 +474,8 @@ function metadataFromOpenRouter(model: OpenRouterModel): KnownModelMetadata {
  * 3. models.dev 里按地址认出的同一家供应商；
  * 4. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
  *    中转站绝大多数与原厂一致）；认出了供应商也照样用它补供应商条目里没写的字段；
- * 5. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
+ * 5. 本地精确模型目录；
+ * 6. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -484,6 +528,11 @@ export function resolveModelMetadata(
     if (vendorModel) {
       add("models-dev", metadataFromModelsDev(vendorModel, false));
     }
+  }
+
+  const builtinModel = findBuiltinModel(id);
+  if (builtinModel) {
+    add("builtin", builtinModel);
   }
 
   if (options.openRouterModels) {

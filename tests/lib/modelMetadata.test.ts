@@ -605,4 +605,31 @@ describe("resolveModelMetadata", () => {
       sources: ["provider"],
     });
   });
+
+  it("uses exact built-in metadata when no external source identifies a model", () => {
+    expect(
+      resolveModelMetadata("workbuddy/deepseek-v4.1-flash", {
+        baseUrl: "https://relay.example.com/v1",
+      }),
+    ).toEqual({
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072,
+      reasoning: true,
+      reasoningEfforts: ["low", "high", "max"],
+      inputModalities: ["text", "image"],
+      sources: ["builtin"],
+    });
+
+    expect(
+      resolveModelMetadata("codex-auto-review", {
+        baseUrl: "https://relay.example.com/v1",
+      }),
+    ).toEqual({
+      contextWindow: 272_000,
+      reasoning: true,
+      reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      inputModalities: ["text", "image"],
+      sources: ["builtin"],
+    });
+  });
 });

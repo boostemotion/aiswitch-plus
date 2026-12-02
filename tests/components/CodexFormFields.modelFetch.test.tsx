@@ -772,6 +772,27 @@ describe("Codex model-fetch lifecycle", () => {
     expect(fetchModelsForConfig).not.toHaveBeenCalled();
   });
 
+  it("fills Codex auto-review metadata without waiting for a model fetch", async () => {
+    const props = {
+      ...makeProps("config"),
+      codexModel: "codex-auto-review",
+      catalogModels: [{ model: "codex-auto-review" }],
+    };
+    render(<Harness {...props} />);
+
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenCalledWith([
+        expect.objectContaining({
+          model: "codex-auto-review",
+          contextWindow: "272000",
+          reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+          inputModalities: ["text", "image"],
+        }),
+      ]),
+    );
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+  });
+
   it("keeps the success notification for the default model fetch button without a model list", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([advertisedModel()]);
     render(
