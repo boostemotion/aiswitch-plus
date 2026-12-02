@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-11-24。当前源码版本 `4.0.40`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-02。当前源码版本 `4.0.47`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 项目与工具
 
@@ -42,6 +42,15 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 - MSI：`src-tauri/target/release/bundle/msi/AIswitch+_<版本>_x64_en-US.msi`
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
+
+## 2026-12-02 的 4.0.47 构建
+
+- 使用上方 MSVC 子进程和离线 Tauri 命令构建成功；前端生产构建、Rust Release 编译、NSIS 与 MSI 打包全部完成。
+- EXE、NSIS 的产品名均为 `AISwitch+`，产品版本和文件版本均为 `4.0.47`；全部产物未签名。
+- Release EXE：58,146,304 字节，SHA256 `2B0DB6CB7653CE1E4592FE03D5D3F044100709612C796AA8EEB45B738F8DAD93`。
+- NSIS：16,238,564 字节，SHA256 `9704B82D8A0B7D50EAE29301274E07D390352C956F09A97CB65A6B1E28CD1A3A`。
+- MSI：22,396,928 字节，SHA256 `C0FBD2ACA0530079E89F33C1FB65ACEDD00D4805733837AE4B33A4A88334D2E7`。
+- 本轮构建包含官方 `4.0.47` 全部更新、六项 Plus 功能、可移植会话恢复命令和模型上下文自动匹配。本轮未自动安装、未覆盖现有安装、未发布 GitHub Release。
 
 ## 2026-11-07 的 4.0.26 Hermes 迁移构建
 
