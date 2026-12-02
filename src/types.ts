@@ -907,6 +907,8 @@ export interface UniversalProviderApps {
   claude: boolean;
   codex: boolean;
   gemini: boolean;
+  pi: boolean;
+  hermes: boolean;
 }
 
 // Claude 模型配置
@@ -928,11 +930,29 @@ export interface GeminiModelConfig {
   model?: string;
 }
 
+// Pi 模型配置
+export interface PiModelConfig {
+  model?: string;
+  api?: "openai-completions" | "openai-responses" | "anthropic-messages";
+}
+
+// Hermes 模型配置
+export interface HermesModelConfig {
+  model?: string;
+  apiMode?:
+    | "chat_completions"
+    | "anthropic_messages"
+    | "codex_responses"
+    | "bedrock_converse";
+}
+
 // 各应用的模型配置
 export interface UniversalProviderModels {
   claude?: ClaudeModelConfig;
   codex?: CodexModelConfig;
   gemini?: GeminiModelConfig;
+  pi?: PiModelConfig;
+  hermes?: HermesModelConfig;
 }
 
 // 统一供应商（跨应用共享配置）

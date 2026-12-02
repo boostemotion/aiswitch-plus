@@ -91,6 +91,7 @@ interface ProviderCardProps {
   onConfigureUsage: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onDuplicate?: (provider: Provider) => void;
+  onShare?: (provider: Provider) => void;
   onTest?: (provider: Provider) => void;
   onOpenTerminal?: (provider: Provider) => void;
   isTesting?: boolean;
@@ -221,6 +222,7 @@ export function ProviderCard({
   onConfigureUsage,
   onOpenWebsite,
   onDuplicate,
+  onShare,
   onTest,
   onOpenTerminal,
   isTesting,
@@ -764,6 +766,7 @@ export function ProviderCard({
                 ? () => onDuplicate(provider)
                 : undefined
             }
+            onShare={onShare ? () => onShare(provider) : undefined}
             onTest={
               onTest && supportsConnectivityCheck(appId, provider)
                 ? () => onTest(provider)

@@ -24,6 +24,7 @@ interface UniversalProviderFormModalProps {
   onSave: (provider: UniversalProvider) => void;
   onSaveAndSync?: (provider: UniversalProvider) => void;
   editingProvider?: UniversalProvider | null;
+  initialProvider?: UniversalProvider | null;
   initialPreset?: UniversalProviderPreset | null;
 }
 
@@ -33,6 +34,7 @@ export function UniversalProviderFormModal({
   onSave,
   onSaveAndSync,
   editingProvider,
+  initialProvider,
   initialPreset,
 }: UniversalProviderFormModalProps) {
   const isDarkMode = useDarkMode();
@@ -53,6 +55,8 @@ export function UniversalProviderFormModal({
   const [claudeEnabled, setClaudeEnabled] = useState(true);
   const [codexEnabled, setCodexEnabled] = useState(true);
   const [geminiEnabled, setGeminiEnabled] = useState(true);
+  const [piEnabled, setPiEnabled] = useState(false);
+  const [hermesEnabled, setHermesEnabled] = useState(false);
 
   // 模型配置
   const [models, setModels] = useState<UniversalProviderModels>({});
@@ -64,21 +68,24 @@ export function UniversalProviderFormModal({
 
   // Populate before paint so opening the panel never shows empty/stale fields.
   useLayoutEffect(() => {
-    if (editingProvider) {
+    const provided = editingProvider || initialProvider;
+    if (provided) {
       // 编辑模式：加载现有数据
-      setName(editingProvider.name);
-      setBaseUrl(editingProvider.baseUrl);
-      setApiKey(editingProvider.apiKey);
-      setWebsiteUrl(editingProvider.websiteUrl || "");
-      setNotes(editingProvider.notes || "");
-      setClaudeEnabled(editingProvider.apps.claude);
-      setCodexEnabled(editingProvider.apps.codex);
-      setGeminiEnabled(editingProvider.apps.gemini);
-      setModels(editingProvider.models || {});
+      setName(provided.name);
+      setBaseUrl(provided.baseUrl);
+      setApiKey(provided.apiKey);
+      setWebsiteUrl(provided.websiteUrl || "");
+      setNotes(provided.notes || "");
+      setClaudeEnabled(Boolean(provided.apps.claude));
+      setCodexEnabled(Boolean(provided.apps.codex));
+      setGeminiEnabled(Boolean(provided.apps.gemini));
+      setPiEnabled(Boolean(provided.apps.pi));
+      setHermesEnabled(Boolean(provided.apps.hermes));
+      setModels(provided.models || {});
 
       // 尝试匹配预设
       const preset = universalProviderPresets.find(
-        (p) => p.providerType === editingProvider.providerType,
+        (p) => p.providerType === provided.providerType,
       );
       setSelectedPreset(preset || null);
     } else {
@@ -93,9 +100,11 @@ export function UniversalProviderFormModal({
       setClaudeEnabled(defaultPreset.defaultApps.claude);
       setCodexEnabled(defaultPreset.defaultApps.codex);
       setGeminiEnabled(defaultPreset.defaultApps.gemini);
+      setPiEnabled(defaultPreset.defaultApps.pi);
+      setHermesEnabled(defaultPreset.defaultApps.hermes);
       setModels(deepClone(defaultPreset.defaultModels));
     }
-  }, [editingProvider, initialPreset, isOpen]);
+  }, [editingProvider, initialProvider, initialPreset, isOpen]);
 
   // 选择预设
   const handlePresetSelect = useCallback(
@@ -106,6 +115,8 @@ export function UniversalProviderFormModal({
         setClaudeEnabled(preset.defaultApps.claude);
         setCodexEnabled(preset.defaultApps.codex);
         setGeminiEnabled(preset.defaultApps.gemini);
+        setPiEnabled(preset.defaultApps.pi);
+        setHermesEnabled(preset.defaultApps.hermes);
         setModels(deepClone(preset.defaultModels));
       }
     },
@@ -114,7 +125,11 @@ export function UniversalProviderFormModal({
 
   // 更新模型配置
   const updateModel = useCallback(
-    (app: "claude" | "codex" | "gemini", field: string, value: string) => {
+    (
+      app: "claude" | "codex" | "gemini" | "pi" | "hermes",
+      field: string,
+      value: string,
+    ) => {
       setModels((prev) => ({
         ...prev,
         [app]: {
@@ -184,6 +199,32 @@ requires_openai_auth = true`;
     };
   }, [geminiEnabled, baseUrl, apiKey, models.gemini]);
 
+  // 计算 Pi 配置 JSON 预览
+  const piConfigJson = useMemo(() => {
+    if (!piEnabled) return null;
+    const model = models.pi?.model || "gpt-5.6-sol";
+    return {
+      name,
+      baseUrl,
+      apiKey,
+      api: models.pi?.api || "openai-completions",
+      models: [{ id: model, name: model, input: ["text", "image"] }],
+    };
+  }, [piEnabled, name, baseUrl, apiKey, models.pi]);
+
+  // 计算 Hermes 配置 JSON 预览
+  const hermesConfigJson = useMemo(() => {
+    if (!hermesEnabled) return null;
+    const model = models.hermes?.model || "gpt-5.6-sol";
+    return {
+      name,
+      base_url: baseUrl,
+      api_key: apiKey,
+      api_mode: models.hermes?.apiMode || "chat_completions",
+      models: [{ id: model, name: model, supports_vision: true }],
+    };
+  }, [hermesEnabled, name, baseUrl, apiKey, models.hermes]);
+
   // 提交表单
   const handleSubmit = useCallback(() => {
     if (!name.trim() || !baseUrl.trim() || !apiKey.trim()) {
@@ -202,6 +243,8 @@ requires_openai_auth = true`;
             claude: claudeEnabled,
             codex: codexEnabled,
             gemini: geminiEnabled,
+            pi: piEnabled,
+            hermes: hermesEnabled,
           },
           models,
         }
@@ -219,6 +262,8 @@ requires_openai_auth = true`;
         claude: claudeEnabled,
         codex: codexEnabled,
         gemini: geminiEnabled,
+        pi: piEnabled,
+        hermes: hermesEnabled,
       };
       provider.models = models;
       provider.websiteUrl = websiteUrl.trim() || undefined;
@@ -237,6 +282,8 @@ requires_openai_auth = true`;
     claudeEnabled,
     codexEnabled,
     geminiEnabled,
+    piEnabled,
+    hermesEnabled,
     models,
     selectedPreset,
     onSave,
@@ -261,6 +308,8 @@ requires_openai_auth = true`;
             claude: claudeEnabled,
             codex: codexEnabled,
             gemini: geminiEnabled,
+            pi: piEnabled,
+            hermes: hermesEnabled,
           },
           models,
         }
@@ -278,6 +327,8 @@ requires_openai_auth = true`;
         claude: claudeEnabled,
         codex: codexEnabled,
         gemini: geminiEnabled,
+        pi: piEnabled,
+        hermes: hermesEnabled,
       };
       provider.models = models;
       provider.websiteUrl = websiteUrl.trim() || undefined;
@@ -295,6 +346,8 @@ requires_openai_auth = true`;
     claudeEnabled,
     codexEnabled,
     geminiEnabled,
+    piEnabled,
+    hermesEnabled,
     models,
     selectedPreset,
   ]);
@@ -512,6 +565,23 @@ requires_openai_auth = true`;
                 onCheckedChange={setGeminiEnabled}
               />
             </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <ProviderIcon icon="pi" name="Pi" size={20} />
+                <span className="font-medium">Pi</span>
+              </div>
+              <Switch checked={piEnabled} onCheckedChange={setPiEnabled} />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <ProviderIcon icon="hermes" name="Hermes" size={20} />
+                <span className="font-medium">Hermes Agent</span>
+              </div>
+              <Switch
+                checked={hermesEnabled}
+                onCheckedChange={setHermesEnabled}
+              />
+            </div>
           </div>
         </div>
 
@@ -630,72 +700,171 @@ requires_openai_auth = true`;
               </div>
             </div>
           )}
+
+          {/* Pi 模型 */}
+          {piEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">
+                <ProviderIcon icon="pi" name="Pi" size={16} />
+                Pi
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.pi?.model || ""}
+                    onChange={(e) => updateModel("pi", "model", e.target.value)}
+                    placeholder="gpt-5.6-sol"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">API</Label>
+                  <Input
+                    value={models.pi?.api || ""}
+                    onChange={(e) => updateModel("pi", "api", e.target.value)}
+                    placeholder="openai-completions"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Hermes 模型 */}
+          {hermesEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">
+                <ProviderIcon icon="hermes" name="Hermes" size={16} />
+                Hermes Agent
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.hermes?.model || ""}
+                    onChange={(e) =>
+                      updateModel("hermes", "model", e.target.value)
+                    }
+                    placeholder="gpt-5.6-sol"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">API Mode</Label>
+                  <Input
+                    value={models.hermes?.apiMode || ""}
+                    onChange={(e) =>
+                      updateModel("hermes", "apiMode", e.target.value)
+                    }
+                    placeholder="chat_completions"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 配置 JSON 预览 */}
-        {isEditMode && (claudeEnabled || codexEnabled || geminiEnabled) && (
-          <div className="space-y-4">
-            <Label>
-              {t("universalProvider.configJsonPreview", {
-                defaultValue: "配置 JSON 预览",
-              })}
-            </Label>
-            <p className="text-xs text-fg-2">
-              {t("universalProvider.configJsonPreviewHint", {
-                defaultValue:
-                  "以下是将要同步到各应用的配置内容（仅覆盖显示的字段，保留其他自定义配置）",
-              })}
-            </p>
+        {(isEditMode || initialProvider) &&
+          (claudeEnabled ||
+            codexEnabled ||
+            geminiEnabled ||
+            piEnabled ||
+            hermesEnabled) && (
+            <div className="space-y-4">
+              <Label>
+                {t("universalProvider.configJsonPreview", {
+                  defaultValue: "配置 JSON 预览",
+                })}
+              </Label>
+              <p className="text-xs text-fg-2">
+                {t("universalProvider.configJsonPreviewHint", {
+                  defaultValue:
+                    "以下是将要同步到各应用的配置内容（仅覆盖显示的字段，保留其他自定义配置）",
+                })}
+              </p>
 
-            {/* Claude JSON */}
-            {claudeConfigJson && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <ProviderIcon icon="claude" name="Claude" size={16} />
-                  Claude
+              {/* Claude JSON */}
+              {claudeConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="claude" name="Claude" size={16} />
+                    Claude
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(claudeConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={180}
+                    darkMode={isDarkMode}
+                  />
                 </div>
-                <JsonEditor
-                  value={JSON.stringify(claudeConfigJson, null, 2)}
-                  onChange={() => {}}
-                  height={180}
-                  darkMode={isDarkMode}
-                />
-              </div>
-            )}
+              )}
 
-            {/* Codex JSON */}
-            {codexConfigJson && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <ProviderIcon icon="openai" name="Codex" size={16} />
-                  Codex
+              {/* Codex JSON */}
+              {codexConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="openai" name="Codex" size={16} />
+                    Codex
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(codexConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={280}
+                    darkMode={isDarkMode}
+                  />
                 </div>
-                <JsonEditor
-                  value={JSON.stringify(codexConfigJson, null, 2)}
-                  onChange={() => {}}
-                  height={280}
-                  darkMode={isDarkMode}
-                />
-              </div>
-            )}
+              )}
 
-            {/* Gemini JSON */}
-            {geminiConfigJson && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <ProviderIcon icon="gemini" name="Gemini" size={16} />
-                  Gemini
+              {/* Gemini JSON */}
+              {geminiConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="gemini" name="Gemini" size={16} />
+                    Gemini
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(geminiConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={140}
+                    darkMode={isDarkMode}
+                  />
                 </div>
-                <JsonEditor
-                  value={JSON.stringify(geminiConfigJson, null, 2)}
-                  onChange={() => {}}
-                  height={140}
-                  darkMode={isDarkMode}
-                />
-              </div>
-            )}
-          </div>
-        )}
+              )}
+
+              {piConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="pi" name="Pi" size={16} />
+                    Pi
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(piConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={180}
+                    darkMode={isDarkMode}
+                  />
+                </div>
+              )}
+
+              {hermesConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="hermes" name="Hermes" size={16} />
+                    Hermes Agent
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(hermesConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={180}
+                    darkMode={isDarkMode}
+                  />
+                </div>
+              )}
+            </div>
+          )}
       </div>
 
       {/* 保存并同步确认弹窗 */}
@@ -705,7 +874,7 @@ requires_openai_auth = true`;
           defaultValue: "同步统一供应商",
         })}
         message={t("universalProvider.syncConfirmDescription", {
-          defaultValue: `同步 "${name}" 将会覆盖 Claude、Codex 和 Gemini 中关联的供应商配置。确定要继续吗？`,
+          defaultValue: `同步 "${name}" 将会更新所选应用中关联的供应商配置。确定要继续吗？`,
           name: name,
         })}
         confirmText={t("universalProvider.saveAndSync", {

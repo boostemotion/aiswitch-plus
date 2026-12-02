@@ -67,8 +67,6 @@ export function AddProviderDialog({
   const showUniversalTab =
     appId !== "opencode" &&
     appId !== "openclaw" &&
-    appId !== "hermes" &&
-    appId !== "pi" &&
     appId !== "omp" &&
     appId !== "mcode" &&
     appId !== "dsh" &&

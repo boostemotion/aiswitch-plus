@@ -5336,6 +5336,8 @@ wire_api = "responses"
             universal.apps.claude = true;
             universal.apps.codex = true;
             universal.apps.gemini = true;
+            universal.apps.pi = true;
+            universal.apps.hermes = true;
             universal.meta = Some(
                 serde_json::from_value(json!({
                     "usage_script": {"enabled": false, "language": "javascript", "code": "parent"}
@@ -5346,9 +5348,15 @@ wire_api = "responses"
             ProviderService::sync_universal_to_apps(state, &universal.id).unwrap();
 
             let mut expected = Vec::new();
-            for (index, app) in [AppType::Claude, AppType::Codex, AppType::Gemini]
-                .iter()
-                .enumerate()
+            for (index, app) in [
+                AppType::Claude,
+                AppType::Codex,
+                AppType::Gemini,
+                AppType::Pi,
+                AppType::Hermes,
+            ]
+            .iter()
+            .enumerate()
             {
                 let id = format!("universal-{app}-metadata");
                 let mut child = state.db.get_provider_by_id(&id, app).unwrap().unwrap();
@@ -5383,7 +5391,9 @@ wire_api = "responses"
             universal.models = serde_json::from_value(json!({
                 "claude": {"model": "claude-new"},
                 "codex": {"model": "codex-new", "reasoningEffort": "low"},
-                "gemini": {"model": "gemini-new"}
+                "gemini": {"model": "gemini-new"},
+                "pi": {"model": "pi-new", "api": "openai-responses"},
+                "hermes": {"model": "hermes-new", "apiMode": "codex_responses"}
             }))
             .unwrap();
             // Both absent and present parent metadata must not overwrite child settings.
@@ -5391,9 +5401,15 @@ wire_api = "responses"
                 universal.meta = parent_meta;
                 state.db.save_universal_provider(&universal).unwrap();
                 ProviderService::sync_universal_to_apps(state, &universal.id).unwrap();
-                for (app, before) in [AppType::Claude, AppType::Codex, AppType::Gemini]
-                    .iter()
-                    .zip(&expected)
+                for (app, before) in [
+                    AppType::Claude,
+                    AppType::Codex,
+                    AppType::Gemini,
+                    AppType::Pi,
+                    AppType::Hermes,
+                ]
+                .iter()
+                .zip(&expected)
                 {
                     let after = state
                         .db
@@ -5413,7 +5429,10 @@ wire_api = "responses"
                     let generated = match app {
                         AppType::Claude => universal.to_claude_provider(),
                         AppType::Codex => universal.to_codex_provider(),
-                        _ => universal.to_gemini_provider(),
+                        AppType::Gemini => universal.to_gemini_provider(),
+                        AppType::Pi => universal.to_pi_provider(),
+                        AppType::Hermes => universal.to_hermes_provider(),
+                        _ => unreachable!(),
                     }
                     .unwrap();
                     let mut expected_settings = before.settings_config.clone();
@@ -9242,6 +9261,14 @@ impl ProviderService {
                 let gemini_id = format!("universal-gemini-{id}");
                 let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
             }
+            if p.apps.pi {
+                let pi_id = format!("universal-pi-{id}");
+                let _ = state.db.delete_provider(&AppType::Pi, &pi_id);
+            }
+            if p.apps.hermes {
+                let hermes_id = format!("universal-hermes-{id}");
+                let _ = state.db.delete_provider(&AppType::Hermes, &hermes_id);
+            }
         }
 
         Ok(true)
@@ -9341,6 +9368,53 @@ impl ProviderService {
         } else {
             let gemini_id = format!("universal-gemini-{id}");
             let _ = state.db.delete_provider(&AppType::Gemini, &gemini_id);
+        }
+
+        // 同步到 Pi
+        if let Some(mut pi_provider) = provider.to_pi_provider() {
+            if let Some(existing) = state.db.get_provider_by_id(&pi_provider.id, &AppType::Pi)? {
+                let mut merged = existing.settings_config.clone();
+                Self::merge_json(&mut merged, &pi_provider.settings_config);
+                pi_provider.settings_config = merged;
+                pi_provider.meta = existing.meta;
+                pi_provider.created_at = existing.created_at;
+                pi_provider.sort_index = existing.sort_index;
+            }
+            state.db.save_provider(&AppType::Pi, &pi_provider)?;
+            Self::project_universal_child_to_live(
+                state,
+                AppType::Pi,
+                &pi_provider.id,
+                &mut live_failures,
+            );
+        } else {
+            let pi_id = format!("universal-pi-{id}");
+            let _ = state.db.delete_provider(&AppType::Pi, &pi_id);
+        }
+
+        // 同步到 Hermes
+        if let Some(mut hermes_provider) = provider.to_hermes_provider() {
+            if let Some(existing) = state
+                .db
+                .get_provider_by_id(&hermes_provider.id, &AppType::Hermes)?
+            {
+                let mut merged = existing.settings_config.clone();
+                Self::merge_json(&mut merged, &hermes_provider.settings_config);
+                hermes_provider.settings_config = merged;
+                hermes_provider.meta = existing.meta;
+                hermes_provider.created_at = existing.created_at;
+                hermes_provider.sort_index = existing.sort_index;
+            }
+            state.db.save_provider(&AppType::Hermes, &hermes_provider)?;
+            Self::project_universal_child_to_live(
+                state,
+                AppType::Hermes,
+                &hermes_provider.id,
+                &mut live_failures,
+            );
+        } else {
+            let hermes_id = format!("universal-hermes-{id}");
+            let _ = state.db.delete_provider(&AppType::Hermes, &hermes_id);
         }
 
         if live_failures.is_empty() {

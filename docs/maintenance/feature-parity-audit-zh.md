@@ -25,6 +25,7 @@
 | 账号文件导入、预览、确认、去重、加密保存、列表/移除、手动健康检查 | **未迁入**。旧版有 `accounts/`、`commands/accounts.rs`、`database/dao/accounts.rs`、`AccountCatalogPanel`；新版没有这套目录和导入命令 | 与 OAuth 登录不同，不能以官方 OAuth 账号页代替。这项涉及额外数据库表及凭据加密，保留为待迁入功能，不能静默删除旧数据或宣称已兼容 |
 | 工具安装/更新日志 | 已迁入，保留 100 条 JSONL，刷新、打开目录、清空，写日志失败不影响生命周期结果 | 独立模块，保留 |
 | 应用更新保护 | 只检查本产品版本并打开本产品发布页，阻断应用内下载与安装 | 当前没有本仓库签名的更新清单；保留保护，防止官方安装包覆盖本产品 |
+| 统一供应商复用 | Claude、Codex、Gemini、Pi、Hermes 共享地址和 Key，各应用分别保存模型与协议；现有自定义卡片可预填并一键复制到所选应用 | Pi 和 Hermes 已接入统一供应商转换；目标应用未启用的子供应商只保存在 AIswitch+，切到该应用后再写入 live |
 | 可移植会话恢复命令 | 会话列表与阅读器可复制完整的“进入项目目录并恢复”命令；Windows 使用 `Set-Location -LiteralPath`，可从任意 PowerShell 继续会话 | 官方 `resume` 命令保持不变；路径已完成 shell 引号处理，真实客户端命令仍需随对应 CLI 版本验收 |
 | 模型能力自动匹配 | 优先采用供应商 `/models` 实报能力，再从同接口预设、models.dev、本地精确模型目录和 OpenRouter 补缺；本地目录包含 `codex-auto-review` 与 DeepSeek V4.1 Flash 的已核对元数据。只补空白值、只把支持项从关闭改为开启，不覆盖手填值 | 公共补全入口覆盖 Codex/Copilot、Pi、Hermes、OpenClaw、WorkBuddy 等模型表单。Pi 和 Codex 打开表单或重新拉取列表时会静默处理已有行。OpenRouter 仅采用 `context_length`，歧义 ID 和 `free`/`batch` 变体不自动匹配 |
 | Codex 历史可见性修复 | 已接回，改写必要的 provider 元数据前备份 | 属于历史可靠性功能；不能保证不同 provider 的旧会话可继续运行 |

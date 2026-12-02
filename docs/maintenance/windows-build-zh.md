@@ -47,10 +47,10 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 - 使用上方 MSVC 子进程和离线 Tauri 命令构建成功；前端生产构建、Rust Release 编译、NSIS 与 MSI 打包全部完成。默认 16 CGU 首次在本机 LLVM 阶段触发 OOM，随后以 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4`、`CARGO_BUILD_JOBS=1` 降低峰值后构建成功。
 - EXE、NSIS 的产品名均为 `AISwitch+`，产品版本和文件版本均为 `4.0.47`；全部产物未签名。
-- Release EXE：55,463,936 字节，SHA256 `17D905B26110EE386278D0834DAB997CDEDBCBA459E61FB0683DAE9A2BCCFF1F`。
-- NSIS：15,906,031 字节，SHA256 `F135EF866D57BEB084A929B05E138065AF6FAA71C2EA7E12E9D2E88188C874B0`。
-- MSI：21,504,000 字节，SHA256 `D756DAF9E72F2F7A03D8A647838D1E1E752B0D746DD55D40F9AFCE856AA65792`。
-- 本轮构建包含官方 `4.0.47` 全部更新、六项 Plus 功能、可移植会话恢复命令和模型能力自动匹配；公共补全入口会让所有使用模型列表的表单优先采用供应商 `/models` 返回的能力，并为 `codex-auto-review` 与 DeepSeek V4.1 Flash 使用本地已核对元数据。本轮未自动安装、未覆盖现有安装、未发布 GitHub Release。
+- Release EXE：55,518,720 字节，SHA256 `50870FE81F9448157465BC076C505C5CE70C0612E6497ED0A9C1A8D132C924FF`。
+- NSIS：15,916,987 字节，SHA256 `D681F0554ED27C4A71B4F37EEC4E32CBBE29218024BF0FF230D0822BFCE38173`。
+- MSI：21,520,384 字节，SHA256 `B8088027E9D6973511E5DE37E890BC106150EA2EA08F11DE5FD4D86E04F0575B`。
+- 本轮构建包含官方 `4.0.47` 全部更新、六项 Plus 功能、可移植会话恢复命令、模型能力自动匹配，以及 Claude、Codex、Gemini、Pi、Hermes 的统一供应商共享与现有卡片复制入口。本轮未自动安装、未覆盖现有安装、未发布 GitHub Release。
 
 ## 2026-11-07 的 4.0.26 Hermes 迁移构建
 

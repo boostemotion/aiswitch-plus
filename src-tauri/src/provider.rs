@@ -810,6 +810,10 @@ pub struct UniversalProviderApps {
     pub codex: bool,
     #[serde(default)]
     pub gemini: bool,
+    #[serde(default)]
+    pub pi: bool,
+    #[serde(default)]
+    pub hermes: bool,
 }
 
 /// Claude 模型配置
@@ -852,6 +856,29 @@ pub struct GeminiModelConfig {
     pub model: Option<String>,
 }
 
+/// Pi 模型配置
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PiModelConfig {
+    /// 模型名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Pi 使用的上游协议
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+}
+
+/// Hermes 模型配置
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HermesModelConfig {
+    /// 模型名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Hermes custom_provider 的上游协议
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "apiMode")]
+    pub api_mode: Option<String>,
+}
+
 /// 各应用的模型配置
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UniversalProviderModels {
@@ -861,6 +888,10 @@ pub struct UniversalProviderModels {
     pub codex: Option<CodexModelConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gemini: Option<GeminiModelConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pi: Option<PiModelConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hermes: Option<HermesModelConfig>,
 }
 
 /// 统一供应商（跨应用共享配置）
@@ -1070,6 +1101,90 @@ requires_openai_auth = true"#
 
         Some(Provider {
             id: format!("universal-gemini-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
+    /// 生成 Pi 供应商配置
+    pub fn to_pi_provider(&self) -> Option<Provider> {
+        if !self.apps.pi {
+            return None;
+        }
+
+        let models = self.models.pi.as_ref();
+        let model = models
+            .and_then(|config| config.model.clone())
+            .unwrap_or_else(|| "gpt-5.6-sol".to_string());
+        let api = models
+            .and_then(|config| config.api.clone())
+            .unwrap_or_else(|| "openai-completions".to_string());
+
+        let settings_config = serde_json::json!({
+            "name": self.name,
+            "baseUrl": self.base_url,
+            "apiKey": self.api_key,
+            "api": api,
+            "models": [{
+                "id": model,
+                "name": model,
+                "input": ["text", "image"]
+            }]
+        });
+
+        Some(Provider {
+            id: format!("universal-pi-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
+    /// 生成 Hermes 供应商配置
+    pub fn to_hermes_provider(&self) -> Option<Provider> {
+        if !self.apps.hermes {
+            return None;
+        }
+
+        let models = self.models.hermes.as_ref();
+        let model = models
+            .and_then(|config| config.model.clone())
+            .unwrap_or_else(|| "gpt-5.6-sol".to_string());
+        let api_mode = models
+            .and_then(|config| config.api_mode.clone())
+            .unwrap_or_else(|| "chat_completions".to_string());
+
+        let settings_config = serde_json::json!({
+            "name": self.name,
+            "base_url": self.base_url,
+            "api_key": self.api_key,
+            "api_mode": api_mode,
+            "models": [{
+                "id": model,
+                "name": model,
+                "supports_vision": true
+            }]
+        });
+
+        Some(Provider {
+            id: format!("universal-hermes-{}", self.id),
             name: self.name.clone(),
             settings_config,
             website_url: self.website_url.clone(),
@@ -1297,8 +1412,8 @@ pub struct ZCodeModelModalities {
 mod tests {
     use super::{
         ClaudeModelConfig, CodexCopilotApiFormat, CodexModelConfig, GeminiModelConfig,
-        LocalProxyRequestOverrides, OpenCodeProviderConfig, Provider, ProviderManager,
-        ProviderMeta, UniversalProvider,
+        HermesModelConfig, LocalProxyRequestOverrides, OpenCodeProviderConfig, PiModelConfig,
+        Provider, ProviderManager, ProviderMeta, UniversalProvider,
     };
     use serde_json::json;
     use std::collections::HashMap;
@@ -1726,6 +1841,81 @@ mod tests {
                 .pointer("/env/GEMINI_MODEL")
                 .and_then(|item| item.as_str()),
             Some("gemini-custom")
+        );
+    }
+
+    #[test]
+    fn universal_provider_to_pi_provider_uses_protocol_and_model() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Shared".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.pi = true;
+        universal.models.pi = Some(PiModelConfig {
+            model: Some("gpt-6.2-sol".to_string()),
+            api: Some("openai-responses".to_string()),
+        });
+
+        let provider = universal.to_pi_provider().expect("pi provider");
+
+        assert_eq!(provider.id, "universal-pi-u1");
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/baseUrl")
+                .and_then(|item| item.as_str()),
+            Some("https://api.example.com/v1")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/api")
+                .and_then(|item| item.as_str()),
+            Some("openai-responses")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/models/0/id")
+                .and_then(|item| item.as_str()),
+            Some("gpt-6.2-sol")
+        );
+    }
+
+    #[test]
+    fn universal_provider_to_hermes_provider_uses_mode_and_model() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Shared".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.hermes = true;
+        universal.models.hermes = Some(HermesModelConfig {
+            model: Some("gpt-6.2-sol".to_string()),
+            api_mode: Some("codex_responses".to_string()),
+        });
+
+        let provider = universal.to_hermes_provider().expect("hermes provider");
+
+        assert_eq!(provider.id, "universal-hermes-u1");
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/api_mode")
+                .and_then(|item| item.as_str()),
+            Some("codex_responses")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/models/0/id")
+                .and_then(|item| item.as_str()),
+            Some("gpt-6.2-sol")
         );
     }
 

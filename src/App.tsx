@@ -20,7 +20,7 @@ import {
   Search,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Provider, VisibleApps } from "@/types";
+import type { Provider, UniversalProvider, VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
@@ -29,7 +29,7 @@ import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
-import { providersApi } from "@/lib/api/providers";
+import { providersApi, universalProvidersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
 import type { AppId, ProviderSwitchEvent } from "@/lib/api";
 import {
@@ -66,6 +66,10 @@ import { isTextEditableTarget } from "@/utils/domUtils";
 import { setZoom, stepZoom } from "@/lib/interfacePrefs";
 import { deepClone } from "@/utils/deepClone";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  buildUniversalProviderSeed,
+  supportsUniversalProviderSeed,
+} from "@/lib/universalProviderSeed";
 import {
   COPILOT_PROVIDER_ID_MAX,
   normalizeCopilotProviderId,
@@ -150,6 +154,11 @@ const loadAddProviderDialog = () =>
 const AddProviderDialog = lazy(() =>
   loadAddProviderDialog().then((m) => ({
     default: m.AddProviderDialog,
+  })),
+);
+const UniversalProviderFormModal = lazy(() =>
+  import("@/components/universal/UniversalProviderFormModal").then((m) => ({
+    default: m.UniversalProviderFormModal,
   })),
 );
 const SettingsPage = lazy(() =>
@@ -365,6 +374,8 @@ function App() {
     provider: Provider;
     action: "remove" | "delete";
   } | null>(null);
+  const [sharedProviderSeed, setSharedProviderSeed] =
+    useState<UniversalProvider | null>(null);
   const [terminalProvider, setTerminalProvider] = useState<Provider | null>(
     null,
   );
@@ -1181,6 +1192,47 @@ function App() {
     return `${baseKey}-${counter}`;
   };
 
+  const handleShareProvider = (provider: Provider) => {
+    const seed = buildUniversalProviderSeed(activeApp, provider);
+    if (!seed) {
+      toast.error(
+        t("provider.shareUnavailable", {
+          defaultValue:
+            "这张供应商卡没有可复用的 API 地址、Key 和模型，无法创建统一供应商",
+        }),
+      );
+      return;
+    }
+    setSharedProviderSeed(seed);
+  };
+
+  const handleSharedProviderSave = async (provider: UniversalProvider) => {
+    try {
+      await universalProvidersApi.upsert(provider);
+      await universalProvidersApi.sync(provider.id);
+      await queryClient.invalidateQueries({ queryKey: ["providers"] });
+      await queryClient.refetchQueries({
+        queryKey: ["providers"],
+        type: "all",
+      });
+      toast.success(
+        t("provider.sharedAndSynced", {
+          defaultValue: "已创建统一供应商并同步到所选应用",
+        }),
+      );
+    } catch (error) {
+      toast.error(
+        t("provider.shareFailed", {
+          defaultValue: "统一供应商创建或同步失败",
+        }),
+        {
+          description: extractErrorMessage(error) || t("common.unknown"),
+          closeButton: true,
+        },
+      );
+    }
+  };
+
   const handleDuplicateProvider = async (provider: Provider) => {
     // CodeBuddy's provider key is the model id sent upstream and is locked in
     // the editor, so a "-copy" key would be an unusable model. Cards hide the
@@ -1628,6 +1680,9 @@ function App() {
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
     onDuplicate: handleDuplicateProvider,
+    onShare: supportsUniversalProviderSeed(activeApp)
+      ? handleShareProvider
+      : undefined,
     onConfigureUsage: setUsageProvider,
     onOpenWebsite: handleOpenWebsite,
     onOpenTerminal:
@@ -1974,6 +2029,16 @@ function App() {
             modeView={formModeView}
           />
         )}
+
+        <UniversalProviderFormModal
+          isOpen={Boolean(sharedProviderSeed)}
+          editingProvider={null}
+          initialProvider={sharedProviderSeed}
+          onClose={() => setSharedProviderSeed(null)}
+          onSave={(provider) => {
+            void handleSharedProviderSave(provider);
+          }}
+        />
 
         <EditProviderHost
           store={editProviderStore}

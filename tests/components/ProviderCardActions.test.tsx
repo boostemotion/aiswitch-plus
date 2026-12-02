@@ -115,6 +115,30 @@ describe("ProviderCardActions — mode items in the more menu", () => {
         .map((item) => item.textContent),
     ).toEqual(["provider.duplicate", "common.delete"]);
   });
+
+  it("offers copying the provider to other apps", async () => {
+    const user = userEvent.setup();
+    const onShare = vi.fn();
+    render(
+      <ProviderCardActions
+        providerName="sub-sg"
+        presentation={{ buttons: [], chips: [] }}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onShare={onShare}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "providerCard.action.more" }),
+    );
+    const menu = await screen.findByRole("menu");
+    await user.click(
+      within(menu).getByRole("menuitem", {
+        name: /复制到其他应用/,
+      }),
+    );
+    expect(onShare).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ProviderCardActions — open terminal", () => {

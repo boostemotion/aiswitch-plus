@@ -53,6 +53,14 @@ const NEWAPI_DEFAULT_MODELS: UniversalProviderModels = {
   gemini: {
     model: "gemini-3.6-flash",
   },
+  pi: {
+    model: "gpt-5.6-sol",
+    api: "openai-completions",
+  },
+  hermes: {
+    model: "gpt-5.6-sol",
+    apiMode: "chat_completions",
+  },
 };
 
 /**
@@ -66,6 +74,8 @@ export const universalProviderPresets: UniversalProviderPreset[] = [
       claude: true,
       codex: true,
       gemini: true,
+      pi: false,
+      hermes: false,
     },
     defaultModels: NEWAPI_DEFAULT_MODELS,
     websiteUrl: "https://www.newapi.pro",
@@ -81,6 +91,8 @@ export const universalProviderPresets: UniversalProviderPreset[] = [
       claude: true,
       codex: true,
       gemini: true,
+      pi: false,
+      hermes: false,
     },
     defaultModels: NEWAPI_DEFAULT_MODELS,
     icon: "openai",

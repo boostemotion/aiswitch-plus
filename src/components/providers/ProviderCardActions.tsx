@@ -17,6 +17,7 @@ import {
   Power,
   PowerOff,
   Route,
+  Share2,
   SquareTerminal,
   type LucideIcon,
 } from "lucide-react";
@@ -70,6 +71,7 @@ interface ProviderCardActionsProps {
   onEdit: () => void;
   onDelete: () => void;
   onDuplicate?: () => void;
+  onShare?: () => void;
   onTest?: () => void;
   isTesting?: boolean;
   onConfigureUsage?: () => void;
@@ -92,6 +94,7 @@ export function ProviderCardActions({
   onEdit,
   onDelete,
   onDuplicate,
+  onShare,
   onTest,
   isTesting,
   onConfigureUsage,
@@ -211,6 +214,14 @@ export function ProviderCardActions({
             <ModeMenuItem key={item.key} item={item} />
           ))}
           {menuItems.length > 0 && <DropdownMenuSeparator />}
+          {onShare && (
+            <DropdownMenuItem onSelect={onShare}>
+              <Share2 className="h-3.5 w-3.5" />
+              {t("provider.shareToApps", {
+                defaultValue: "复制到其他应用…",
+              })}
+            </DropdownMenuItem>
+          )}
           {onDuplicate && (
             <DropdownMenuItem onSelect={onDuplicate}>
               {t("provider.duplicate")}
@@ -227,7 +238,7 @@ export function ProviderCardActions({
               {t("provider.configureUsage")}
             </DropdownMenuItem>
           )}
-          {(onDuplicate || onTest || onConfigureUsage) && (
+          {(onShare || onDuplicate || onTest || onConfigureUsage) && (
             <DropdownMenuSeparator />
           )}
           <DropdownMenuItem
