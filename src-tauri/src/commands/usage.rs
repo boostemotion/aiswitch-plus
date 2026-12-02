@@ -311,6 +311,12 @@ pub async fn fetch_models_dev() -> Result<String, String> {
     crate::services::model_pricing::fetch_models_dev().await
 }
 
+/// 拉取 OpenRouter 公开模型目录，作为 models.dev 缺少上下文窗口时的后备数据源。
+#[tauri::command]
+pub async fn fetch_openrouter_models() -> Result<String, String> {
+    crate::services::model_pricing::fetch_openrouter_models().await
+}
+
 #[tauri::command]
 pub async fn delete_model_pricing(
     state: State<'_, AppState>,

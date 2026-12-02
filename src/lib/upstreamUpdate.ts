@@ -1,7 +1,7 @@
 import { isUpdateAvailable } from "./version";
 
 // Update this when the fork is rebased onto a newer upstream release.
-export const UPSTREAM_BASELINE_VERSION = "4.0.43";
+export const UPSTREAM_BASELINE_VERSION = "4.0.47";
 export const UPSTREAM_RELEASES_URL =
   "https://github.com/farion1231/cc-switch/releases/latest";
 

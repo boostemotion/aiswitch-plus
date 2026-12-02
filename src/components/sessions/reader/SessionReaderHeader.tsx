@@ -46,7 +46,7 @@ import {
 } from "@/components/usage/format";
 import { sessionMenuItemClass } from "../SessionItem";
 import {
-  buildCdResumeCommand,
+  buildSessionResumeCommand,
   canDeleteSession,
   nativeDeleteHintKey,
   formatClock,
@@ -112,6 +112,14 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   const appId = isSessionAppId(session.providerId) ? session.providerId : null;
   const isCodex = session.providerId === "codex";
   const command = session.resumeCommand;
+  const portableCommand = buildSessionResumeCommand(session);
+  const copyResumeLabel = session.projectDir
+    ? t("sessionManager.copyCdResume", {
+        defaultValue: "复制「进入目录并恢复」命令",
+      })
+    : t("sessionManager.copyResumeCommand", {
+        defaultValue: "复制恢复命令",
+      });
   const deletable = canDeleteSession(session);
   // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
   const deleteHintKey = nativeDeleteHintKey(session);
@@ -124,16 +132,15 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
     : null;
 
   const copyResume = () =>
-    command &&
+    portableCommand &&
     onCopy(
-      command,
-      launchTerminal
-        ? t("sessionManager.resumeCommandCopied", {
-            defaultValue: "已复制恢复命令",
+      portableCommand,
+      session.projectDir
+        ? t("sessionManager.cdResumeCopied", {
+            defaultValue: "已复制「进入目录并恢复」命令",
           })
-        : t("sessionManager.resumeCopiedNoLaunch", {
-            defaultValue:
-              "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+        : t("sessionManager.resumeCommandCopied", {
+            defaultValue: "已复制恢复命令",
           }),
     );
 
@@ -176,40 +183,22 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
             </DropdownMenuItem>
             <DropdownMenuItem
               className={sessionMenuItemClass}
-              title={command}
+              title={portableCommand}
               onSelect={copyResume}
             >
-              <Copy className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
-              <span className="shrink-0">
-                {t("sessionManager.copyResumeCommand", {
-                  defaultValue: "复制恢复命令",
-                })}
-              </span>
+              {session.projectDir ? (
+                <Folder className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
+              )}
+              <span className="shrink-0">{copyResumeLabel}</span>
               <span
                 aria-hidden="true"
                 className="min-w-0 flex-1 truncate text-right font-mono text-caption text-fg-3"
               >
-                {command}
+                {portableCommand}
               </span>
             </DropdownMenuItem>
-            {session.projectDir && (
-              <DropdownMenuItem
-                className={sessionMenuItemClass}
-                onSelect={() =>
-                  onCopy(
-                    buildCdResumeCommand(session.projectDir!, command),
-                    t("sessionManager.cdResumeCopied", {
-                      defaultValue: "已复制「进入目录并恢复」命令",
-                    }),
-                  )
-                }
-              >
-                <Folder className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
-                {t("sessionManager.copyCdResume", {
-                  defaultValue: "复制「进入目录并恢复」命令",
-                })}
-              </DropdownMenuItem>
-            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className={sessionMenuItemClass}
@@ -254,11 +243,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
         ) : (
           <Play className="h-3.5 w-3.5" strokeWidth={2} />
         )}
-        {launchLabel && !command
-          ? launchLabel
-          : t("sessionManager.copyResumeCommand", {
-              defaultValue: "复制恢复命令",
-            })}
+        {launchLabel && !command ? launchLabel : copyResumeLabel}
       </Button>
     );
   }

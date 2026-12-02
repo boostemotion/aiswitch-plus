@@ -687,6 +687,31 @@ describe("SessionReader", () => {
     expect(markdown).toContain("Grep(tokio_util in src)");
   });
 
+  it("复制可在任意 PowerShell 粘贴的完整恢复命令", () => {
+    const projectDir = ["C:", "\\work\\it's"].join("");
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    );
+    renderReader("codex", fixtures.codex, {
+      projectDir,
+      resumeCommand: "codex resume 01a19602-c903-7c41-91c8-0b556650f1f1",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "复制「进入目录并恢复」命令",
+      }),
+    );
+
+    expect(onCopy).toHaveBeenCalledWith(
+      [
+        "Set-Location -LiteralPath 'C:",
+        "\\work\\it''s'; codex resume 01a19602-c903-7c41-91c8-0b556650f1f1",
+      ].join(""),
+      "已复制「进入目录并恢复」命令",
+    );
+  });
+
   it("键盘：Enter 展开折叠的执行过程与步骤", async () => {
     const user = userEvent.setup();
     renderReader("claude", fixtures.claude);

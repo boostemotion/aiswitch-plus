@@ -3,6 +3,11 @@ import {
   type ModelsDevModel,
   type ModelsDevResponse,
 } from "./modelsDev";
+import type {
+  OpenRouterModel,
+  OpenRouterModelsResponse,
+} from "./openRouterModels";
+import type { FetchedModel } from "./api/model-fetch";
 
 /**
  * 一个模型的已知参数，供表单在用户从拉取列表里选中模型时补全空着的字段。
@@ -36,8 +41,15 @@ export interface KnownModelMetadata {
   };
 }
 
-/** 参数来自哪里：同地址预设，还是 models.dev。补全提示里告诉用户。 */
-export type ModelMetadataSource = "preset" | "models-dev";
+/**
+ * 参数来自哪里：供应商模型列表、同地址预设、models.dev 或 OpenRouter。
+ * 补全提示里告诉用户。
+ */
+export type ModelMetadataSource =
+  | "provider"
+  | "preset"
+  | "models-dev"
+  | "openrouter";
 
 export interface ResolvedModelMetadata extends KnownModelMetadata {
   /** 实际贡献了字段的来源，按优先级排序。 */
@@ -51,27 +63,17 @@ export interface PresetModelSource {
 }
 
 /**
- * GPT 模型的窗口上限：Codex 官方目录给 GPT-5.5 以后各款的默认窗口。OpenAI API
- * 写的是 1.05M，但很多中转站的 GPT 是从 ChatGPT 订阅分发的，按订阅的窗口卡。
- * 窗口写大了客户端不压缩，直到上游拒收、这一轮失败；写小只是提前压缩。所以
- * 认不出地址、只能借原厂条目的窗口时按订阅的窗口封顶；同地址预设和 models.dev
- * 按地址认出的那家照用它们自己的值，用户手填的不经过这里。
+ * 旧版本曾把所有无法按地址识别的 GPT 中转窗口强制封顶到这个值。这个值本身
+ * 常是压缩阈值，并非模型的真实上下文窗口；只保留常量用于修复已写入表单的
+ * 旧自动补全值，新的解析不再使用它。
  */
-export const GPT_CONTEXT_WINDOW_CAP = 272_000;
+export const CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW = 272_000;
+export const LEGACY_GPT_CONTEXT_WINDOW_CAP =
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW;
 
 /** 是不是 OpenAI 的 GPT 模型（`gpt-6-astra`、`openai/gpt-5.6-sol`、`openai-gpt-6-1-sol`）。 */
 export function isGptModelId(modelId: string): boolean {
   return /(?:^|[^a-z0-9])gpt-/.test(normalizeModelsDevModelId(modelId));
-}
-
-/** GPT 模型的窗口按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶，本来就小的不动。 */
-export function capGptContextWindow(
-  modelId: string,
-  contextWindow: number,
-): number {
-  return isGptModelId(modelId)
-    ? Math.min(contextWindow, GPT_CONTEXT_WINDOW_CAP)
-    : contextWindow;
 }
 
 const VERSION_SEGMENT = /^v\d+(?:(?:alpha|beta)\d*)?$/;
@@ -233,6 +235,24 @@ export function stringList(value: unknown): string[] | undefined {
   return list.length > 0 ? [...new Set(list)] : undefined;
 }
 
+/**
+ * 把 `/models` 返回的可选窗口字段转成统一模型参数。供应商直报值优先于
+ * 本地预设和 models.dev；字段缺失时不伪造默认值。
+ */
+export function metadataFromFetchedModel(
+  model: Pick<FetchedModel, "contextWindow" | "maxOutputTokens"> | undefined,
+): KnownModelMetadata | undefined {
+  if (!model) return undefined;
+  const metadata: KnownModelMetadata = {
+    contextWindow: positiveInteger(model.contextWindow),
+    maxOutputTokens: positiveInteger(model.maxOutputTokens),
+  };
+  return metadata.contextWindow === undefined &&
+    metadata.maxOutputTokens === undefined
+    ? undefined
+    : metadata;
+}
+
 function metadataFromModelsDev(
   model: ModelsDevModel,
   withCost: boolean,
@@ -347,14 +367,55 @@ function fieldCount(metadata: KnownModelMetadata): number {
 }
 
 /**
+ * 从 OpenRouter 公开目录找唯一匹配。先认完整 ID，再认去掉命名空间后的 ID；
+ * 同名模型由多家托管时归一 ID 会冲突，此时放弃自动补全，避免把别家的窗口写进来。
+ */
+function findOpenRouterModel(
+  data: OpenRouterModelsResponse | undefined,
+  modelId: string,
+): OpenRouterModel | undefined {
+  const models = data?.data?.filter(
+    (model): model is OpenRouterModel & { id: string } =>
+      typeof model?.id === "string" && model.id.trim().length > 0,
+  );
+  if (!models?.length) return undefined;
+
+  const lower = modelId.trim().toLowerCase();
+  const exact = models.filter((model) => model.id.toLowerCase() === lower);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return undefined;
+
+  // 不带变体后缀的条目才是模型本体的默认路由；`:free`、`:batch`、`:online`
+  // 和 `~` 别名不能参与命名空间抹平后的匹配，否则同一模型的多个变体会被误当成
+  // 多方冲突，或者反过来把某个变体的窗口当成默认值。
+  const canonicalModels = models.filter(
+    (model) => !model.id.startsWith("~") && !model.id.includes(":"),
+  );
+  const normalized = normalizeModelsDevModelId(modelId);
+  if (!normalized) return undefined;
+  const normalizedMatches = canonicalModels.filter(
+    (model) => normalizeModelsDevModelId(model.id) === normalized,
+  );
+  return normalizedMatches.length === 1 ? normalizedMatches[0] : undefined;
+}
+
+function metadataFromOpenRouter(model: OpenRouterModel): KnownModelMetadata {
+  // context_length 是总上下文窗口；max_completion_tokens 是输出预算，不能拿来
+  // 冒充上下文窗口。其他字段仍优先由 models.dev 提供。
+  return {
+    contextWindow: positiveInteger(model.context_length),
+  };
+}
+
+/**
  * 查一个模型的已知参数。逐字段按优先级取值：
- * 1. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
+ * 1. 供应商 `/models` 直接返回的模型参数（同一地址最可靠的实时值）；
+ * 2. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
  *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
- * 2. models.dev 里按地址认出的同一家供应商；
- * 3. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
- *    中转站绝大多数与原厂一致），
- *    认出了供应商也照样用它补供应商条目里没写的字段。
- * GPT 模型的窗口只在取自原厂条目时按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶。
+ * 3. models.dev 里按地址认出的同一家供应商；
+ * 4. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
+ *    中转站绝大多数与原厂一致）；认出了供应商也照样用它补供应商条目里没写的字段；
+ * 5. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -363,6 +424,9 @@ export function resolveModelMetadata(
     baseUrl: string;
     presets?: readonly PresetModelSource[];
     modelsDev?: ModelsDevResponse;
+    openRouterModels?: OpenRouterModelsResponse;
+    /** 供应商的 `/models` 响应中直接报告的参数。 */
+    reportedMetadata?: KnownModelMetadata;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -377,6 +441,10 @@ export function resolveModelMetadata(
       sources.push(source);
     }
   };
+
+  if (options.reportedMetadata) {
+    add("provider", options.reportedMetadata);
+  }
 
   for (const preset of matchEndpoint(
     options.baseUrl,
@@ -398,11 +466,14 @@ export function resolveModelMetadata(
     }
     const vendorModel = findByVendor(index, id);
     if (vendorModel) {
-      const vendor = metadataFromModelsDev(vendorModel, false);
-      if (vendor.contextWindow !== undefined) {
-        vendor.contextWindow = capGptContextWindow(id, vendor.contextWindow);
-      }
-      add("models-dev", vendor);
+      add("models-dev", metadataFromModelsDev(vendorModel, false));
+    }
+  }
+
+  if (options.openRouterModels) {
+    const openRouterModel = findOpenRouterModel(options.openRouterModels, id);
+    if (openRouterModel) {
+      add("openrouter", metadataFromOpenRouter(openRouterModel));
     }
   }
 

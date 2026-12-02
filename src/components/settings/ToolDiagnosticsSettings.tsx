@@ -73,7 +73,9 @@ export function ToolDiagnosticsSettings() {
       {error && <p className="text-body text-danger">{String(error)}</p>}
       <div className="divide-y divide-border rounded-panel border border-border bg-surface">
         {!data.length && (
-          <p className="p-4 text-body text-fg-2">{t("toolDiagnostics.empty")}</p>
+          <p className="p-4 text-body text-fg-2">
+            {t("toolDiagnostics.empty")}
+          </p>
         )}
         {data.slice(0, 20).map((entry, index) => (
           <details
@@ -84,8 +86,8 @@ export function ToolDiagnosticsSettings() {
               {entry.success
                 ? t("toolDiagnostics.success")
                 : t("toolDiagnostics.failure")}{" "}
-              · {entry.tools.join(", ")} ·{" "}
-              {entry.action} · {new Date(entry.timestamp).toLocaleString()}
+              · {entry.tools.join(", ")} · {entry.action} ·{" "}
+              {new Date(entry.timestamp).toLocaleString()}
             </summary>
             <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-all text-caption text-fg-2">
               {[entry.command, entry.error, entry.stdout, entry.stderr]

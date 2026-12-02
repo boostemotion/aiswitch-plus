@@ -30,7 +30,9 @@ import { AboutSection } from "@/components/settings/AboutSection";
 describe("upstream release notes", () => {
   it("shows the retrieved version and notes below the about information", async () => {
     render(<AboutSection isPortable={false} />);
-    const notes = await screen.findByRole("region", { name: "Upstream release notes" });
+    const notes = await screen.findByRole("region", {
+      name: "Upstream release notes",
+    });
     expect(notes).toHaveTextContent("v4.0.23");
     expect(notes).toHaveTextContent("新功能说明");
   });

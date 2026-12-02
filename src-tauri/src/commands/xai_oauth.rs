@@ -160,8 +160,10 @@ struct ModelsResponse {
 #[derive(Debug, Deserialize)]
 struct ModelEntry {
     id: String,
-    #[serde(default)]
+    #[serde(default, alias = "ownedBy")]
     owned_by: Option<String>,
+    #[serde(flatten)]
+    metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -196,10 +198,7 @@ pub async fn get_xai_oauth_models(
     let mut models: Vec<FetchedModel> = payload
         .data
         .into_iter()
-        .map(|model| FetchedModel {
-            id: model.id,
-            owned_by: model.owned_by,
-        })
+        .map(|model| FetchedModel::from_json_fields(model.id, model.owned_by, &model.metadata))
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)

@@ -9,10 +9,12 @@ import { SearchField } from "@/components/ui/search-field";
 import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
 import type { FetchedModel } from "@/lib/api/model-fetch";
 import {
+  metadataFromFetchedModel,
   resolveModelMetadata,
   type PresetModelSource,
 } from "@/lib/modelMetadata";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
+import { openRouterModelsQueryOptions } from "@/lib/openRouterModels";
 import { cn } from "@/lib/utils";
 
 export interface FetchedModelSelection {
@@ -168,9 +170,17 @@ function FetchedModelPickerBody({
     ...modelsDevQueryOptions,
     enabled: !!metadataSource,
   });
+  const { data: openRouterModels } = useQuery({
+    ...openRouterModelsQueryOptions,
+    enabled: !!metadataSource,
+  });
   const baseUrl = metadataSource?.baseUrl;
   const presets = metadataSource?.presets;
   const allIdsKey = allIds.join("\n");
+  const fetchedById = useMemo(
+    () => new Map(models.map((model) => [model.id, model])),
+    [models],
+  );
   const summaries = useMemo(() => {
     const result = new Map<string, string>();
     if (baseUrl === undefined) return result;
@@ -180,6 +190,8 @@ function FetchedModelPickerBody({
         baseUrl,
         presets: presetSources,
         modelsDev,
+        openRouterModels,
+        reportedMetadata: metadataFromFetchedModel(fetchedById.get(id)),
       });
       if (!metadata) continue;
       const parts: string[] = [];
@@ -195,7 +207,15 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, modelsDev, presets, t]);
+  }, [
+    allIdsKey,
+    baseUrl,
+    fetchedById,
+    modelsDev,
+    openRouterModels,
+    presets,
+    t,
+  ]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {

@@ -99,6 +99,13 @@ import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { codexPresetModelSources } from "@/config/presetModelMetadata";
 import {
+  LEGACY_GPT_CONTEXT_WINDOW_CAP,
+  isGptModelId,
+  metadataFromFetchedModel,
+  positiveInteger,
+  type KnownModelMetadata,
+} from "@/lib/modelMetadata";
+import {
   fillCodexCatalogModel,
   metadataFilledAnything,
 } from "./modelMetadataFill";
@@ -198,6 +205,8 @@ interface CodexFormFieldsProps {
   // Default model (config.toml top-level `model`)
   codexModel?: string;
   onModelChange?: (model: string) => void;
+  /** Provider-wide top-level `model_context_window`, when explicitly configured. */
+  modelContextWindow?: number;
 
   // Subagent defaults (config.toml `[agents]`). Codex only: Grok Build has no
   // such keys, and the Stack layout omits them (subagents follow the main model).
@@ -464,6 +473,7 @@ export function CodexFormFields({
   onAutoSelectChange,
   codexModel = "",
   onModelChange,
+  modelContextWindow,
   subagentModel = "",
   onSubagentModelChange,
   subagentReasoningEffort = "",
@@ -896,7 +906,15 @@ export function CodexFormFields({
 
   // 按模型名补上这一行已知的窗口、档位和模态（只补空着的）。
   const fillCatalogRowMetadata = useCallback(
-    (rowId: string, modelId: string, silent?: boolean) =>
+    (
+      rowId: string,
+      modelId: string,
+      options?: {
+        silent?: boolean;
+        reportedMetadata?: KnownModelMetadata;
+        replaceLegacyGptContextWindow?: boolean;
+      },
+    ) =>
       fillModelMetadata(
         modelId,
         (metadata) => {
@@ -907,6 +925,10 @@ export function CodexFormFields({
             current,
             metadata,
             CODEX_REASONING_LEVELS,
+            {
+              replaceLegacyGptContextWindow:
+                options?.replaceLegacyGptContextWindow,
+            },
           );
           if (!metadataFilledAnything(current, filled)) return false;
           commitCatalogRows(
@@ -914,10 +936,52 @@ export function CodexFormFields({
           );
           return true;
         },
-        { silent },
+        {
+          silent: options?.silent,
+          reportedMetadata: options?.reportedMetadata,
+        },
       ),
     [catalogRowsRef, commitCatalogRows, fillModelMetadata],
   );
+
+  // 旧版对无法识别地址的 GPT 中转统一写入 272K。这个值实际上是常见的自动
+  // 压缩阈值，不是 GPT-6 等模型的真实窗口。只有供应商级显式配置或本次
+  // `/models` 明确报告了别的窗口时才修复这一精确旧值；其他手动值不静默改写。
+  const legacyMetadataRepairAttemptedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const row of catalogRows) {
+      if (
+        !isGptModelId(row.model) ||
+        positiveInteger(row.contextWindow) !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+      ) {
+        continue;
+      }
+      const reported = fetchedModels.find(
+        (model) => model.id.toLowerCase() === row.model.trim().toLowerCase(),
+      );
+      const reportedMetadata = metadataFromFetchedModel(reported);
+      const configuredContextWindow = positiveInteger(modelContextWindow);
+      const contextWindow =
+        configuredContextWindow !== undefined &&
+        configuredContextWindow !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+          ? configuredContextWindow
+          : reportedMetadata?.contextWindow;
+      if (contextWindow === undefined) continue;
+      const attemptKey = [
+        row.rowId,
+        row.model,
+        row.contextWindow,
+        contextWindow,
+      ].join("\n");
+      if (legacyMetadataRepairAttemptedRef.current.has(attemptKey)) continue;
+      legacyMetadataRepairAttemptedRef.current.add(attemptKey);
+      fillCatalogRowMetadata(row.rowId, row.model, {
+        silent: true,
+        reportedMetadata: { contextWindow },
+        replaceLegacyGptContextWindow: true,
+      });
+    }
+  }, [catalogRows, fetchedModels, fillCatalogRowMetadata, modelContextWindow]);
 
   // 第一行就是 `model`（加载时已挪到最前面）：它不在列表里时没有这样的行；没填时保存会用
   // 第一行。
@@ -957,11 +1021,18 @@ export function CodexFormFields({
         : [createCatalogRow()];
     commitCatalogRows([...rows, ...added]);
     for (const row of added) {
-      if (row.model) fillCatalogRowMetadata(row.rowId, row.model);
+      if (!row.model) continue;
+      const fetched = fetchedModels.find(
+        (model) => model.id.toLowerCase() === row.model.toLowerCase(),
+      );
+      fillCatalogRowMetadata(row.rowId, row.model, {
+        reportedMetadata: metadataFromFetchedModel(fetched),
+      });
     }
   }, [
     catalogRowsRef,
     commitCatalogRows,
+    fetchedModels,
     fillCatalogRowMetadata,
     onCatalogModelsChange,
     seedWithDefaultModel,
@@ -998,12 +1069,18 @@ export function CodexFormFields({
             : row,
         ),
       );
-      fillCatalogRowMetadata(rowId, modelId);
+      const fetched = fetchedModels.find(
+        (model) => model.id.toLowerCase() === modelId.trim().toLowerCase(),
+      );
+      fillCatalogRowMetadata(rowId, modelId, {
+        reportedMetadata: metadataFromFetchedModel(fetched),
+      });
     },
     [
       catalogRowsRef,
       commitCatalogRows,
       fillCatalogRowMetadata,
+      fetchedModels,
       linkedDefaultIndex,
       onModelChange,
     ],
@@ -1075,13 +1152,20 @@ export function CodexFormFields({
       commitCatalogRows(next);
       // 弹窗里已经显示过这些参数，补完不再提示。
       for (const row of additions) {
-        fillCatalogRowMetadata(row.rowId, row.model, true);
+        const fetched = fetchedModels.find(
+          (model) => model.id.toLowerCase() === row.model.trim().toLowerCase(),
+        );
+        fillCatalogRowMetadata(row.rowId, row.model, {
+          silent: true,
+          reportedMetadata: metadataFromFetchedModel(fetched),
+        });
       }
     },
     [
       catalogRowsRef,
       commitCatalogRows,
       fillCatalogRowMetadata,
+      fetchedModels,
       linkedDefaultIndex,
       onModelChange,
       seedWithDefaultModel,
@@ -1140,10 +1224,16 @@ export function CodexFormFields({
     // 默认模型排第一位。
     const rows = catalogRowsRef.current;
     commitCatalogRows(firstRowIsDefault ? [row, ...rows] : [...rows, row]);
-    fillCatalogRowMetadata(row.rowId, trimmedDefaultModel);
+    const fetched = fetchedModels.find(
+      (model) => model.id.toLowerCase() === trimmedDefaultModel.toLowerCase(),
+    );
+    fillCatalogRowMetadata(row.rowId, trimmedDefaultModel, {
+      reportedMetadata: metadataFromFetchedModel(fetched),
+    });
   }, [
     catalogRowsRef,
     commitCatalogRows,
+    fetchedModels,
     fillCatalogRowMetadata,
     firstRowIsDefault,
     onCatalogModelsChange,
@@ -1209,10 +1299,18 @@ export function CodexFormFields({
       }),
     );
     commitCatalogRows([...rows, ...added]);
-    for (const row of added) fillCatalogRowMetadata(row.rowId, row.model);
+    for (const row of added) {
+      const fetched = fetchedModels.find(
+        (model) => model.id.toLowerCase() === row.model.toLowerCase(),
+      );
+      fillCatalogRowMetadata(row.rowId, row.model, {
+        reportedMetadata: metadataFromFetchedModel(fetched),
+      });
+    }
   }, [
     catalogRowsRef,
     commitCatalogRows,
+    fetchedModels,
     fillCatalogRowMetadata,
     onCatalogModelsChange,
     trimmedDefaultModel,

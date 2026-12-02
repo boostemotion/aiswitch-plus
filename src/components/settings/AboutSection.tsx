@@ -146,7 +146,9 @@ export function AboutSection({
   }, [t, updateInfo?.availableVersion, version]);
 
   const handleOpenGithub = useCallback(() => {
-    void settingsApi.openExternal("https://github.com/boostemotion/aiswitch-plus");
+    void settingsApi.openExternal(
+      "https://github.com/boostemotion/aiswitch-plus",
+    );
   }, []);
 
   const handleDismissStarPrompt = useCallback(() => {
@@ -185,12 +187,7 @@ export function AboutSection({
         closeButton: true,
       });
     }
-  }, [
-    checkUpdate,
-    hasUpdate,
-    resetDismiss,
-    t,
-  ]);
+  }, [checkUpdate, hasUpdate, resetDismiss, t]);
 
   const displayVersion = version ?? t("common.unknown");
 

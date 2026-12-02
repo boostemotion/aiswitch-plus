@@ -724,6 +724,54 @@ describe("Codex model-fetch lifecycle", () => {
       ]),
     );
   });
+
+  it("uses provider-reported GPT context and repairs the legacy 272K value", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      {
+        id: "gpt-6.2-sol",
+        ownedBy: null,
+        contextWindow: 1_050_000,
+        maxOutputTokens: 128_000,
+      },
+    ]);
+    const props = {
+      ...makeProps("config"),
+      codexModel: "gpt-6.2-sol",
+      catalogModels: [{ model: "gpt-6.2-sol", contextWindow: 272_000 }],
+    };
+    render(<Harness {...props} />);
+    fireEvent.click(fetchButton());
+
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "gpt-6.2-sol",
+          contextWindow: "1050000",
+        }),
+      ]),
+    );
+  });
+
+  it("repairs the legacy 272K value from an explicit provider-wide context window", async () => {
+    const props = {
+      ...makeProps("config"),
+      codexModel: "gpt-6.2-sol",
+      modelContextWindow: 1_000_000,
+      catalogModels: [{ model: "gpt-6.2-sol", contextWindow: 272_000 }],
+    };
+    render(<Harness {...props} />);
+
+    await waitFor(() =>
+      expect(props.onCatalogModelsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          model: "gpt-6.2-sol",
+          contextWindow: "1000000",
+        }),
+      ]),
+    );
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+  });
+
   it("keeps the success notification for the default model fetch button without a model list", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([advertisedModel()]);
     render(

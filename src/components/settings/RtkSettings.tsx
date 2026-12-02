@@ -144,7 +144,10 @@ export function RtkSettings() {
                     disabled={
                       !agent.manageable ||
                       (!status.data?.version &&
-                        !(agent.enabled && ["opencode", "agy"].includes(agent.id))) ||
+                        !(
+                          agent.enabled &&
+                          ["opencode", "agy"].includes(agent.id)
+                        )) ||
                       busy
                     }
                     onCheckedChange={(value) => void setAgent(agent, value)}

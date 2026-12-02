@@ -88,6 +88,72 @@ describe("useModelMetadataFill", () => {
     expect(apply).not.toHaveBeenCalled();
   });
 
+  it("uses provider-reported metadata even when models.dev is unavailable", () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { result } = renderFill();
+    const apply = vi.fn(() => true);
+
+    result.current("gpt-6.2-sol", apply, {
+      silent: true,
+      reportedMetadata: {
+        contextWindow: 1_050_000,
+        maxOutputTokens: 128_000,
+      },
+    });
+
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 1_050_000,
+      maxOutputTokens: 128_000,
+      sources: ["provider"],
+    });
+  });
+
+  it("fills a missing context window from OpenRouter", async () => {
+    toastInfo.mockClear();
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.json(JSON.stringify({})),
+      ),
+      http.post("http://tauri.local/fetch_openrouter_models", () =>
+        HttpResponse.json(
+          JSON.stringify({
+            data: [
+              {
+                id: "openai/gpt-6-astra",
+                context_length: 1_050_000,
+                max_completion_tokens: 128_000,
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    const { result } = renderFill();
+    const apply = vi.fn(() => true);
+
+    result.current("gpt-6-astra", apply);
+
+    await waitFor(() =>
+      expect(apply).toHaveBeenLastCalledWith({
+        contextWindow: 1_050_000,
+        sources: ["openrouter"],
+      }),
+    );
+    await waitFor(() =>
+      expect(toastInfo).toHaveBeenCalledWith(
+        "已补全 gpt-6-astra 的上下文等参数（来源：OpenRouter），请核对",
+        { id: "model-metadata-filled" },
+      ),
+    );
+    expect(apply).not.toHaveBeenCalledWith(
+      expect.objectContaining({ maxOutputTokens: 128_000 }),
+    );
+  });
+
   it("keeps preset values and stays quiet when models.dev is unreachable", async () => {
     server.use(
       http.post("http://tauri.local/fetch_models_dev", () =>

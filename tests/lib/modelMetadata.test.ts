@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  GPT_CONTEXT_WINDOW_CAP,
+  LEGACY_GPT_CONTEXT_WINDOW_CAP,
   resolveModelMetadata,
   type KnownModelMetadata,
   type PresetModelSource,
 } from "@/lib/modelMetadata";
 import type { ModelsDevResponse } from "@/lib/modelsDev";
+import type { OpenRouterModelsResponse } from "@/lib/openRouterModels";
 
 const modelsDev: ModelsDevResponse = {
   zhipuai: {
@@ -173,6 +174,35 @@ const preset = (
   models: Record<string, KnownModelMetadata>,
 ): PresetModelSource => ({ baseUrl, models: new Map(Object.entries(models)) });
 
+const openRouterModels: OpenRouterModelsResponse = {
+  data: [
+    {
+      id: "openai/gpt-6-astra",
+      context_length: 1_050_000,
+      max_completion_tokens: 128_000,
+    },
+    {
+      id: "openai/gpt-6-astra:batch",
+      context_length: 1_050_000,
+      max_completion_tokens: 128_000,
+    },
+    {
+      id: "vendor-a/kimi-k9",
+      context_length: 262_144,
+      max_completion_tokens: 32_000,
+    },
+    {
+      id: "vendor-b/kimi-k9",
+      context_length: 131_072,
+      max_completion_tokens: 16_000,
+    },
+    {
+      id: "example/output-only",
+      max_completion_tokens: 64_000,
+    },
+  ],
+};
+
 describe("resolveModelMetadata", () => {
   it("uses the provider recognized by its API address", () => {
     expect(
@@ -316,6 +346,69 @@ describe("resolveModelMetadata", () => {
     ).toMatchObject({ contextWindow: 200000, sources: ["models-dev"] });
   });
 
+  it("uses OpenRouter as a conservative context-window fallback", () => {
+    expect(
+      resolveModelMetadata("gpt-6-astra", {
+        baseUrl: "https://relay.example.com/v1",
+        openRouterModels,
+      }),
+    ).toEqual({
+      contextWindow: 1_050_000,
+      sources: ["openrouter"],
+    });
+    expect(
+      resolveModelMetadata("Vendor-A/Kimi-K9", {
+        baseUrl: "https://relay.example.com/v1",
+        openRouterModels,
+      })?.contextWindow,
+    ).toBe(262_144);
+    expect(
+      resolveModelMetadata("OpenAI/GPT-6-Astra:Batch", {
+        baseUrl: "https://relay.example.com/v1",
+        openRouterModels,
+      })?.contextWindow,
+    ).toBe(1_050_000);
+  });
+
+  it("rejects ambiguous OpenRouter namespace matches", () => {
+    expect(
+      resolveModelMetadata("kimi-k9", {
+        baseUrl: "https://relay.example.com/v1",
+        openRouterModels,
+      }),
+    ).toBeNull();
+  });
+
+  it("never treats the OpenRouter output limit as a context window", () => {
+    expect(
+      resolveModelMetadata("output-only", {
+        baseUrl: "https://relay.example.com/v1",
+        openRouterModels,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps models.dev ahead of OpenRouter", () => {
+    const openai: ModelsDevResponse = {
+      openai: {
+        api: "https://api.openai.com/v1",
+        models: {
+          "gpt-6-astra": { limit: { context: 1_000_000 } },
+        },
+      },
+    };
+    expect(
+      resolveModelMetadata("gpt-6-astra", {
+        baseUrl: "https://api.openai.com/v1",
+        modelsDev: openai,
+        openRouterModels,
+      }),
+    ).toEqual({
+      contextWindow: 1_000_000,
+      sources: ["models-dev"],
+    });
+  });
+
   it("accepts the same endpoint written with or without a version suffix", () => {
     expect(
       resolveModelMetadata("glm-5.3", {
@@ -421,7 +514,7 @@ describe("resolveModelMetadata", () => {
     ).toBeNull();
   });
 
-  it("caps GPT windows only when they are borrowed from the vendor entry", () => {
+  it("uses the real GPT window instead of the legacy 272K cap", () => {
     const openai: ModelsDevResponse = {
       openai: {
         id: "openai",
@@ -458,16 +551,16 @@ describe("resolveModelMetadata", () => {
     const resolve = (id: string, baseUrl: string) =>
       resolveModelMetadata(id, { baseUrl, modelsDev: openai })?.contextWindow;
 
-    // 认不出地址、借原厂条目的中转封顶，带命名空间的写法也一样。
+    // 认不出地址时仍可使用原厂条目的真实窗口，带命名空间的写法也一样。
     expect(resolve("gpt-6-astra", "https://relay.example.com/v1")).toBe(
-      GPT_CONTEXT_WINDOW_CAP,
+      1050000,
     );
     expect(resolve("openai/GPT-6-Astra", "https://relay.example.com/v1")).toBe(
-      GPT_CONTEXT_WINDOW_CAP,
+      1050000,
     );
-    // 认出了地址但那家没写窗口，借来的原厂窗口同样封顶。
+    // 认出了地址但那家没写窗口，也回退到原厂真实窗口。
     expect(resolve("gpt-6-astra", "https://gateway.example.com/v1")).toBe(
-      GPT_CONTEXT_WINDOW_CAP,
+      1050000,
     );
     // 按地址认出的那家、同地址预设照用自己的值。
     expect(resolve("gpt-6-astra", "https://api.openai.com/v1")).toBe(1050000);
@@ -485,5 +578,31 @@ describe("resolveModelMetadata", () => {
     // 本来就小的 GPT 不往上抬，其他模型不受影响。
     expect(resolve("gpt-4o", "https://api.openai.com/v1")).toBe(128000);
     expect(resolve("o9-big", "https://api.openai.com/v1")).toBe(1050000);
+    expect(LEGACY_GPT_CONTEXT_WINDOW_CAP).toBe(272000);
+  });
+
+  it("prefers provider-reported metadata over presets and models.dev", () => {
+    const metadata = resolveModelMetadata("gpt-6-astra", {
+      baseUrl: "https://api.openai.com/v1",
+      reportedMetadata: {
+        contextWindow: 1_000_000,
+        maxOutputTokens: 64000,
+      },
+      presets: [
+        preset("https://api.openai.com/v1", {
+          "gpt-6-astra": {
+            contextWindow: 900000,
+            maxOutputTokens: 32000,
+          },
+        }),
+      ],
+      modelsDev,
+    });
+
+    expect(metadata).toMatchObject({
+      contextWindow: 1000000,
+      maxOutputTokens: 64000,
+      sources: ["provider"],
+    });
   });
 });

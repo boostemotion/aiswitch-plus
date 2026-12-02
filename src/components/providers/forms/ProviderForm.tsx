@@ -95,6 +95,7 @@ import {
 } from "./BillingMultiplierField";
 import {
   codexApiFormatFromWireApi,
+  extractCodexTopLevelInt,
   extractCodexWireApi,
   setCodexWireApi,
   extractCodexModelName,
@@ -3205,6 +3206,10 @@ function ProviderFormFull({
               onAutoSelectChange={setEndpointAutoSelect}
               codexModel={codexModel}
               onModelChange={handleCodexModelChange}
+              modelContextWindow={extractCodexTopLevelInt(
+                codexConfig,
+                "model_context_window",
+              )}
               subagentModel={codexSubagentModel}
               onSubagentModelChange={handleCodexSubagentModelChange}
               subagentReasoningEffort={codexSubagentReasoningEffort}

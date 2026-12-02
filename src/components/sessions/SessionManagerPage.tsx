@@ -65,6 +65,7 @@ import { sessionKeys, useSessionTranscript } from "@/lib/query/sessions";
 import { SessionDeleteDialog, SessionSourcesDialog } from "./SessionDialogs";
 import {
   canDeleteSession,
+  buildSessionResumeCommand,
   formatRelativeTime,
   getSessionKey,
   groupSessionsByProject,
@@ -447,13 +448,17 @@ export function SessionManagerPage({
   const handleLaunch = async (session: SessionMeta) => {
     const command = session.resumeCommand;
     if (!command) return;
+    const portableCommand = buildSessionResumeCommand(session) ?? command;
     if (!terminalName) {
       handleCopy(
-        command,
-        t("sessionManager.resumeCopiedNoLaunch", {
-          defaultValue:
-            "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
-        }),
+        portableCommand,
+        session.projectDir
+          ? t("sessionManager.cdResumeCopied", {
+              defaultValue: "已复制「进入目录并恢复」命令",
+            })
+          : t("sessionManager.resumeCommandCopied", {
+              defaultValue: "已复制恢复命令",
+            }),
       );
       return;
     }
@@ -470,7 +475,7 @@ export function SessionManagerPage({
       );
     } catch (error) {
       try {
-        await navigator.clipboard.writeText(command);
+        await navigator.clipboard.writeText(portableCommand);
       } catch {
         // 复制失败时错误信息里照样给出原因
       }
@@ -745,6 +750,7 @@ export function SessionManagerPage({
   // ─── 列表行 ────────────────────────────────────────────────────────────
   const renderRow = (session: SessionMeta, bordered: boolean) => {
     const key = getSessionKey(session);
+    const portableCommand = buildSessionResumeCommand(session);
     return (
       <SessionItem
         key={key}
@@ -764,16 +770,15 @@ export function SessionManagerPage({
         onStartSelect={() => enterSelection(session)}
         onLaunch={() => void handleLaunch(session)}
         onCopyResume={() =>
-          session.resumeCommand &&
+          portableCommand &&
           handleCopy(
-            session.resumeCommand,
-            terminalName
-              ? t("sessionManager.resumeCommandCopied", {
-                  defaultValue: "已复制恢复命令",
+            portableCommand,
+            session.projectDir
+              ? t("sessionManager.cdResumeCopied", {
+                  defaultValue: "已复制「进入目录并恢复」命令",
                 })
-              : t("sessionManager.resumeCopiedNoLaunch", {
-                  defaultValue:
-                    "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+              : t("sessionManager.resumeCommandCopied", {
+                  defaultValue: "已复制恢复命令",
                 }),
           )
         }
@@ -1176,37 +1181,37 @@ export function SessionManagerPage({
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  role="menuitemcheckbox"
-                  aria-checked={contentSearchEnabled}
-                  disabled={isTogglingContentSearch || !settings}
-                  className={sessionMenuItemClass}
-                  onSelect={() => toggleContentSearch(!contentSearchEnabled)}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {t("sessionManager.contentSearchToggle", {
-                      defaultValue: "搜索消息正文",
+                  <DropdownMenuItem
+                    role="menuitemcheckbox"
+                    aria-checked={contentSearchEnabled}
+                    disabled={isTogglingContentSearch || !settings}
+                    className={sessionMenuItemClass}
+                    onSelect={() => toggleContentSearch(!contentSearchEnabled)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {t("sessionManager.contentSearchToggle", {
+                        defaultValue: "搜索消息正文",
+                      })}
+                    </span>
+                    <Check
+                      aria-hidden="true"
+                      strokeWidth={1.5}
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0",
+                        !contentSearchEnabled && "invisible",
+                      )}
+                    />
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={sessionMenuItemClass}
+                    onSelect={() => setWhereOpen(true)}
+                  >
+                    {t("sessionManager.whereMenu", {
+                      defaultValue: "会话记录在哪里…",
                     })}
-                  </span>
-                  <Check
-                    aria-hidden="true"
-                    strokeWidth={1.5}
-                    className={cn(
-                      "h-3.5 w-3.5 shrink-0",
-                      !contentSearchEnabled && "invisible",
-                    )}
-                  />
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  onSelect={() => setWhereOpen(true)}
-                >
-                  {t("sessionManager.whereMenu", {
-                    defaultValue: "会话记录在哪里…",
-                  })}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </>
           }
         />

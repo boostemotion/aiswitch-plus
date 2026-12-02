@@ -1,6 +1,6 @@
-# AIswitch+ v4（4.0.43）
+# AIswitch+ v4（4.0.47）
 
-本仓库在 CC Switch 官方新版底座上保留目录迁移、历史导入导出、废纸篓、YOLO、完成通知和插件管理。官方聚合与 MiniMax Code 等功能沿用上游。
+本仓库在 CC Switch 官方 `4.0.47` 新版底座上保留目录迁移、历史导入导出、废纸篓、YOLO、完成通知和插件管理，并只补可移植会话恢复命令与模型上下文自动匹配等必要增强。官方 Claude Desktop、ZCode、Antigravity 路由、聚合与 MiniMax Code 等功能沿用上游。
 
 [特色清单与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [验证记录](docs/maintenance/upstream-rebuild-zh.md) · [Windows 构建](docs/maintenance/windows-build-zh.md) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)
 

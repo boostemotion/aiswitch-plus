@@ -11,7 +11,7 @@ import {
 import { OPENCODE_PRESET_MODEL_VARIANTS } from "@/config/opencodeProviderPresets";
 import { piModelCatalog } from "@/config/piModelCatalog";
 import {
-  GPT_CONTEXT_WINDOW_CAP,
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
   isGptModelId,
   resolveModelMetadata,
 } from "@/lib/modelMetadata";
@@ -140,7 +140,7 @@ describe("preset model metadata sources", () => {
       gptWindows.filter(
         ([host, , window]) =>
           window !== undefined &&
-          window > GPT_CONTEXT_WINDOW_CAP &&
+          window > CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW &&
           !(host && apiBilledHosts.has(host)),
       ),
     ).toEqual([]);
@@ -148,7 +148,10 @@ describe("preset model metadata sources", () => {
     expect(
       new Set(
         gptWindows
-          .filter(([, , window]) => (window ?? 0) > GPT_CONTEXT_WINDOW_CAP)
+          .filter(
+            ([, , window]) =>
+              (window ?? 0) > CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
+          )
           .map(([host]) => host),
       ),
     ).toEqual(apiBilledHosts);

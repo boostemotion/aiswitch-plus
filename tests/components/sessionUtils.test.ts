@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildCdResumeCommand,
+  buildSessionResumeCommand,
   canDeleteSession,
   getSessionLastText,
   getSessionTimeBucket,
@@ -278,8 +279,36 @@ describe("session utils", () => {
         "$env:OMP_PROFILE='default'; omp --resume 's'",
       ),
     ).toBe(
-      "Set-Location 'C:\\work\\it''s'; $env:OMP_PROFILE='default'; omp --resume 's'",
+      [
+        "Set-Location -LiteralPath 'C:",
+        "\\work\\it''s'; $env:OMP_PROFILE='default'; omp --resume 's'",
+      ].join(""),
     );
+    vi.unstubAllGlobals();
+  });
+
+  it("builds a portable resume command and falls back without a project directory", () => {
+    stubUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    expect(
+      buildSessionResumeCommand({
+        projectDir: "C:\\work\\it's",
+        resumeCommand: " codex resume 01a19602-c903-7c41-91c8-0b556650f1f1 ",
+      }),
+    ).toBe(
+      [
+        "Set-Location -LiteralPath 'C:",
+        "\\work\\it''s'; codex resume 01a19602-c903-7c41-91c8-0b556650f1f1",
+      ].join(""),
+    );
+    expect(
+      buildSessionResumeCommand({
+        projectDir: null,
+        resumeCommand: "codex resume abc",
+      }),
+    ).toBe("codex resume abc");
+    expect(
+      buildSessionResumeCommand({ projectDir: "C:\\work", resumeCommand: " " }),
+    ).toBeUndefined();
     vi.unstubAllGlobals();
   });
 

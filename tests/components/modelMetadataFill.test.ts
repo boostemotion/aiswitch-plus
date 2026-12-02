@@ -52,6 +52,31 @@ describe("fillCodexCatalogModel", () => {
     expect(fillCodexCatalogModel(row, metadata, CODEX_LEVELS)).toEqual(row);
   });
 
+  it("can repair the legacy auto-filled GPT 272K window", () => {
+    expect(
+      fillCodexCatalogModel(
+        { model: "gpt-6.2-sol", contextWindow: "272000" },
+        { contextWindow: 1_050_000 },
+        CODEX_LEVELS,
+        { replaceLegacyGptContextWindow: true },
+      ),
+    ).toEqual({
+      model: "gpt-6.2-sol",
+      contextWindow: "1050000",
+    });
+    expect(
+      fillCodexCatalogModel(
+        { model: "gpt-6.2-sol", contextWindow: "128000" },
+        { contextWindow: 1_050_000 },
+        CODEX_LEVELS,
+        { replaceLegacyGptContextWindow: true },
+      ),
+    ).toEqual({
+      model: "gpt-6.2-sol",
+      contextWindow: "128000",
+    });
+  });
+
   it("never turns image input off for a text-only lookup", () => {
     expect(
       fillCodexCatalogModel(

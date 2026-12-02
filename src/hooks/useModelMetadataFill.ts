@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { modelsDevQueryOptions, type ModelsDevResponse } from "@/lib/modelsDev";
 import {
+  openRouterModelsQueryOptions,
+  type OpenRouterModelsResponse,
+} from "@/lib/openRouterModels";
+import {
   resolveModelMetadata,
+  type KnownModelMetadata,
   type ModelMetadataSource,
   type PresetModelSource,
   type ResolvedModelMetadata,
@@ -39,7 +44,9 @@ export function useModelMetadataFill({
   const queryClient = useQueryClient();
   // 只下载不订阅：表单不读这份数据，数据到了也不必重渲染。
   useEffect(() => {
-    if (prefetch) void queryClient.prefetchQuery(modelsDevQueryOptions);
+    if (!prefetch) return;
+    void queryClient.prefetchQuery(modelsDevQueryOptions);
+    void queryClient.prefetchQuery(openRouterModelsQueryOptions);
   }, [prefetch, queryClient]);
 
   const baseUrlRef = useLatestRef(baseUrl);
@@ -60,20 +67,31 @@ export function useModelMetadataFill({
       clearTimeout(batch.timer);
       batch.timer = setTimeout(() => {
         const models = [...batch.models];
+        const fromProvider = batch.sources.has("provider");
         const fromPreset = batch.sources.has("preset");
         const fromModelsDev = batch.sources.has("models-dev");
+        const fromOpenRouter = batch.sources.has("openrouter");
         batch.models.clear();
         batch.sources.clear();
-        const source =
-          fromPreset && fromModelsDev
-            ? t("providerForm.modelMetadataSourceBoth", {
-                defaultValue: "预设和 models.dev",
-              })
-            : fromPreset
-              ? t("providerForm.modelMetadataSourcePreset", {
+        const sourceLabels = [
+          ...(fromProvider
+            ? [
+                t("providerForm.modelMetadataSourceProvider", {
+                  defaultValue: "供应商模型列表",
+                }),
+              ]
+            : []),
+          ...(fromPreset
+            ? [
+                t("providerForm.modelMetadataSourcePreset", {
                   defaultValue: "预设",
-                })
-              : "models.dev";
+                }),
+              ]
+            : []),
+          ...(fromModelsDev ? ["models.dev"] : []),
+          ...(fromOpenRouter ? ["OpenRouter"] : []),
+        ];
+        const source = sourceLabels.join(" / ");
         toast.info(
           models.length === 1
             ? t("providerForm.modelMetadataFilled", {
@@ -103,13 +121,20 @@ export function useModelMetadataFill({
         /** 这一行实际请求的地址（模型级覆盖时传入），默认用表单的地址。 */
         baseUrl?: string;
         silent?: boolean;
+        /** 供应商 `/models` 直接返回的窗口和输出上限。 */
+        reportedMetadata?: KnownModelMetadata;
       },
     ): void => {
-      const resolve = (modelsDev?: ModelsDevResponse) =>
+      const resolve = (
+        modelsDev?: ModelsDevResponse,
+        openRouterModels?: OpenRouterModelsResponse,
+      ) =>
         resolveModelMetadata(modelId, {
           baseUrl: options?.baseUrl || baseUrlRef.current,
           presets: presetsRef.current(),
           modelsDev,
+          openRouterModels,
+          reportedMetadata: options?.reportedMetadata,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
         if (metadata && apply(metadata) && !options?.silent) {
@@ -117,15 +142,42 @@ export function useModelMetadataFill({
         }
       };
 
-      const cached = queryClient.getQueryData(modelsDevQueryOptions.queryKey);
-      run(resolve(cached));
-      if (cached) return;
-      queryClient
-        .fetchQuery(modelsDevQueryOptions)
-        .then((data) => run(resolve(data)))
-        .catch(() => {
-          // 离线或 models.dev 不可用：保持预设值补过的样子。
-        });
+      let modelsDev = queryClient.getQueryData(modelsDevQueryOptions.queryKey);
+      let openRouterModels = queryClient.getQueryData(
+        openRouterModelsQueryOptions.queryKey,
+      );
+      const cachedMetadata = resolve(modelsDev, openRouterModels);
+      run(cachedMetadata);
+
+      const applyCurrent = () => {
+        if (modelsDev === undefined && openRouterModels === undefined) return;
+        run(resolve(modelsDev, openRouterModels));
+      };
+
+      if (modelsDev === undefined) {
+        void queryClient
+          .fetchQuery(modelsDevQueryOptions)
+          .then((data) => {
+            modelsDev = data;
+            applyCurrent();
+          })
+          .catch(() => {
+            // 离线或 models.dev 不可用：继续尝试 OpenRouter 或保留已有值。
+          });
+      }
+
+      // OpenRouter 只提供上下文窗口。已有可信窗口时无需再下载它。
+      if (openRouterModels === undefined && !cachedMetadata?.contextWindow) {
+        void queryClient
+          .fetchQuery(openRouterModelsQueryOptions)
+          .then((data) => {
+            openRouterModels = data;
+            applyCurrent();
+          })
+          .catch(() => {
+            // 离线或 OpenRouter 不可用：保留 models.dev / 预设补过的值。
+          });
+      }
     },
     [baseUrlRef, notify, presetsRef, queryClient],
   );

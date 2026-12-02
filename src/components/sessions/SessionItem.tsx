@@ -14,6 +14,7 @@ import { AppGlyph } from "@/components/shell/AppGlyph";
 import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMeta } from "@/types";
 import {
+  buildSessionResumeCommand,
   canDeleteSession,
   nativeDeleteHintKey,
   formatRelativeTime,
@@ -119,6 +120,14 @@ export function SessionItem({
   const deletable = canDeleteSession(session);
   const blocked = selectionMode && !deletable;
   const hasCommand = Boolean(session.resumeCommand);
+  const portableCommand = buildSessionResumeCommand(session);
+  const copyResumeLabel = session.projectDir
+    ? t("sessionManager.copyCdResume", {
+        defaultValue: "复制「进入目录并恢复」命令",
+      })
+    : t("sessionManager.copyResumeCommand", {
+        defaultValue: "复制恢复命令",
+      });
   const lastActive = session.lastActiveAt ?? session.createdAt;
   const dirName = session.projectDir
     ? getBaseName(session.projectDir)
@@ -320,11 +329,7 @@ export function SessionItem({
               </HoverTip>
             )}
             {hasCommand && (
-              <HoverTip
-                content={t("sessionManager.copyResumeCommand", {
-                  defaultValue: "复制恢复命令",
-                })}
-              >
+              <HoverTip content={copyResumeLabel}>
                 <button
                   type="button"
                   aria-label={t("sessionManager.copyResumeFor", {
@@ -332,6 +337,7 @@ export function SessionItem({
                     title,
                   })}
                   onClick={onCopyResume}
+                  title={portableCommand}
                   className={rowIconButton}
                 >
                   <Copy className="h-[15px] w-[15px]" strokeWidth={1.5} />

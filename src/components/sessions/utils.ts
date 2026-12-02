@@ -321,11 +321,22 @@ export const groupSessionsByTime = (
 
 /** 恢复命令前面加上进入项目目录：macOS/Linux 用 POSIX 的 `cd '...' && ...`；
  *  Windows 的恢复命令是 PowerShell 语法（`&&` 在 Windows PowerShell 5.1 里是语法错误），
- *  改用 `Set-Location '...'` 串接，路径里的单引号按 PowerShell 规则双写。 */
+ *  改用 `Set-Location -LiteralPath '...'` 串接，避免目录名里的通配符被解释；
+ *  路径里的单引号按 PowerShell 规则双写。 */
 export const buildCdResumeCommand = (projectDir: string, command: string) =>
   isWindows()
-    ? `Set-Location '${projectDir.replace(/'/g, "''")}'; ${command}`
+    ? `Set-Location -LiteralPath '${projectDir.replace(/'/g, "''")}'; ${command}`
     : `cd '${projectDir.replace(/'/g, `'\\''`)}' && ${command}`;
+
+/** 可粘贴到任意终端的完整恢复命令；没有项目目录时仍可只复制 Agent 自己的命令。 */
+export const buildSessionResumeCommand = (
+  session: Pick<SessionMeta, "projectDir" | "resumeCommand">,
+) => {
+  const command = session.resumeCommand?.trim();
+  if (!command) return undefined;
+  const projectDir = session.projectDir?.trim();
+  return projectDir ? buildCdResumeCommand(projectDir, command) : command;
+};
 
 /** 非重叠的小写字符串匹配，位置映射回原文的 UTF-16 偏移。 */
 export function* findTextMatches(text: string, query: string) {

@@ -19,7 +19,7 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
-const platform = vi.hoisted(() => ({ mac: false }));
+const platform = vi.hoisted(() => ({ mac: false, windows: false }));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -30,7 +30,11 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
-  return { ...actual, isMac: () => platform.mac };
+  return {
+    ...actual,
+    isMac: () => platform.mac,
+    isWindows: () => platform.windows,
+  };
 });
 
 // jsdom 没有布局，虚拟列表一条都不渲染；这里让它把全部条目都画出来
@@ -161,6 +165,7 @@ describe("SessionManagerPage", () => {
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     platform.mac = false;
+    platform.windows = false;
     window.localStorage.clear();
     // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
     window.localStorage.setItem(
@@ -795,17 +800,38 @@ describe("SessionManagerPage", () => {
     launch.mockRestore();
   });
 
-  it("copies the resume command where one-click resume is unavailable", async () => {
+  it("copies the portable resume command in the session reader", async () => {
+    platform.windows = true;
     renderPage("codex");
     await screen.findByText("Alpha Session");
     openRow("Alpha Session");
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "复制恢复命令" }),
+      await screen.findByRole("button", {
+        name: "复制「进入目录并恢复」命令",
+      }),
     );
     await waitFor(() =>
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        "codex resume codex-session-1",
+        "Set-Location -LiteralPath '/mock/codex'; codex resume codex-session-1",
+      ),
+    );
+  });
+
+  it("copies the portable resume command directly from a session row", async () => {
+    platform.windows = true;
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "复制「Alpha Session」的恢复命令",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        "Set-Location -LiteralPath '/mock/codex'; codex resume codex-session-1",
       ),
     );
   });

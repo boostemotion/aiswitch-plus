@@ -119,9 +119,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     );
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/D:\\AI\\codex\\program/)).toBeInTheDocument();
-    fireEvent.click(
-      dialog.getByRole("button", { name: "安装到此位置" }),
-    );
+    fireEvent.click(dialog.getByRole("button", { name: "安装到此位置" }));
     await waitFor(() =>
       expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
         ["codex"],
@@ -202,8 +200,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     mocks.listToolInstallations.mockImplementation(async (tools: string[]) =>
       tools.map((tool) =>
         report(tool, {
-          managed_program_dir:
-            tool === "pi" ? "D:\\AI\\PI\\program" : null,
+          managed_program_dir: tool === "pi" ? "D:\\AI\\PI\\program" : null,
           resolved_default_path:
             tool === "grok" ? "D:\\AI\\grok\\bin\\grok.exe" : null,
           installs: [

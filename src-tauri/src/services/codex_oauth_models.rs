@@ -82,19 +82,13 @@ fn parse_models(value: Value) -> Vec<FetchedModel> {
 
 fn push_model_entry(models: &mut Vec<FetchedModel>, entry: &Value, fallback_id: Option<&str>) {
     if let Some(id) = entry.as_str().map(str::trim).filter(|id| !id.is_empty()) {
-        models.push(FetchedModel {
-            id: id.to_string(),
-            owned_by: Some("Codex".to_string()),
-        });
+        models.push(FetchedModel::new(id.to_string(), Some("Codex".to_string())));
         return;
     }
 
     let Some(obj) = entry.as_object() else {
         if let Some(id) = fallback_id.map(str::trim).filter(|id| !id.is_empty()) {
-            models.push(FetchedModel {
-                id: id.to_string(),
-                owned_by: Some("Codex".to_string()),
-            });
+            models.push(FetchedModel::new(id.to_string(), Some("Codex".to_string())));
         }
         return;
     };
@@ -115,7 +109,7 @@ fn push_model_entry(models: &mut Vec<FetchedModel>, entry: &Value, fallback_id: 
     )
     .or_else(|| Some("Codex".to_string()));
 
-    models.push(FetchedModel { id, owned_by });
+    models.push(FetchedModel::from_json_fields(id, owned_by, obj));
 }
 
 fn string_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -176,13 +170,20 @@ mod tests {
     fn parse_codex_oauth_models_preserves_gpt_6_2_astra() {
         let models = parse_models(json!({
             "models": [
-                { "slug": "gpt-6.2-astra", "display_name": "GPT-6.2 Astra" }
+                {
+                    "slug": "gpt-6.2-astra",
+                    "display_name": "GPT-6.2 Astra",
+                    "context_window": 1050000,
+                    "max_output_tokens": 128000
+                }
             ]
         }));
 
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "gpt-6.2-astra");
         assert_eq!(models[0].owned_by.as_deref(), Some("Codex"));
+        assert_eq!(models[0].context_window, Some(1_050_000));
+        assert_eq!(models[0].max_output_tokens, Some(128_000));
     }
 
     #[test]

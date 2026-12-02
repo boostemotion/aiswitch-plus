@@ -3,13 +3,21 @@
 ## 基线与维护方向
 
 - 官方仓库：<https://github.com/farion1231/cc-switch>
-- 获取日期：2026-11-27。
-- 当前底座：官方 `v4.0.43` 主线（合并至 `b4c35faac`）；此前重建底座为 `v4.0.40`、`v4.0.26`、`v4.0.24`，更早为 `4.0.21`。
+- 获取日期：2026-12-02。
+- 当前底座：官方 `v4.0.47` 主线（合并至 `62c1fce7f`）；此前重建底座为 `v4.0.43`、`v4.0.40`、`v4.0.26`、`v4.0.24`，更早为 `4.0.21`。
 - 开发分支：`codex/v4-upstream-rebuild`。
 - 旧实现参考：AIswitch+ `4aa13c6d8cb89f78ca818617090c1d63208f3955`。
 - 旧工作目录中的会话恢复规划、WSL CI 等未整体移植；旧分支与源码备份作历史参考，不依赖旧目录继续存在。
 
 新版直接继承官方新版界面、侧栏、导航、账号流程、Stack、会话阅读器和协议实现。旧维护清单里的“保留经典界面”“保留顶部应用切换”“保留旧账号中心布局”等约束，在这条新开发线上由本决策取代。新版不合并旧分支的整个 App、设置页、供应商服务或数据库结构。
+
+## 2026-12-02 跟进 4.0.47
+
+合并官方 `v4.0.44` 至 `v4.0.47` 以及发布后的主线提交至 `62c1fce7f`，共 160 个提交。上游这一轮加入 Claude Desktop、ZCode、Antigravity 账号与路由重构、Antigravity 聚合与故障转移、全局代理注入、Codex Fast/Lite、WebDAV/S3 加密、用量热力图详情、Antigravity 图片输入和 CodeBuddy IDE 用量。
+
+本轮继续按“少修改、功能优先”处理：产品名、`com.aiswitch.desktop`、托盘产品名、发布页更新保护和上游版本提醒保留；官方新界面、账号中心和代理链路整体接收。语言包按三方语义合并，保留 Plus 文案并接收上游新增键；`AppsPage` 同时保留首次安装位置选择和上游 Antigravity Desktop 子行；Hermes 同时保留 Plus 的数据 Home 解析与上游测试规则。
+
+上游源码里三个被组件引用但未在清单中声明的 Radix 包已经补齐：`@radix-ui/react-accordion`、`@radix-ui/react-scroll-area`、`@radix-ui/react-tabs`。合并基线及恢复 Plus 补丁后，`pnpm typecheck`、`pnpm build:renderer` 和 `cargo check --lib --locked` 均通过；会话与模型元数据 139 项前端定向测试、模型定价 15 项 Rust 测试、模型列表 37 项 Rust 测试全部通过。
 
 ## 2026-11-27 跟进 4.0.43
 

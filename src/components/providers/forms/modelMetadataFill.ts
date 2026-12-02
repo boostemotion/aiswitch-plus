@@ -1,7 +1,12 @@
 // 从拉取列表选中模型后，把查到的已知参数换成各应用的字段格式补进这一行。
 // 统一规则：只补空着的字段，用户填过的值一律不动；布尔和模态只往「支持」方向补。
 
-import type { KnownModelMetadata } from "@/lib/modelMetadata";
+import {
+  isGptModelId,
+  LEGACY_GPT_CONTEXT_WINDOW_CAP,
+  positiveInteger,
+  type KnownModelMetadata,
+} from "@/lib/modelMetadata";
 import type {
   CodexCatalogModel,
   OpenClawModel,
@@ -39,9 +44,21 @@ export function fillCodexCatalogModel<T extends CodexCatalogModel>(
   row: T,
   metadata: KnownModelMetadata,
   knownLevels: readonly string[],
+  options?: {
+    /** 修复旧版 GPT 中转被硬封顶为 272K 的自动补全值。 */
+    replaceLegacyGptContextWindow?: boolean;
+  },
 ): T {
   const next = { ...row };
   if (isBlank(row.contextWindow) && metadata.contextWindow) {
+    next.contextWindow = String(metadata.contextWindow);
+  } else if (
+    options?.replaceLegacyGptContextWindow &&
+    isGptModelId(row.model) &&
+    positiveInteger(row.contextWindow) === LEGACY_GPT_CONTEXT_WINDOW_CAP &&
+    metadata.contextWindow !== undefined &&
+    metadata.contextWindow !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+  ) {
     next.contextWindow = String(metadata.contextWindow);
   }
   if (!row.reasoningLevels?.length && metadata.reasoningEfforts) {

@@ -2828,8 +2828,8 @@ export const providerPresets: ProviderPreset[] = [
         // Claude Code falls back to a 200K context window for unrecognized
         // non-Claude model ids. The ChatGPT Codex backend catalogs gpt-5.6-sol
         // at a 272K window (Codex budgets 95% of it), not the 1.05M API window;
-        // it was 372K until mid-2026 (openai/codex#31860). Same cap as every
-        // GPT window CC Switch fills (GPT_CONTEXT_WINDOW_CAP). Pin both knobs:
+        // it was 372K until mid-2026 (openai/codex#31860). This is the ChatGPT
+        // subscription window, not the 1.05M API window. Pin both knobs:
         // the compact window equals min(model window, value), and the routing
         // alias gets a 1M model window, so the compact window is what keeps the
         // trigger under the backend's limit.
@@ -2883,7 +2883,7 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.1-sol",
         // 非 Claude 模型名 Claude Code 按 200K 算；272K 以上 OpenAI 按长上下文档加价，
-        // 同「Codex」卡钉两个值（GPT_CONTEXT_WINDOW_CAP）。
+        // 同「Codex」卡钉 ChatGPT 订阅的两个值；OpenAI API 的 1.05M 不在此处覆盖。
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
       },

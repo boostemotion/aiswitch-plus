@@ -1867,6 +1867,7 @@ pub fn run() {
             commands::save_models_dev_sync_config,
             commands::record_models_dev_sync_result,
             commands::fetch_models_dev,
+            commands::fetch_openrouter_models,
             // Session usage sync
             commands::sync_session_usage,
             commands::rebuild_codex_usage,

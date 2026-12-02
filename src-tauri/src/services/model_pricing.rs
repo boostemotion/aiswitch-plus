@@ -354,6 +354,7 @@ pub fn record_models_dev_sync_result(
 }
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
+const OPENROUTER_MODELS_API_URL: &str = "https://openrouter.ai/api/v1/models";
 /// 整次请求（含读完响应体）的上限。gzip 后约 600KB，但跨境链路或代理慢时 15s 读不完，
 /// 读到一半超时 reqwest 只报「error decoding response body」（#9262），所以放宽到 60s。
 const MODELS_DEV_FETCH_TIMEOUT_SECS: u64 = 60;
@@ -372,23 +373,33 @@ fn is_models_dev_response_too_large(len: usize) -> bool {
 /// 原样传输，代理环境下很容易在读响应体时超时。
 /// 返回解压后的 JSON 字符串，由前端解析为 ModelsDevResponse。
 pub async fn fetch_models_dev() -> Result<String, String> {
+    fetch_public_catalog(MODELS_DEV_API_URL, "models.dev").await
+}
+
+/// 拉取 OpenRouter 的公开模型目录，作为 models.dev 没收录模型时的上下文窗口后备。
+/// 它无需 API Key，并直接提供 `context_length`；输出预算字段不会交给表单补上下文。
+pub async fn fetch_openrouter_models() -> Result<String, String> {
+    fetch_public_catalog(OPENROUTER_MODELS_API_URL, "OpenRouter").await
+}
+
+async fn fetch_public_catalog(url: &str, catalog_name: &str) -> Result<String, String> {
     let client = crate::proxy::http_client::get();
     let mut response = client
-        .get(MODELS_DEV_API_URL)
+        .get(url)
         .header(reqwest::header::ACCEPT_ENCODING, "gzip")
         .timeout(Duration::from_secs(MODELS_DEV_FETCH_TIMEOUT_SECS))
         .send()
         .await
         .map_err(|error| {
             format!(
-                "Request to models.dev failed: {}",
+                "Request to {catalog_name} failed: {}",
                 crate::proxy::error::describe_reqwest_error(error)
             )
         })?;
 
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("models.dev returned HTTP {status}"));
+        return Err(format!("{catalog_name} returned HTTP {status}"));
     }
 
     let encoding = crate::proxy::content_encoding::get_content_encoding(response.headers());
@@ -396,7 +407,7 @@ pub async fn fetch_models_dev() -> Result<String, String> {
     if let Some(len) = response.content_length() {
         if is_models_dev_response_too_large(len as usize) {
             return Err(format!(
-                "models.dev response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
+                "{catalog_name} response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
             ));
         }
     }
@@ -404,26 +415,35 @@ pub async fn fetch_models_dev() -> Result<String, String> {
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|error| {
         format!(
-            "Failed to read models.dev response: {}",
+            "Failed to read {catalog_name} response: {}",
             crate::proxy::error::describe_reqwest_error(error)
         )
     })? {
         if append_models_dev_chunk(&mut buf, &chunk).is_err() {
             return Err(format!(
-                "models.dev response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
+                "{catalog_name} response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
                 buf.len()
             ));
         }
     }
 
-    let body = decode_models_dev_body(encoding.as_deref(), buf)?;
+    let body = decode_catalog_body(encoding.as_deref(), buf, catalog_name)?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// 按响应声明的 content-encoding 解压 models.dev 响应体，解压输出同样受
 /// `MODELS_DEV_MAX_RESPONSE_BYTES` 约束。请求只声明了 gzip，出现不支持的
 /// 编码时直接报错，不能把压缩字节当 JSON 交给前端。
+#[cfg(test)]
 fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u8>, String> {
+    decode_catalog_body(encoding, body, "models.dev")
+}
+
+fn decode_catalog_body(
+    encoding: Option<&str>,
+    body: Vec<u8>,
+    catalog_name: &str,
+) -> Result<Vec<u8>, String> {
     let Some(encoding) = encoding else {
         return Ok(body);
     };
@@ -433,8 +453,10 @@ fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u
         MODELS_DEV_MAX_RESPONSE_BYTES,
     ) {
         Ok(decompressed) => decompressed
-            .ok_or_else(|| format!("Unsupported models.dev content-encoding: {encoding}")),
-        Err(error) => Err(format!("Failed to decompress models.dev response: {error}")),
+            .ok_or_else(|| format!("Unsupported {catalog_name} content-encoding: {encoding}")),
+        Err(error) => Err(format!(
+            "Failed to decompress {catalog_name} response: {error}"
+        )),
     }
 }
 

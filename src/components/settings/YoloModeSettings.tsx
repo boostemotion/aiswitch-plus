@@ -63,9 +63,7 @@ function YoloModeCard({
           ) : (
             <Circle className="size-3.5" />
           )}
-          {pending
-            ? t("enhance.yoloEnabling")
-            : t("enhance.yoloClickToEnable")}
+          {pending ? t("enhance.yoloEnabling") : t("enhance.yoloClickToEnable")}
         </span>
       )}
     </button>

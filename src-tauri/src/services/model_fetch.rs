@@ -7,6 +7,7 @@
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AGENT};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -16,6 +17,36 @@ use std::time::Duration;
 pub struct FetchedModel {
     pub id: String,
     pub owned_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+}
+
+impl FetchedModel {
+    pub(crate) fn new(id: String, owned_by: Option<String>) -> Self {
+        Self {
+            id,
+            owned_by,
+            context_window: None,
+            max_output_tokens: None,
+        }
+    }
+
+    /// 保留模型列表响应里的窗口参数。各家字段名差异很大，但都在这里归一成
+    /// 前端使用的 `contextWindow` / `maxOutputTokens`；认不出时保持为空。
+    pub(crate) fn from_json_fields(
+        id: String,
+        owned_by: Option<String>,
+        fields: &Map<String, Value>,
+    ) -> Self {
+        Self {
+            id,
+            owned_by,
+            context_window: model_context_window(fields),
+            max_output_tokens: model_max_output_tokens(fields),
+        }
+    }
 }
 
 /// 模型列表响应的兼容格式。
@@ -35,12 +66,15 @@ struct ModelsResponse {
 #[derive(Debug, Deserialize)]
 struct ModelEntry {
     id: String,
+    #[serde(default, alias = "ownedBy")]
     owned_by: Option<String>,
     /// new-api 系中转站给每个模型标的接口类型，主类型排第一位，如
     /// `["image-generation", "gemini", "openai"]`。收成 `Value`：形状对不上时
     /// 只当没有这个字段，不连累整个响应解析失败（同 #7593）。
     #[serde(default)]
     supported_endpoint_types: Option<serde_json::Value>,
+    #[serde(flatten)]
+    metadata: Map<String, Value>,
 }
 
 /// new-api 的非对话接口类型：图片、视频、向量、重排。
@@ -68,23 +102,119 @@ fn is_non_chat_model(entry: &ModelEntry) -> bool {
 fn data_models(data: Vec<ModelEntry>, include_non_chat_models: bool) -> Vec<FetchedModel> {
     data.into_iter()
         .filter(|m| include_non_chat_models || !is_non_chat_model(m))
-        .map(|m| FetchedModel {
-            id: m.id,
-            owned_by: m.owned_by,
+        .map(|m| {
+            let ModelEntry {
+                id,
+                owned_by,
+                metadata,
+                ..
+            } = m;
+            FetchedModel::from_json_fields(id, owned_by, &metadata)
         })
         .collect()
 }
 
-/// `models[]` 条目对应的模型 id：`slug` 优先，回退 OpenAI 风格的 `id`；
-/// 非数组、非对象、非字符串或空串一律跳过，绝不报错。
-fn catalog_model_ids(models: Option<serde_json::Value>) -> Vec<String> {
-    let Some(serde_json::Value::Array(entries)) = models else {
+fn model_context_window(fields: &Map<String, Value>) -> Option<u64> {
+    positive_u64_field(
+        fields,
+        &[
+            "context_window",
+            "contextWindow",
+            "context_length",
+            "contextLength",
+            "max_context_window",
+            "maxContextWindow",
+            "max_context_length",
+            "maxContextLength",
+            "max_input_tokens",
+            "maxInputTokens",
+            "input_token_limit",
+            "inputTokenLimit",
+        ],
+    )
+    .or_else(|| positive_u64_nested(fields, &["limit", "limits"], &["context"]))
+    .or_else(|| {
+        positive_u64_nested(
+            fields,
+            &["top_provider", "capabilities", "metadata"],
+            &["context", "context_window", "context_length"],
+        )
+    })
+}
+
+fn model_max_output_tokens(fields: &Map<String, Value>) -> Option<u64> {
+    positive_u64_field(
+        fields,
+        &[
+            "max_output_tokens",
+            "maxOutputTokens",
+            "output_token_limit",
+            "outputTokenLimit",
+            "max_completion_tokens",
+            "maxCompletionTokens",
+            "max_tokens",
+            "maxTokens",
+        ],
+    )
+    .or_else(|| positive_u64_nested(fields, &["limit", "limits"], &["output"]))
+    .or_else(|| {
+        positive_u64_nested(
+            fields,
+            &["top_provider", "capabilities", "metadata"],
+            &[
+                "output",
+                "max_output_tokens",
+                "output_token_limit",
+                "max_completion_tokens",
+            ],
+        )
+    })
+}
+
+fn positive_u64_field(fields: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
+    keys.iter()
+        .find_map(|key| fields.get(*key).and_then(positive_u64))
+}
+
+fn positive_u64_nested(
+    fields: &Map<String, Value>,
+    object_keys: &[&str],
+    value_keys: &[&str],
+) -> Option<u64> {
+    object_keys.iter().find_map(|object_key| {
+        let object = fields.get(*object_key)?.as_object()?;
+        positive_u64_field(object, value_keys)
+    })
+}
+
+fn positive_u64(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| {
+            value.as_f64().and_then(|value| {
+                (value.is_finite() && value.fract() == 0.0 && value <= u64::MAX as f64)
+                    .then_some(value as u64)
+            })
+        })
+        .or_else(|| {
+            value
+                .as_str()
+                .map(str::trim)
+                .and_then(|value| value.parse::<u64>().ok())
+        })
+        .filter(|value| *value > 0)
+}
+
+/// `models[]` 条目：`slug` 优先，回退 OpenAI 风格的 `id`；同时保留条目里
+/// 可识别的上下文和输出上限。非数组、非对象、非字符串或空串一律跳过。
+fn catalog_models(models: Option<Value>) -> Vec<FetchedModel> {
+    let Some(Value::Array(entries)) = models else {
         return Vec::new();
     };
     entries
         .iter()
         .filter_map(|m| {
-            ["slug", "id"]
+            let id = ["slug", "id"]
                 .iter()
                 .find_map(|k| m.get(k)?.as_str().filter(|s| !s.is_empty()))
                 .or_else(|| {
@@ -92,9 +222,16 @@ fn catalog_model_ids(models: Option<serde_json::Value>) -> Vec<String> {
                         .as_str()?
                         .strip_prefix("models/")
                         .filter(|s| !s.is_empty())
-                })
+                })?;
+            let owned_by = ["owned_by", "ownedBy"]
+                .iter()
+                .find_map(|key| m.get(*key)?.as_str().map(str::to_string));
+            Some(FetchedModel::from_json_fields(
+                id.to_string(),
+                owned_by,
+                m.as_object()?,
+            ))
         })
-        .map(str::to_string)
         .collect()
 }
 
@@ -186,10 +323,7 @@ pub async fn fetch_models(
             let mut models: Vec<FetchedModel> = if let Some(data) = resp.data {
                 data_models(data, include_non_chat_models)
             } else {
-                catalog_model_ids(resp.models)
-                    .into_iter()
-                    .map(|id| FetchedModel { id, owned_by: None })
-                    .collect()
+                catalog_models(resp.models)
             };
 
             models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -816,15 +950,74 @@ mod tests {
         assert_eq!(data.len(), 2);
         assert_eq!(data[0].id, "model-a");
         assert_eq!(data[1].id, "model-b");
+        let model = FetchedModel::from_json_fields(data[1].id.clone(), None, &data[1].metadata);
+        assert_eq!(model.context_window, Some(1_000_000));
+        assert_eq!(model.max_output_tokens, Some(32_000));
+    }
+
+    #[test]
+    fn model_fetch_preserves_common_context_and_output_aliases() {
+        let json = r#"{"data":[
+            {
+                "id":"nested",
+                "limit":{"context":"1050000","output":131072},
+                "owned_by":"relay"
+            },
+            {
+                "id":"openrouter-shaped",
+                "context_length":200000,
+                "top_provider":{"context_length":1000000,"max_completion_tokens":64000}
+            },
+            {
+                "id":"gemini-shaped",
+                "inputTokenLimit":922000,
+                "outputTokenLimit":65536.0
+            }
+        ]}"#;
+        let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+        let models: Vec<FetchedModel> = resp
+            .data
+            .unwrap()
+            .into_iter()
+            .map(|model| FetchedModel::from_json_fields(model.id, model.owned_by, &model.metadata))
+            .collect();
+
+        assert_eq!(models[0].context_window, Some(1_050_000));
+        assert_eq!(models[0].max_output_tokens, Some(131_072));
+        assert_eq!(models[1].context_window, Some(200_000));
+        assert_eq!(models[2].context_window, Some(922_000));
+        assert_eq!(models[2].max_output_tokens, Some(65_536));
+    }
+
+    #[test]
+    fn catalog_models_preserves_metadata_from_slug_entries() {
+        let models = catalog_models(Some(serde_json::json!([
+            {
+                "slug":"gpt-6.2-sol",
+                "context_window":"1050000",
+                "max_output_tokens":128000
+            }
+        ])));
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6.2-sol");
+        assert_eq!(models[0].context_window, Some(1_050_000));
+        assert_eq!(models[0].max_output_tokens, Some(128_000));
     }
 
     #[test]
     fn agy_google_model_catalog_keeps_other_protocol_ids() {
-        let models = catalog_model_ids(Some(serde_json::json!([
+        let models = catalog_models(Some(serde_json::json!([
             {"name":"models/gemini-test"}, {"id":"models/custom-id"},
             {"slug":"slug","name":"models/ignored"}, {"name":"Display name"}
         ])));
-        assert_eq!(models, ["gemini-test", "models/custom-id", "slug"]);
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["gemini-test", "models/custom-id", "slug"]
+        );
     }
 
     #[test]
@@ -837,10 +1030,13 @@ mod tests {
             {}
         ]}"#;
         let resp: ModelsResponse = serde_json::from_str(json).unwrap();
-        let ids = catalog_model_ids(resp.models);
+        let models = catalog_models(resp.models);
         assert_eq!(
-            ids,
-            vec!["glm-4.7".to_string(), "openai-shaped".to_string()]
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["glm-4.7", "openai-shaped"]
         );
     }
 
@@ -861,6 +1057,12 @@ mod tests {
         // 无 data 时：非字符串 id 跳过，slug 照常可用
         let resp: ModelsResponse =
             serde_json::from_str(r#"{"models":[{"slug":"glm","id":123}]}"#).unwrap();
-        assert_eq!(catalog_model_ids(resp.models), vec!["glm".to_string()]);
+        assert_eq!(
+            catalog_models(resp.models)
+                .into_iter()
+                .map(|model| model.id)
+                .collect::<Vec<_>>(),
+            vec!["glm".to_string()]
+        );
     }
 }

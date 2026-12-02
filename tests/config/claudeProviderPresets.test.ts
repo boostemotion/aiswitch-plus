@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { providerPresets } from "@/config/claudeProviderPresets";
 import { hasIcon } from "@/icons/extracted";
-import { GPT_CONTEXT_WINDOW_CAP } from "@/lib/modelMetadata";
+import { CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW } from "@/lib/modelMetadata";
 import type { Provider } from "@/types";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 
@@ -42,14 +42,14 @@ describe("Codex Provider Preset", () => {
     expect(codex).toBeDefined();
   });
 
-  // 预设直接钉 Codex 订阅目录的 272K 窗口（与 GPT_CONTEXT_WINDOW_CAP 一致），不暴露表单输入框
+  // 预设直接钉 Codex 订阅目录的 272K 窗口，不暴露表单输入框
   it("should pin the Codex-catalog 272K window without exposing form fields", () => {
     const env = (codex!.settingsConfig as any).env;
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(
-      String(GPT_CONTEXT_WINDOW_CAP),
+      String(CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW),
     );
     expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(
-      String(GPT_CONTEXT_WINDOW_CAP),
+      String(CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW),
     );
     expect(codex!.templateValues).toBeUndefined();
   });

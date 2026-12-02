@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import {
-  GPT_CONTEXT_WINDOW_CAP,
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
   isGptModelId,
   positiveInteger,
 } from "@/lib/modelMetadata";
@@ -26,7 +26,7 @@ export function GptContextWindowHint({
     !modelId ||
     !isGptModelId(modelId) ||
     window === undefined ||
-    window <= GPT_CONTEXT_WINDOW_CAP
+    window <= CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW
   ) {
     return null;
   }
@@ -34,7 +34,7 @@ export function GptContextWindowHint({
     <p className={cn("text-xs leading-relaxed text-warning-text", className)}>
       {t("providerForm.gptContextWindowHint", {
         defaultValue:
-          "中转站的 GPT 多来自 ChatGPT 订阅，窗口只有 272K。窗口写大了不会提前压缩，等上游拒收时这一轮会失败；确认这家支持更大窗口再这样填。",
+          "有些 ChatGPT 订阅中转的窗口或压缩阈值是 272K。真实窗口更大的 API 中转可以照实填写；若上游实际只给 272K，写大会等上游拒收时这一轮失败。",
       })}
     </p>
   );
