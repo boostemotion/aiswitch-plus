@@ -32,6 +32,7 @@ import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { hermesPresetModelSources } from "@/config/presetModelMetadata";
 import { fillHermesModel, metadataFilledAnything } from "./modelMetadataFill";
+import { metadataFromFetchedModel } from "@/lib/modelMetadata";
 
 interface HermesFormFieldsProps {
   baseUrl: string;
@@ -199,6 +200,10 @@ export function HermesFormFields({
     presets: hermesPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
+  const fetchedModelsById = useMemo(
+    () => new Map(fetchedModels.map((model) => [model.id, model])),
+    [fetchedModels],
+  );
   const handleSelectFetchedModel = (index: number, id: string) => {
     commitModels(
       modelsRef.current.map((model, i) =>
@@ -207,17 +212,23 @@ export function HermesFormFields({
     );
     // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
     const rowKey = modelKeysRef.current[index];
-    fillModelMetadata(id, (metadata) => {
-      const at = modelKeysRef.current.indexOf(rowKey);
-      const current = modelsRef.current[at];
-      if (at < 0 || current?.id !== id) return false;
-      const filled = fillHermesModel(current, metadata);
-      if (!metadataFilledAnything(current, filled)) return false;
-      commitModels(
-        modelsRef.current.map((model, i) => (i === at ? filled : model)),
-      );
-      return true;
-    });
+    fillModelMetadata(
+      id,
+      (metadata) => {
+        const at = modelKeysRef.current.indexOf(rowKey);
+        const current = modelsRef.current[at];
+        if (at < 0 || current?.id !== id) return false;
+        const filled = fillHermesModel(current, metadata);
+        if (!metadataFilledAnything(current, filled)) return false;
+        commitModels(
+          modelsRef.current.map((model, i) => (i === at ? filled : model)),
+        );
+        return true;
+      },
+      {
+        reportedMetadata: metadataFromFetchedModel(fetchedModelsById.get(id)),
+      },
+    );
   };
 
   return (

@@ -240,15 +240,31 @@ export function stringList(value: unknown): string[] | undefined {
  * 本地预设和 models.dev；字段缺失时不伪造默认值。
  */
 export function metadataFromFetchedModel(
-  model: Pick<FetchedModel, "contextWindow" | "maxOutputTokens"> | undefined,
+  model:
+    | Pick<
+        FetchedModel,
+        | "contextWindow"
+        | "maxOutputTokens"
+        | "reasoning"
+        | "inputModalities"
+        | "reasoningEfforts"
+      >
+    | undefined,
 ): KnownModelMetadata | undefined {
   if (!model) return undefined;
   const metadata: KnownModelMetadata = {
     contextWindow: positiveInteger(model.contextWindow),
     maxOutputTokens: positiveInteger(model.maxOutputTokens),
+    reasoning:
+      typeof model.reasoning === "boolean" ? model.reasoning : undefined,
+    inputModalities: stringList(model.inputModalities),
+    reasoningEfforts: stringList(model.reasoningEfforts),
   };
   return metadata.contextWindow === undefined &&
-    metadata.maxOutputTokens === undefined
+    metadata.maxOutputTokens === undefined &&
+    metadata.reasoning === undefined &&
+    metadata.inputModalities === undefined &&
+    metadata.reasoningEfforts === undefined
     ? undefined
     : metadata;
 }

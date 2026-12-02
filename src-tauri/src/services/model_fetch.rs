@@ -21,6 +21,12 @@ pub struct FetchedModel {
     pub context_window: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_modalities: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 impl FetchedModel {
@@ -30,11 +36,15 @@ impl FetchedModel {
             owned_by,
             context_window: None,
             max_output_tokens: None,
+            reasoning: None,
+            input_modalities: None,
+            reasoning_efforts: None,
         }
     }
 
-    /// 保留模型列表响应里的窗口参数。各家字段名差异很大，但都在这里归一成
-    /// 前端使用的 `contextWindow` / `maxOutputTokens`；认不出时保持为空。
+    /// 保留模型列表响应里的窗口和能力参数。各家字段名差异很大，但都在这里
+    /// 归一成前端使用的 `contextWindow` / `maxOutputTokens` / `reasoning` /
+    /// `inputModalities` / `reasoningEfforts`；认不出时保持为空。
     pub(crate) fn from_json_fields(
         id: String,
         owned_by: Option<String>,
@@ -45,6 +55,9 @@ impl FetchedModel {
             owned_by,
             context_window: model_context_window(fields),
             max_output_tokens: model_max_output_tokens(fields),
+            reasoning: model_reasoning(fields),
+            input_modalities: model_input_modalities(fields),
+            reasoning_efforts: model_reasoning_efforts(fields),
         }
     }
 }
@@ -169,6 +182,137 @@ fn model_max_output_tokens(fields: &Map<String, Value>) -> Option<u64> {
             ],
         )
     })
+}
+
+fn model_reasoning(fields: &Map<String, Value>) -> Option<bool> {
+    for key in ["reasoning", "supports_reasoning", "supportsReasoning"] {
+        if let Some(value) = fields.get(key).and_then(Value::as_bool) {
+            return Some(value);
+        }
+    }
+    for key in ["supported_parameters", "supportedParameters"] {
+        if fields
+            .get(key)
+            .and_then(string_list)
+            .is_some_and(|values| values.iter().any(|value| value == "reasoning"))
+        {
+            return Some(true);
+        }
+    }
+    for key in ["capabilities", "metadata"] {
+        if let Some(value) = fields
+            .get(key)
+            .and_then(Value::as_object)
+            .and_then(|object| object.get("reasoning"))
+            .and_then(Value::as_bool)
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn model_input_modalities(fields: &Map<String, Value>) -> Option<Vec<String>> {
+    string_list_field(fields, &["input_modalities", "inputModalities"])
+        .or_else(|| nested_string_list(fields, &["modalities"], &["input"]))
+        .or_else(|| {
+            nested_string_list(
+                fields,
+                &["architecture"],
+                &["input_modalities", "inputModalities"],
+            )
+        })
+        .or_else(|| nested_string_list(fields, &["capabilities"], &["input"]))
+}
+
+fn model_reasoning_efforts(fields: &Map<String, Value>) -> Option<Vec<String>> {
+    let direct = effort_list_field(
+        fields,
+        &[
+            "reasoning_levels",
+            "reasoningLevels",
+            "supported_reasoning_levels",
+            "supportedReasoningLevels",
+            "reasoning_efforts",
+            "reasoningEfforts",
+        ],
+    );
+    direct.or_else(|| models_dev_reasoning_efforts(fields))
+}
+
+fn string_list(value: &Value) -> Option<Vec<String>> {
+    let mut values = value
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    values.sort();
+    values.dedup();
+    (!values.is_empty()).then_some(values)
+}
+
+fn effort_list(value: &Value) -> Option<Vec<String>> {
+    let mut values = value
+        .as_array()?
+        .iter()
+        .filter_map(|item| {
+            item.as_str().or_else(|| {
+                item.as_object()
+                    .and_then(|object| object.get("effort"))
+                    .and_then(Value::as_str)
+            })
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    values.sort();
+    values.dedup();
+    (!values.is_empty()).then_some(values)
+}
+
+fn string_list_field(fields: &Map<String, Value>, keys: &[&str]) -> Option<Vec<String>> {
+    keys.iter()
+        .find_map(|key| fields.get(*key).and_then(string_list))
+}
+
+fn effort_list_field(fields: &Map<String, Value>, keys: &[&str]) -> Option<Vec<String>> {
+    keys.iter()
+        .find_map(|key| fields.get(*key).and_then(effort_list))
+}
+
+fn nested_string_list(
+    fields: &Map<String, Value>,
+    object_keys: &[&str],
+    value_keys: &[&str],
+) -> Option<Vec<String>> {
+    object_keys.iter().find_map(|object_key| {
+        fields
+            .get(*object_key)
+            .and_then(Value::as_object)
+            .and_then(|object| string_list_field(object, value_keys))
+    })
+}
+
+fn models_dev_reasoning_efforts(fields: &Map<String, Value>) -> Option<Vec<String>> {
+    let mut values = Vec::new();
+    for option in fields.get("reasoning_options")?.as_array()? {
+        let Some(option) = option.as_object() else {
+            continue;
+        };
+        if option.get("type").and_then(Value::as_str) != Some("effort") {
+            continue;
+        }
+        if let Some(list) = option.get("values").and_then(string_list) {
+            values.extend(list);
+        }
+    }
+    values.sort();
+    values.dedup();
+    (!values.is_empty()).then_some(values)
 }
 
 fn positive_u64_field(fields: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
@@ -987,6 +1131,38 @@ mod tests {
         assert_eq!(models[1].context_window, Some(200_000));
         assert_eq!(models[2].context_window, Some(922_000));
         assert_eq!(models[2].max_output_tokens, Some(65_536));
+    }
+
+    #[test]
+    fn model_fetch_preserves_reported_reasoning_and_modalities() {
+        let json = r#"{"data":[{
+            "id":"auto/deepseek-v4.1-flash",
+            "reasoning":true,
+            "reasoning_levels":["none","low","high","max"],
+            "supported_reasoning_levels":[{"effort":"none"},{"effort":"low"},{"effort":"high"},{"effort":"max"}],
+            "modalities":{"input":["text","image"],"output":["text"]},
+            "supported_parameters":["tools","tool_choice","reasoning"]
+        }]}"#;
+        let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+        let model = data_models(resp.data.unwrap(), false)
+            .into_iter()
+            .next()
+            .unwrap();
+
+        assert_eq!(model.reasoning, Some(true));
+        assert_eq!(
+            model.input_modalities,
+            Some(vec!["image".to_string(), "text".to_string()])
+        );
+        assert_eq!(
+            model.reasoning_efforts,
+            Some(vec![
+                "high".to_string(),
+                "low".to_string(),
+                "max".to_string(),
+                "none".to_string()
+            ])
+        );
     }
 
     #[test]

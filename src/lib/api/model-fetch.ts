@@ -15,6 +15,12 @@ export interface FetchedModel {
   contextWindow?: number;
   /** Provider-reported per-response output ceiling, when available. */
   maxOutputTokens?: number;
+  /** Provider-reported reasoning support, when available. */
+  reasoning?: boolean;
+  /** Provider-reported input modalities, such as ["text", "image"]. */
+  inputModalities?: string[];
+  /** Provider-reported reasoning effort levels, including "none" when accepted. */
+  reasoningEfforts?: string[];
   billing?: { auto_discount?: number };
   /** Marker for the Copilot virtual Auto entry; it is not an upstream model. */
   isCopilotAuto?: boolean;

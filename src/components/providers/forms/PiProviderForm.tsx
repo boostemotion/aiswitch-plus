@@ -88,7 +88,10 @@ import {
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
-import type { KnownModelMetadata } from "@/lib/modelMetadata";
+import {
+  metadataFromFetchedModel,
+  type KnownModelMetadata,
+} from "@/lib/modelMetadata";
 import { piPresetModelSources } from "@/config/presetModelMetadata";
 import {
   metadataFilledAnything,
@@ -1071,10 +1074,21 @@ export function PiProviderForm({
     presets: piPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
+  const fetchedModelsById = useMemo(
+    () => new Map(fetchedModels.map((model) => [model.id, model])),
+    [fetchedModels],
+  );
 
   // 补上模型已知的窗口、输出上限、推理、图片输入和思考档位。补全可能晚到：
   // 读最新的模型行，确认这一行仍是这个模型再补。
-  const fillModelMetadataFor = (key: string, id: string, silent?: boolean) => {
+  const fillModelMetadataFor = (
+    key: string,
+    id: string,
+    options?: {
+      silent?: boolean;
+      reportedMetadata?: KnownModelMetadata;
+    },
+  ) => {
     const row = modelsRef.current.find((model) => model.key === key);
     // 模型单独指向别的地址时，按它实际请求的地址查参数。
     const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
@@ -1096,13 +1110,19 @@ export function PiProviderForm({
           ),
         );
       },
-      { baseUrl: rowBaseUrl, silent },
+      {
+        baseUrl: rowBaseUrl,
+        silent: options?.silent,
+        reportedMetadata: options?.reportedMetadata,
+      },
     );
   };
 
   const selectFetchedModelId = (key: string, id: string) => {
     changeModelId(key, id);
-    fillModelMetadataFor(key, id);
+    fillModelMetadataFor(key, id, {
+      reportedMetadata: metadataFromFetchedModel(fetchedModelsById.get(id)),
+    });
   };
 
   // 弹窗里勾选：去掉取消勾选的模型，追加新勾选的模型（已有同 ID 的行不重复加）。
@@ -1136,7 +1156,14 @@ export function PiProviderForm({
       );
     }
     // 弹窗里已经显示过这些参数，补完不再提示。
-    for (const model of added) fillModelMetadataFor(model.key, model.id, true);
+    for (const model of added) {
+      fillModelMetadataFor(model.key, model.id, {
+        silent: true,
+        reportedMetadata: metadataFromFetchedModel(
+          fetchedModelsById.get(model.id),
+        ),
+      });
+    }
   };
 
   const updateThinkingLevelMap = (

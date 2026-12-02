@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useMemo } from "react";
 import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
@@ -28,6 +28,7 @@ import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { openclawPresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenClawModel, metadataFilledAnything } from "./modelMetadataFill";
+import { metadataFromFetchedModel } from "@/lib/modelMetadata";
 
 interface OpenClawFormFieldsProps {
   // Base URL
@@ -185,6 +186,10 @@ export function OpenClawFormFields({
     presets: openclawPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
+  const fetchedModelsById = useMemo(
+    () => new Map(fetchedModels.map((model) => [model.id, model])),
+    [fetchedModels],
+  );
   const handleSelectFetchedModel = (index: number, id: string) => {
     commitModels(
       modelsRef.current.map((model, i) =>
@@ -193,17 +198,23 @@ export function OpenClawFormFields({
     );
     // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
     const rowKey = modelKeysRef.current[index];
-    fillModelMetadata(id, (metadata) => {
-      const at = modelKeysRef.current.indexOf(rowKey);
-      const current = modelsRef.current[at];
-      if (at < 0 || current?.id !== id) return false;
-      const filled = fillOpenClawModel(current, metadata);
-      if (!metadataFilledAnything(current, filled)) return false;
-      commitModels(
-        modelsRef.current.map((model, i) => (i === at ? filled : model)),
-      );
-      return true;
-    });
+    fillModelMetadata(
+      id,
+      (metadata) => {
+        const at = modelKeysRef.current.indexOf(rowKey);
+        const current = modelsRef.current[at];
+        if (at < 0 || current?.id !== id) return false;
+        const filled = fillOpenClawModel(current, metadata);
+        if (!metadataFilledAnything(current, filled)) return false;
+        commitModels(
+          modelsRef.current.map((model, i) => (i === at ? filled : model)),
+        );
+        return true;
+      },
+      {
+        reportedMetadata: metadataFromFetchedModel(fetchedModelsById.get(id)),
+      },
+    );
   };
 
   // Update model cost

@@ -72,7 +72,12 @@ describe("PiProviderForm model fetching", () => {
           requestBody = (await request.json()) as Record<string, unknown>;
           return HttpResponse.json([
             { id: "remote-model-a", ownedBy: "remote" },
-            { id: "remote-model-b", ownedBy: "remote" },
+            {
+              id: "remote-model-b",
+              ownedBy: "remote",
+              contextWindow: 640000,
+              maxOutputTokens: 48000,
+            },
           ]);
         },
       ),
@@ -140,7 +145,8 @@ describe("PiProviderForm model fetching", () => {
       "remote-model-b",
     );
     expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(777);
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
+    // 供应商 /models 实报值用于空白字段；用户已经填写的输出上限保持 777。
+    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(640000);
   });
 
   it("ignores a stale model-list response after the request config changes", async () => {
@@ -724,6 +730,68 @@ describe("PiProviderForm model fetching", () => {
       expect(ompNode(configEditor).models[0]).not.toHaveProperty(
         "thinkingLevelMap",
       );
+    });
+
+    it("prefers provider-reported context and output limits over models.dev", async () => {
+      const user = userEvent.setup();
+      const id = "auto/deepseek-v4.1-flash";
+      server.use(
+        http.post(`${TAURI_ENDPOINT}/fetch_models_for_config`, () =>
+          HttpResponse.json([
+            {
+              id,
+              ownedBy: "tokey",
+              contextWindow: 1_000_000,
+              maxOutputTokens: 393_216,
+              reasoning: true,
+              inputModalities: ["text", "image"],
+              reasoningEfforts: ["none", "low", "high", "max"],
+            },
+          ]),
+        ),
+        http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
+          HttpResponse.json(
+            JSON.stringify({
+              example: {
+                api: "https://api.example.com/v1",
+                models: {
+                  "deepseek-v4.1-flash": {
+                    reasoning: true,
+                    limit: { context: 1_048_576, output: 1_048_576 },
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const configEditor = await fillCustomProvider(user, "pi");
+
+      await pickModels(user, [id]);
+
+      await waitFor(() =>
+        expect(JSON.parse(configEditor.value).models[0]).toMatchObject({
+          id,
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1_000_000,
+          maxTokens: 393_216,
+          thinkingLevelMap: {
+            off: "none",
+            minimal: null,
+            low: "low",
+            medium: null,
+            high: "high",
+            xhigh: null,
+            max: "max",
+          },
+        }),
+      );
+      await user.click(
+        screen.getByRole("button", { name: "展开或收起模型详情" }),
+      );
+      expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
+      expect(screen.getByLabelText("pi.form.imageInput")).toBeChecked();
     });
   });
 });
