@@ -210,7 +210,9 @@
       "agyBindingMissing": "Das mit dieser Karte verknüpfte Antigravity-Konto fehlt auf diesem Computer. Füge es unter „Konten“ hinzu oder verwende für diesen Start die aktuelle agy-Anmeldung.",
       "agyUseCurrentLogin": "Aktuelle agy-Anmeldung für diesen Start verwenden",
       "agySwitchBody": "Vor dem Öffnen wechselt die Anmeldung von agy zu {{account}}; danach gestartete agy-Sitzungen verwenden dieses Konto.",
-      "isolationBodyCopilot": "copilot startet in diesem Terminal mit --model auf das erste Modell von „{{name}}“, nur für diese Sitzung. Endpunkt und Schlüssel stammen aus der providers.json von Copilot, daher können andere Terminals es ebenfalls mit /model auswählen."
+      "isolationBodyCopilot": "copilot startet in diesem Terminal mit --model auf das erste Modell von „{{name}}“, nur für diese Sitzung. Endpunkt und Schlüssel stammen aus der providers.json von Copilot, daher können andere Terminals es ebenfalls mit /model auswählen.",
+      "isolationBodyAgy": "The key and endpoint of \"{{name}}\" go only to agy in this terminal and are never written to a file; running agy directly in another terminal still uses your Google sign-in.",
+      "agySwitchRunning": "agy is running: open agy sessions keep the previous account and may write it back. Quit them first if you can."
     },
     "name": "Name",
     "namePlaceholder": "z. B. Claude Official",
@@ -263,7 +265,10 @@
         "modelIssue": "Modell {{model}}: {{reason}}",
         "caCertPath": "CA-Zertifikat (optional)",
         "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an.",
-        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen."
+        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen.",
+        "envFile": "Launcher environment variables",
+        "envFileHint": "When agy is started from the card's \"Open Terminal\", AIswitch+ passes the API key and endpoint to that one agy process only and never writes them to a file. Other environment variables are not applied.",
+        "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel."
       },
       "gemini": {
         "model": "Modell",
@@ -1206,7 +1211,8 @@
       "data": "Daten",
       "about": "Über",
       "enhance": "Enhancements",
-      "rtk": "RTK"
+      "rtk": "RTK",
+      "pluginStorage": "Plugin-Verzeichnis verschieben"
     },
     "appConfig": {
       "configDir": "Konfigurationsverzeichnis"
@@ -2411,7 +2417,10 @@
     "inactiveFieldCopied": "Kopiert",
     "upstreamFormatCopilotRouteHint": "Jeder Modus erfordert Routing, das die Zugangsdaten des Copilot-Kontos einfügt. Ein ausdrücklich gewähltes Protokoll schlägt bei Modellen fehl, die es nicht unterstützen.",
     "maxOutputTokensWarning": "Überschreiten Sie nicht das tatsächliche Ausgabelimit des Modells oder Gateways, sonst geben Anfragen 400 zurück.",
-    "routeOnlySettingsHint": "Die Einstellungen unten gelten nur im Routing- und im Aggregationsmodus."
+    "routeOnlySettingsHint": "Die Einstellungen unten gelten nur im Routing- und im Aggregationsmodus.",
+    "officialSpeedTiersLabel": "Keep official Fast tier",
+    "officialSpeedTiersHint": "Keeps the official Fast speed tier on GPT models in the model list, so choosing Fast in Codex sends service_tier=priority. Only relays that forward to official ChatGPT accounts (such as CPA) accept it, and it uses quota faster; other upstreams may reject it or bill it at a higher price. Once on, a Fast choice you made under the official card takes effect on this provider right away. Not used in aggregation mode. Restart Codex after changing it.",
+    "officialSpeedTiersNoList": "This card has no model list: the Fast tier is only added to GPT models in the model list, so it can't be turned on yet. Add GPT models to the list above to turn it on."
   },
   "geminiConfig": {
     "envFile": "Umgebungsvariablen (.env)",
@@ -4558,8 +4567,7 @@
       "stack": "Aggregation"
     },
     "needsAttention": "Erfordert Aufmerksamkeit",
-    "back": "Zurück",
-    "plugins": "Plugins"
+    "back": "Zurück"
   },
   "appsPage": {
     "showInSidebar": "{{name}} in der Seitenleiste anzeigen",
@@ -5237,7 +5245,9 @@
       "manageRepos": "Repositories verwalten",
       "allInstalled": "Alle Skills in diesen Repositories sind installiert",
       "showAll": "Alle anzeigen",
-      "onlyUninstalled": "Nur nicht installierte"
+      "onlyUninstalled": "Nur nicht installierte",
+      "sourceAria": "Discover source",
+      "sourceRepos": "Repos · {{count}}"
     },
     "repos": {
       "buttonSome": "Quelle: {{count}} von {{total}}",
@@ -5248,7 +5258,8 @@
       "manage": "Repositories hinzufügen oder verwalten",
       "openAria": "{{repo}} im Browser öffnen",
       "removeAria": "Repository {{repo}} entfernen",
-      "readFailed": "Lesen fehlgeschlagen"
+      "readFailed": "Lesen fehlgeschlagen",
+      "buttonAll": "Repos: all"
     },
     "import": {
       "title": "Skills von diesem Computer importieren",
@@ -5281,91 +5292,6 @@
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
     "headerUpdatesClear": "Show all Skills"
-  },
-  "pluginsPage": {
-    "title": "Plugins",
-    "helpTitle": "Plugins",
-    "help": "Plugins für Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi und Antigravity CLI installieren, aktivieren und entfernen. CC Switch führt die jeweilige CLI der App aus, das Ergebnis ist also dasselbe wie beim Plugin-Befehl im Terminal. Bei Pi sind Plugins Pi-Pakete, und der Katalog stammt von npm.",
-    "appAria": "App",
-    "viewAria": "Plugin-Ansichten",
-    "viewInstalled": "Installiert",
-    "viewInstalledCount": "Installiert · {{count}}",
-    "viewDiscover": "Entdecken",
-    "viewDiscoverCount": "Entdecken · {{count}}",
-    "viewMarketplaces": "Marketplaces",
-    "searchPlaceholder": "Plugins durchsuchen",
-    "searchAria": "Plugins durchsuchen",
-    "count": "{{count}} Plugins",
-    "countFiltered": "{{shown}} von {{count}}",
-    "noMatches": "Keine Plugins passen zu „{{query}}“",
-    "loading": "Plugins von {{app}} werden gelesen …",
-    "loadFailed": "Plugins von {{app}} konnten nicht gelesen werden",
-    "catalogLoadFailed": "Der Marketplace-Katalog konnte nicht gelesen werden",
-    "loadingCatalog": "Marketplace-Katalog von {{app}} wird gelesen …",
-    "refreshing": "Wird aktualisiert …",
-    "marketsLoadFailed": "Marketplaces konnten nicht gelesen werden",
-    "cliMissingTitle": "{{app}} ist nicht installiert",
-    "cliMissingBody": "Plugins werden über die CLI von {{app}} verwaltet. Installieren Sie sie auf der Apps-Seite und kehren Sie dann hierher zurück.",
-    "emptyInstalledTitle": "Keine Plugins installiert",
-    "emptyInstalledBody": "Durchsuchen Sie die Marketplaces, um {{app}} Skills, Befehle, Agents und MCP-Server hinzuzufügen.",
-    "browse": "Plugins durchsuchen",
-    "emptyDiscoverTitle": "Nichts Neues zu installieren",
-    "emptyDiscoverBody": "Alle Plugins aus Ihren Marketplaces sind installiert. Fügen Sie einen Marketplace hinzu, um mehr zu sehen.",
-    "emptyCatalogBody": "Alle Plugins im Katalog sind installiert.",
-    "emptyMarketsTitle": "Keine Marketplaces hinzugefügt",
-    "emptyMarketsBody": "{{app}} zeigt weiterhin den integrierten Katalog. Fügen Sie ein GitHub-Repository oder eine Git-URL hinzu, um weitere Plugins aufzulisten.",
-    "builtIn": "Integriert",
-    "builtInPlugin": "Wird mit der App ausgeliefert. Sie können es ein- oder ausschalten, aber nicht deinstallieren.",
-    "scope": "Bereich {{scope}}",
-    "scopeReadOnly": "Im Bereich {{scope}} installiert. Verwalten Sie es mit der CLI aus diesem Projekt heraus.",
-    "enableAria": "{{name}} aktivieren",
-    "moreActions": "Weitere Aktionen für {{name}}",
-    "working": "Wird ausgeführt …",
-    "install": "Installieren",
-    "installing": "Wird installiert …",
-    "notInstallable": "Nicht verfügbar",
-    "update": "Aktualisieren",
-    "uninstall": "Deinstallieren",
-    "restartNote": "Änderungen gelten für neue {{app}}-Sitzungen.",
-    "restartNoteGateway": "Änderungen gelten nach einem Neustart des {{app}}-Gateways.",
-    "refreshMarketplaces": "Marketplaces aktualisieren",
-    "refreshCatalog": "Katalog aktualisieren",
-    "addMarketplace": "Marketplace hinzufügen",
-    "addMarketplaceTitle": "Marketplace für {{app}} hinzufügen",
-    "addMarketplaceBody": "Ein GitHub-owner/repo, eine Git-URL oder ein lokaler Ordner (Schrägstriche verwenden, keine Leerzeichen).",
-    "addMarketplaceWaiting": "Das Marketplace-Repository wird heruntergeladen. Große Repositorys können einige Minuten dauern (höchstens 5). Sie können dieses Fenster schließen; Sie werden benachrichtigt, sobald es fertig ist.",
-    "sourceLabel": "Quelle",
-    "removeMarketplace": "Entfernen",
-    "confirmUninstallTitle": "{{name}} deinstallieren?",
-    "confirmUninstallBody": "Entfernt das Plugin und seine zwischengespeicherten Dateien aus {{app}}. Sie können es unter „Entdecken“ erneut installieren.",
-    "confirmUninstallClaudeBody": "Deinstalliert das Plugin aus {{app}} und behält sein Datenverzeichnis. Ist dies die letzte Installation, werden gespeicherte Optionen und Anmeldedaten gelöscht und bei einer Neuinstallation nicht wiederhergestellt.",
-    "confirmInstallTitle": "{{name}} installieren?",
-    "confirmInstallBody": "Plugins laufen mit Ihren Berechtigungen: {{app}} lädt ihre Skills, Hooks und MCP-Server und gewährt die deklarierten Fähigkeiten. Installieren Sie nur Plugins aus vertrauenswürdigen Quellen.",
-    "confirmRemoveMarketTitle": "Marketplace {{name}} entfernen?",
-    "confirmRemoveMarketBody": "{{app}} listet keine Plugins aus diesem Marketplace mehr auf und deinstalliert möglicherweise die daraus installierten Plugins. Sie können ihn später erneut hinzufügen.",
-    "toast": {
-      "installed": "{{name}} installiert",
-      "installedNeedsConfig": "Deaktiviert installiert. Führen Sie in {{app}} /plugin aus, um die MCP-Server zu konfigurieren und es zu aktivieren.",
-      "installFailed": "{{name}} konnte nicht installiert werden",
-      "installNeedsTerminal": "Dieses Plugin führt bei der Installation einen vom Marketplace deklarierten Befehl auf Ihrem Rechner aus, und CC Switch bestätigt das nicht für Sie. Führen Sie {{command}} in einem Terminal aus, bestätigen Sie dort und aktualisieren Sie dann hier.",
-      "authRequired": "{{app}} erfordert zuerst eine Anmeldung. Führen Sie {{command}} in einem Terminal aus und versuchen Sie es dann erneut.",
-      "pluginInUse": "Dieses Plugin wird derzeit von einem anderen {{app}}- / {{cli}}-Prozess verwendet (z. B. einer laufenden Sitzung, dem Hub oder einem Hintergrunddienst). Schließen Sie ihn und versuchen Sie es erneut.",
-      "uninstalled": "{{name}} deinstalliert",
-      "uninstallFailed": "{{name}} konnte nicht deinstalliert werden",
-      "enabled": "{{name}} aktiviert",
-      "disabled": "{{name}} deaktiviert",
-      "toggleFailed": "{{name}} konnte nicht geändert werden",
-      "updated": "{{name}} aktualisiert",
-      "upToDate": "{{name}} ist bereits auf dem neuesten Stand",
-      "updateFailed": "{{name}} konnte nicht aktualisiert werden",
-      "updateNeedsReinstall": "Dieses Plugin liegt in einem Ordner älterer Antigravity-Versionen, daher kann CC Switch es nicht aktualisieren. Deinstallieren Sie es und installieren Sie es unter „Entdecken“ erneut, um die neueste Version zu erhalten.",
-      "refreshed": "Marketplaces aktualisiert",
-      "refreshFailed": "Marketplaces konnten nicht aktualisiert werden",
-      "marketAdded": "Marketplace {{source}} hinzugefügt",
-      "marketAddFailed": "Der Marketplace konnte nicht hinzugefügt werden",
-      "marketRemoved": "Marketplace {{name}} entfernt",
-      "marketRemoveFailed": "{{name}} konnte nicht entfernt werden"
-    }
   },
   "newLayoutNotice": {
     "title": "CC Switch hat ein neues Aussehen",
@@ -5578,9 +5504,7 @@
       "connectionManaged": "Verbindung und Anmeldung werden in der Kontoverwaltung verwaltet; bearbeiten Sie hier nur die Modelle. „Modelle abrufen“ liest die offiziellen Modelle, die diesem Konto derzeit zur Verfügung stehen.",
       "primaryShort": "Eigene Anmeldung von Kimi Code",
       "empty": "Noch keine Kimi-Konten. Das in Kimi Code angemeldete Konto erscheint hier automatisch.",
-      "help": "Fügen Sie mehrere Kimi-Coding-Plan-Konten hinzu; jedes erhält in Kimi Code einen eigenen Anbieter samt Modellen. „Dieses Konto verwenden“ stellt das Standardmodell von Kimi Code auf dieses Konto um, und neue Sitzungen nutzen es ab dann. Das Konto, mit dem Kimi Code selbst angemeldet ist, erscheint hier automatisch und wird immer für Websuche und Abruf verwendet; es hier zu entfernen blendet es nur aus der Liste aus und meldet Kimi Code nie ab.",
-      "useAccount": "Use this account",
-      "current": "In use by Kimi"
+      "help": "Fügen Sie mehrere Kimi-Coding-Plan-Konten hinzu; jedes erhält in Kimi Code einen eigenen Anbieter samt Modellen. „Dieses Konto verwenden“ stellt das Standardmodell von Kimi Code auf dieses Konto um, und neue Sitzungen nutzen es ab dann. Das Konto, mit dem Kimi Code selbst angemeldet ist, erscheint hier automatisch und wird immer für Websuche und Abruf verwendet; es hier zu entfernen blendet es nur aus der Liste aus und meldet Kimi Code nie ab."
     },
     "modelSelectionHint": "Verwenden Sie die Wechsel-Schaltfläche auf einer Anbieterkarte, um sie auszuwählen. Ein anderes Modell wählen Sie mit /model in Kimi Code.",
     "contextSize": "Kontextgröße",
@@ -5604,8 +5528,7 @@
     "error": {
       "defaultModelInUse": "Kimi Code verwendet ein Modell dieses Anbieters. Wechseln Sie zuerst in Kimi Code mit /model zu einem anderen Modell.",
       "secondaryModelInUse": "Das Subagent-Modell von Kimi Code verwendet ein Modell dieses Anbieters. Ändern Sie es zuerst in Kimi Code mit /secondary-model."
-    },
-    "deleteSessionHint": "Delete this session in Kimi Code to update its index and history together."
+    }
   },
   "omp": {
     "empty": {
@@ -5825,44 +5748,6 @@
     "eventsParsed": "已解析 {{count}} 条事件",
     "readError": "读取会话文件失败 {{count}} 次（{{error}}）。"
   },
-  "plugins": {
-    "title": "插件市场",
-    "loadFailed": "加载插件数据失败",
-    "marketplaces": "插件市场源",
-    "addMarketplace": "添加",
-    "addMarketplacePlaceholder": "GitHub 仓库，如 obra/superpowers-marketplace",
-    "marketplaceAdded": "插件市场已添加",
-    "addFailed": "添加插件市场失败",
-    "marketplaceRemoved": "插件市场已移除",
-    "removeFailed": "移除插件市场失败",
-    "updateMarketplaces": "更新市场",
-    "marketplacesUpdated": "插件市场已更新",
-    "updateFailed": "更新插件市场失败",
-    "noMarketplaces": "还没有配置插件市场",
-    "removeMarketplace": "移除市场",
-    "removeMarketplaceConfirmTitle": "移除插件市场",
-    "removeMarketplaceConfirmMessage": "将移除市场「{{name}}」，其下的插件可能一并失效。此操作不可恢复。",
-    "installed": "已安装插件",
-    "noneInstalled": "尚未安装插件",
-    "toggleEnabled": "启用/停用插件",
-    "uninstall": "卸载",
-    "uninstallConfirmTitle": "卸载插件",
-    "uninstallConfirmMessage": "将卸载插件「{{name}}」。此操作不可恢复。",
-    "install": "安装",
-    "emptyMarketplace": "请输入市场源地址",
-    "installSuccess": "插件安装成功",
-    "uninstallSuccess": "插件已卸载",
-    "statusChanged": "插件状态已更新",
-    "storage": "插件存储位置",
-    "managed": "已迁移",
-    "migrate": "迁移",
-    "remigrate": "改迁",
-    "migrateConfirm": "将把 {{app}} 的插件目录迁移到：\n{{target}}\n\n原路径会保留为 Junction 链接。继续？",
-    "migrateDone": "插件存储已迁移",
-    "migrateFailed": "插件存储迁移失败",
-    "alreadyInstalled": "已安装",
-    "codexToggleUnsupported": "Codex does not support changing plugin status from this page."
-  },
   "codexSessionVisibilityRepair": {
     "message": "将本机 Codex 会话重新关联到当前登录方式使用的供应商，以恢复历史列表可见性。\n\n会在改动前自动备份 JSONL 与本地索引库；不会修改登录信息、会话正文或 session_index.jsonl。跨供应商继续旧会话仍可能因 encrypted_content 无法解密而失败。",
     "title": "恢复 Codex 会话历史",
@@ -5907,5 +5792,18 @@
     "empty": "No installation or update records",
     "success": "Success",
     "failure": "Failed"
+  },
+  "pluginStorage": {
+    "title": "Plugin-Verzeichnis verschieben",
+    "helpTitle": "Plugin-Verzeichnis verschieben",
+    "help": "Nur die plugins-Verzeichnisse von Claude Code und Codex werden verschoben. Der ursprüngliche Pfad bleibt als Junction erhalten; die offiziellen CLIs verwalten die Plugins weiterhin.",
+    "loading": "Verzeichnis wird gelesen…",
+    "migrationComplete": "Plugin-Speicher verschoben",
+    "migrationFailed": "Plugin-Speicher konnte nicht verschoben werden",
+    "migrate": "Verschieben",
+    "remigrate": "Erneut verschieben",
+    "confirmTitle": "Plugin-Verzeichnis verschieben",
+    "confirmMessage": "{{app}}-Plugin-Speicher verschieben nach:\n{{path}}\n\nDer ursprüngliche Pfad bleibt als Junction erhalten. Beenden Sie zuerst die App.",
+    "confirmAction": "Verschieben starten"
   }
 }

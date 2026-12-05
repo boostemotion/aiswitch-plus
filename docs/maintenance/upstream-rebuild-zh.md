@@ -11,6 +11,10 @@
 
 新版直接继承官方新版界面、侧栏、导航、账号流程、Stack、会话阅读器和协议实现。旧维护清单里的“保留经典界面”“保留顶部应用切换”“保留旧账号中心布局”等约束，在这条新开发线上由本决策取代。新版不合并旧分支的整个 App、设置页、供应商服务或数据库结构。
 
+## 2026-12-05 移除插件市场
+
+AIswitch+ 的独立「插件」页、设置页插件市场面板、前端查询与安装/卸载/启停操作、Rust `plugin_manager` 和命令行插件市场命令均已删除。官方 Codex CLI 自带的文档、PDF、表格、演示文稿和模板插件目录保持不动；Claude 未安装插件，其旧市场目录缓存已清理。应用增强只保留 Claude Code / Codex `plugins` 目录迁移和 Junction 兼容入口。
+
 ## 2026-12-02 跟进 4.0.47
 
 合并官方 `v4.0.44` 至 `v4.0.47` 以及发布后的主线提交至 `62c1fce7f`，共 160 个提交。上游这一轮加入 Claude Desktop、ZCode、Antigravity 账号与路由重构、Antigravity 聚合与故障转移、全局代理注入、Codex Fast/Lite、WebDAV/S3 加密、用量热力图详情、Antigravity 图片输入和 CodeBuddy IDE 用量。
@@ -29,7 +33,7 @@
 
 合并官方 `v4.0.27` 至 `v4.0.40` 以及主线后续提交 `3b8e5f3f`。这一轮引入统一插件管理器、Antigravity CLI 插件、隐私过滤、Grok 官方账号卡、缓存命中率统计、SQLite/WAL 与代理热路径优化、会话内容搜索和会话用量扫描优化，并继续完善 DeepSeek Harness、Kimi Code、Oh My Pi、Claude Code 和 Codex 的兼容性。
 
-冲突处理以少维护为原则：插件市场、安装、卸载、启停和 Antigravity 支持使用上游 `plugin_manager`；AIswitch+ 只保留 Claude/Codex 插件目录 Junction 迁移。目录迁移、历史导入导出、废纸篓、YOLO、完成通知、RTK、工具生命周期日志和品牌身份继续作为独立模块保留。上游自动更新框架已合并，但由于本仓库尚未发布签名的 Tauri updater 清单，产品更新入口仍只打开 AIswitch+ 发布页，避免误装官方 CC Switch。
+冲突处理以少维护为原则。2026-12-05 起，插件市场、插件安装、卸载、启停及多应用 `plugin_manager` 已整体移除；AIswitch+ 只保留 Claude Code/Codex 插件目录 Junction 迁移，插件仍由各自官方 CLI 管理。目录迁移、历史导入导出、废纸篓、YOLO、完成通知、RTK、工具生命周期日志和品牌身份继续作为独立模块保留。上游自动更新框架已合并，但由于本仓库尚未发布签名的 Tauri updater 清单，产品更新入口仍只打开 AIswitch+ 发布页，避免误装官方 CC Switch。
 
 本轮前端 `pnpm typecheck` 与 Rust `cargo check --lib --locked` 通过。Cargo 锁文件按合并后的依赖重新解析，新增 `secret-service`、通知和 Windows 依赖；后续仍需运行完整前端/Rust 测试、Windows Release 打包和真实迁移/升级验收。
 
@@ -55,7 +59,7 @@ Windows x64 NSIS/MSI 已重新构建成功，产品与文件版本均为 `4.0.26
 
 合并官方 `v4.0.25`、`v4.0.26` 及其后续主线，共 67 个提交、252 个文件。上游新增账号套餐显示、MCP 连通性检查、Codex 官方额度保护、自动汇率、DeepSeek Harness 主目录设置、Kimi Code 会话删除和多项会话/代理性能修复。
 
-合并时保留 AIswitch+ 品牌和应用标识、目录迁移及 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件管理、RTK、工具生命周期日志和 Windows OMP 更新路径修复。`omp_home_dir` 与上游新增的 `dsh_config_dir` 同时保留；会话删除继续进入产品废纸篓。版本提醒基线更新到 `4.0.26`。
+合并时保留 AIswitch+ 品牌和应用标识、目录迁移及 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件目录迁移、RTK、工具生命周期日志和 Windows OMP 更新路径修复。`omp_home_dir` 与上游新增的 `dsh_config_dir` 同时保留；会话删除继续进入产品废纸篓。版本提醒基线更新到 `4.0.26`。
 
 ## 特性如何接入
 
@@ -70,7 +74,7 @@ Windows x64 NSIS/MSI 已重新构建成功，产品与文件版本均为 `4.0.26
 | Codex 历史导出、预览、选择导入、可见性修复 | 设置 → 应用增强；会话页批量选择后可导出所选 Codex 会话；导入成功后主动刷新会话查询 |
 | 官方新版压缩会话兼容 | 导出读取普通 JSONL 和 JSONL.ZST，ZIP 内统一为兼容 v1 的 JSONL；与普通形态并存时优先普通形态 |
 | 会话废纸篓 | 官方会话页页头入口，支持恢复和二次确认后永久删除；恢复路径重新解析现有祖先，防止变更后的 Junction 指向根目录外 |
-| 插件市场和插件存储迁移 | 设置 → 应用增强；保留各 CLI 原生插件命令和迁移边界 |
+| Claude/Codex 插件目录迁移 | 设置 → 应用增强；只迁移 `plugins` 目录并保留 Junction，不提供独立插件市场 |
 | 工具安装/更新诊断 | 设置 → 应用增强；记录真实子进程结果，最多保留 100 条日志 |
 | 只检查版本并打开发布页 | 前后端均禁用应用内下载安装；检查 AIswitch+ 自己的发布源，避免把官方安装包当作本产品更新 |
 

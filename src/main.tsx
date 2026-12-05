@@ -93,7 +93,25 @@ try {
   reportFrontendError("config_load_error_listener", e);
 }
 
+function purgeRemovedPluginMarketCache() {
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith("cc-switch-cache:plugins:")) {
+        localStorage.removeItem(key);
+      }
+    }
+    if (localStorage.getItem("cc-switch-last-view") === "plugins") {
+      localStorage.removeItem("cc-switch-last-view");
+    }
+  } catch {
+    // localStorage 不可用时没有可清理的页面缓存。
+  }
+}
+
 async function bootstrap() {
+  purgeRemovedPluginMarketCache();
+
   // 界面密度和缩放要在任何界面渲染之前用上（含下面的数据库升级界面），首屏不会先按紧凑尺寸画一遍
   initializeInterfacePrefs();
 

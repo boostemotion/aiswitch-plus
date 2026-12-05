@@ -208,7 +208,9 @@
       "skipPermissions": "권한 확인 건너뛰기",
       "extraArgs": "추가 인수(선택 사항)",
       "extraArgsPlaceholder": "예: --debug --append-system-prompt \"간결하게 답변하세요\"",
-      "extraArgsHint": "실행 명령 뒤에 추가되며, 이번에 여는 터미널에만 적용됩니다. 인수는 공백으로 구분하고, 공백이 포함된 값은 따옴표로 묶으세요."
+      "extraArgsHint": "실행 명령 뒤에 추가되며, 이번에 여는 터미널에만 적용됩니다. 인수는 공백으로 구분하고, 공백이 포함된 값은 따옴표로 묶으세요.",
+      "isolationBodyAgy": "The key and endpoint of \"{{name}}\" go only to agy in this terminal and are never written to a file; running agy directly in another terminal still uses your Google sign-in.",
+      "agySwitchRunning": "agy is running: open agy sessions keep the previous account and may write it back. Quit them first if you can."
     },
     "name": "이름",
     "namePlaceholder": "예: Claude 공식",
@@ -261,7 +263,10 @@
         "modelIssue": "모델 {{model}}: {{reason}}",
         "caCertPath": "CA 인증서(선택)",
         "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요.",
-        "caCertDirectOnly": "설정하면 이 카드는 직접 연결만 가능하며 라우트로 쓰거나 통합에 넣을 수 없습니다."
+        "caCertDirectOnly": "설정하면 이 카드는 직접 연결만 가능하며 라우트로 쓰거나 통합에 넣을 수 없습니다.",
+        "envFile": "Launcher environment variables",
+        "envFileHint": "When agy is started from the card's \"Open Terminal\", AIswitch+ passes the API key and endpoint to that one agy process only and never writes them to a file. Other environment variables are not applied.",
+        "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel."
       },
       "gemini": {
         "model": "모델",
@@ -1206,7 +1211,8 @@
       "data": "데이터",
       "about": "정보",
       "enhance": "Enhancements",
-      "rtk": "RTK"
+      "rtk": "RTK",
+      "pluginStorage": "플러그인 디렉터리 마이그레이션"
     },
     "appConfig": {
       "configDir": "설정 디렉터리"
@@ -2411,7 +2417,10 @@
     "inactiveFieldCopied": "복사됨",
     "upstreamFormatCopilotRouteHint": "모든 모드에서 라우팅을 켜야 하며, 라우팅이 요청에 Copilot 계정 자격 증명을 추가합니다. 모델이 수동으로 선택한 프로토콜을 지원하지 않으면 오류가 발생합니다.",
     "maxOutputTokensWarning": "모델이나 게이트웨이가 실제로 지원하는 출력 한도를 초과하지 않도록 입력하세요. 초과하면 400 오류가 발생합니다.",
-    "routeOnlySettingsHint": "아래 설정은 라우팅 및 통합 모드에서만 적용됩니다."
+    "routeOnlySettingsHint": "아래 설정은 라우팅 및 통합 모드에서만 적용됩니다.",
+    "officialSpeedTiersLabel": "Keep official Fast tier",
+    "officialSpeedTiersHint": "Keeps the official Fast speed tier on GPT models in the model list, so choosing Fast in Codex sends service_tier=priority. Only relays that forward to official ChatGPT accounts (such as CPA) accept it, and it uses quota faster; other upstreams may reject it or bill it at a higher price. Once on, a Fast choice you made under the official card takes effect on this provider right away. Not used in aggregation mode. Restart Codex after changing it.",
+    "officialSpeedTiersNoList": "This card has no model list: the Fast tier is only added to GPT models in the model list, so it can't be turned on yet. Add GPT models to the list above to turn it on."
   },
   "geminiConfig": {
     "envFile": "환경 변수(.env)",
@@ -4558,8 +4567,7 @@
       "stack": "통합"
     },
     "needsAttention": "주의가 필요함",
-    "back": "뒤로",
-    "plugins": "플러그인"
+    "back": "뒤로"
   },
   "appsPage": {
     "showInSidebar": "사이드바에 {{name}} 표시",
@@ -5237,7 +5245,9 @@
       "manageRepos": "저장소 관리",
       "allInstalled": "이 저장소의 모든 스킬이 설치되어 있습니다",
       "showAll": "모두 표시",
-      "onlyUninstalled": "미설치 항목만"
+      "onlyUninstalled": "미설치 항목만",
+      "sourceAria": "Discover source",
+      "sourceRepos": "Repos · {{count}}"
     },
     "repos": {
       "buttonSome": "출처: {{total}}개 중 {{count}}개",
@@ -5248,7 +5258,8 @@
       "manage": "저장소 추가 또는 관리",
       "openAria": "브라우저에서 {{repo}} 열기",
       "removeAria": "저장소 {{repo}} 제거",
-      "readFailed": "읽기 실패"
+      "readFailed": "읽기 실패",
+      "buttonAll": "Repos: all"
     },
     "import": {
       "title": "이 컴퓨터에서 스킬 가져오기",
@@ -5281,91 +5292,6 @@
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
     "headerUpdatesClear": "Show all Skills"
-  },
-  "pluginsPage": {
-    "title": "플러그인",
-    "helpTitle": "플러그인",
-    "help": "Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi, Antigravity CLI의 플러그인을 설치, 활성화, 제거합니다. CC Switch는 각 앱의 자체 CLI를 실행하므로 터미널에서 플러그인 명령을 사용하는 것과 결과가 같습니다. Pi의 경우 플러그인은 Pi 패키지이며 카탈로그는 npm에서 가져옵니다.",
-    "appAria": "앱",
-    "viewAria": "플러그인 보기",
-    "viewInstalled": "설치됨",
-    "viewInstalledCount": "설치됨 · {{count}}",
-    "viewDiscover": "탐색",
-    "viewDiscoverCount": "탐색 · {{count}}",
-    "viewMarketplaces": "마켓플레이스",
-    "searchPlaceholder": "플러그인 검색",
-    "searchAria": "플러그인 검색",
-    "count": "플러그인 {{count}}개",
-    "countFiltered": "{{count}}개 중 {{shown}}개",
-    "noMatches": "검색어 ‘{{query}}’에 맞는 플러그인이 없습니다.",
-    "loading": "{{app}} 플러그인을 읽는 중…",
-    "loadFailed": "{{app}} 플러그인을 읽을 수 없습니다",
-    "catalogLoadFailed": "마켓플레이스 카탈로그를 읽을 수 없습니다",
-    "loadingCatalog": "{{app}} 마켓플레이스 카탈로그를 읽는 중…",
-    "refreshing": "새로 고치는 중…",
-    "marketsLoadFailed": "마켓플레이스를 읽을 수 없습니다",
-    "cliMissingTitle": "{{app}}이(가) 설치되어 있지 않습니다",
-    "cliMissingBody": "플러그인은 {{app}} CLI를 통해 관리됩니다. 앱 페이지에서 설치한 후 다시 돌아오세요.",
-    "emptyInstalledTitle": "설치된 플러그인이 없습니다",
-    "emptyInstalledBody": "마켓플레이스를 둘러보고 {{app}}에 스킬, 명령, 서브에이전트, MCP 서버를 추가하세요.",
-    "browse": "플러그인 둘러보기",
-    "emptyDiscoverTitle": "새로 설치할 항목이 없습니다",
-    "emptyDiscoverBody": "마켓플레이스의 모든 플러그인이 설치되어 있습니다. 더 보려면 마켓플레이스를 추가하세요.",
-    "emptyCatalogBody": "카탈로그의 모든 플러그인이 설치되어 있습니다.",
-    "emptyMarketsTitle": "추가된 마켓플레이스가 없습니다",
-    "emptyMarketsBody": "{{app}}은(는) 여전히 내장 카탈로그를 표시합니다. 더 많은 플러그인을 보려면 GitHub 저장소나 Git URL을 추가하세요.",
-    "builtIn": "내장",
-    "builtInPlugin": "앱에 기본 포함되어 있습니다. 켜거나 끌 수는 있지만 제거할 수는 없습니다.",
-    "scope": "{{scope}} 범위",
-    "scopeReadOnly": "{{scope}} 범위에 설치되어 있습니다. 해당 프로젝트에서 CLI로 관리하세요.",
-    "enableAria": "{{name}} 활성화",
-    "moreActions": "{{name}} 추가 작업",
-    "working": "처리 중…",
-    "install": "설치",
-    "installing": "설치 중…",
-    "notInstallable": "설치할 수 없음",
-    "update": "업데이트",
-    "uninstall": "제거",
-    "restartNote": "변경 사항은 새 {{app}} 세션부터 적용됩니다.",
-    "restartNoteGateway": "변경 사항은 {{app}} Gateway가 다시 시작된 후 적용됩니다.",
-    "refreshMarketplaces": "마켓플레이스 새로 고침",
-    "refreshCatalog": "카탈로그 새로 고침",
-    "addMarketplace": "마켓플레이스 추가",
-    "addMarketplaceTitle": "{{app}} 마켓플레이스 추가",
-    "addMarketplaceBody": "GitHub owner/repo, Git URL 또는 로컬 폴더(슬래시(/)를 사용하고 공백은 넣지 마세요).",
-    "addMarketplaceWaiting": "마켓플레이스 저장소를 내려받는 중입니다. 저장소가 크면 몇 분 걸릴 수 있습니다(최대 5분). 이 창을 닫아도 되며, 완료되면 알려 드립니다.",
-    "sourceLabel": "소스",
-    "removeMarketplace": "제거",
-    "confirmUninstallTitle": "{{name}}을(를) 제거할까요?",
-    "confirmUninstallBody": "{{app}}에서 플러그인과 캐시된 파일을 제거합니다. 탐색에서 다시 설치할 수 있습니다.",
-    "confirmUninstallClaudeBody": "{{app}}에서 플러그인을 제거하고 데이터 디렉터리는 유지합니다. 마지막 설치본인 경우 저장된 옵션과 자격 증명이 삭제되며, 다시 설치해도 복원되지 않습니다.",
-    "confirmInstallTitle": "{{name}}을(를) 설치할까요?",
-    "confirmInstallBody": "플러그인은 사용자의 권한으로 실행됩니다. {{app}}이(가) 플러그인의 스킬, 훅, MCP 서버를 로드하고 플러그인이 선언한 기능을 부여합니다. 신뢰할 수 있는 소스의 플러그인만 설치하세요.",
-    "confirmRemoveMarketTitle": "마켓플레이스 {{name}}을(를) 제거할까요?",
-    "confirmRemoveMarketBody": "{{app}}이(가) 이 마켓플레이스의 플러그인을 더 이상 표시하지 않으며, 여기에서 설치한 플러그인이 제거될 수 있습니다. 나중에 다시 추가할 수 있습니다.",
-    "toast": {
-      "installed": "{{name}}을(를) 설치했습니다",
-      "installedNeedsConfig": "비활성 상태로 설치되었습니다. {{app}}에서 /plugin을 실행해 MCP 서버를 설정한 뒤 활성화하세요.",
-      "installFailed": "{{name}}을(를) 설치할 수 없습니다",
-      "installNeedsTerminal": "이 플러그인은 설치 중 마켓플레이스에 선언된 명령을 사용자의 컴퓨터에서 실행하며, CC Switch는 이를 대신 승인하지 않습니다. 터미널에서 {{command}}을(를) 실행해 승인한 다음 돌아와서 새로 고치세요.",
-      "authRequired": "{{app}}에 먼저 로그인해야 합니다. 터미널에서 {{command}}을(를) 실행한 다음 돌아와서 다시 시도하세요.",
-      "pluginInUse": "이 플러그인은 다른 {{app}} / {{cli}} 프로세스(실행 중인 세션, Hub 또는 백그라운드 서비스 등)에서 사용 중입니다. 실행 중인 세션이나 관련 프로세스를 닫고 다시 시도하세요.",
-      "uninstalled": "{{name}}을(를) 제거했습니다",
-      "uninstallFailed": "{{name}}을(를) 제거할 수 없습니다",
-      "enabled": "{{name}}을(를) 활성화했습니다",
-      "disabled": "{{name}}을(를) 비활성화했습니다",
-      "toggleFailed": "{{name}} 플러그인의 활성화 상태를 변경하지 못했습니다.",
-      "updated": "{{name}}을(를) 업데이트했습니다",
-      "upToDate": "{{name}}은(는) 이미 최신 버전입니다",
-      "updateFailed": "{{name}}을(를) 업데이트할 수 없습니다",
-      "updateNeedsReinstall": "이 플러그인은 이전 버전의 Antigravity가 사용하던 폴더에 있어 CC Switch가 업데이트할 수 없습니다. 제거한 뒤 탐색에서 다시 설치하면 최신 버전을 받을 수 있습니다.",
-      "refreshed": "마켓플레이스를 새로 고쳤습니다",
-      "refreshFailed": "마켓플레이스를 새로 고칠 수 없습니다",
-      "marketAdded": "마켓플레이스 {{source}}을(를) 추가했습니다",
-      "marketAddFailed": "마켓플레이스를 추가할 수 없습니다",
-      "marketRemoved": "마켓플레이스 {{name}}을(를) 제거했습니다",
-      "marketRemoveFailed": "{{name}}을(를) 제거할 수 없습니다"
-    }
   },
   "newLayoutNotice": {
     "title": "CC Switch의 디자인이 새로워졌습니다",
@@ -5578,9 +5504,7 @@
       "connectionManaged": "연결 및 로그인은 인증 센터에서 관리하며, 여기서는 모델만 편집합니다. ‘모델 목록 가져오기’를 누르면 이 계정에서 현재 사용할 수 있는 공식 모델 목록을 불러옵니다.",
       "primaryShort": "Kimi Code 자체 로그인",
       "empty": "아직 Kimi 계정이 없습니다. Kimi Code에 로그인된 계정이 자동으로 여기에 표시됩니다.",
-      "help": "Kimi 코딩 요금제 계정을 여러 개 추가할 수 있습니다. 각 계정에는 Kimi Code의 개별 공급자와 모델이 생깁니다. “이 계정 사용”을 누르면 Kimi Code의 기본 모델이 해당 계정의 모델로 변경되며 이후 새 세션에서 사용됩니다. Kimi Code 자체 로그인 계정은 자동으로 표시되며 웹 검색과 웹 페이지 가져오기에 항상 사용됩니다. 여기에서 제거해도 목록에서만 숨겨지며 Kimi Code에서 로그아웃되지 않습니다.",
-      "useAccount": "Use this account",
-      "current": "In use by Kimi"
+      "help": "Kimi 코딩 요금제 계정을 여러 개 추가할 수 있습니다. 각 계정에는 Kimi Code의 개별 공급자와 모델이 생깁니다. “이 계정 사용”을 누르면 Kimi Code의 기본 모델이 해당 계정의 모델로 변경되며 이후 새 세션에서 사용됩니다. Kimi Code 자체 로그인 계정은 자동으로 표시되며 웹 검색과 웹 페이지 가져오기에 항상 사용됩니다. 여기에서 제거해도 목록에서만 숨겨지며 Kimi Code에서 로그아웃되지 않습니다."
     },
     "modelSelectionHint": "공급자 카드의 전환 버튼을 눌러 기본 공급자를 선택하세요. 다른 모델을 지정하려면 Kimi Code에서 /model을 사용하세요.",
     "contextSize": "컨텍스트 창",
@@ -5604,8 +5528,7 @@
     "error": {
       "defaultModelInUse": "Kimi Code가 이 공급자의 모델을 사용 중입니다. 먼저 Kimi Code에서 /model로 다른 모델로 전환하세요.",
       "secondaryModelInUse": "Kimi Code의 서브에이전트가 이 공급자의 모델을 사용 중입니다. 먼저 Kimi Code에서 /secondary-model로 변경하세요."
-    },
-    "deleteSessionHint": "Delete this session in Kimi Code to update its index and history together."
+    }
   },
   "omp": {
     "empty": {
@@ -5825,44 +5748,6 @@
     "eventsParsed": "已解析 {{count}} 条事件",
     "readError": "读取会话文件失败 {{count}} 次（{{error}}）。"
   },
-  "plugins": {
-    "title": "插件市场",
-    "loadFailed": "加载插件数据失败",
-    "marketplaces": "插件市场源",
-    "addMarketplace": "添加",
-    "addMarketplacePlaceholder": "GitHub 仓库，如 obra/superpowers-marketplace",
-    "marketplaceAdded": "插件市场已添加",
-    "addFailed": "添加插件市场失败",
-    "marketplaceRemoved": "插件市场已移除",
-    "removeFailed": "移除插件市场失败",
-    "updateMarketplaces": "更新市场",
-    "marketplacesUpdated": "插件市场已更新",
-    "updateFailed": "更新插件市场失败",
-    "noMarketplaces": "还没有配置插件市场",
-    "removeMarketplace": "移除市场",
-    "removeMarketplaceConfirmTitle": "移除插件市场",
-    "removeMarketplaceConfirmMessage": "将移除市场「{{name}}」，其下的插件可能一并失效。此操作不可恢复。",
-    "installed": "已安装插件",
-    "noneInstalled": "尚未安装插件",
-    "toggleEnabled": "启用/停用插件",
-    "uninstall": "卸载",
-    "uninstallConfirmTitle": "卸载插件",
-    "uninstallConfirmMessage": "将卸载插件「{{name}}」。此操作不可恢复。",
-    "install": "安装",
-    "emptyMarketplace": "请输入市场源地址",
-    "installSuccess": "插件安装成功",
-    "uninstallSuccess": "插件已卸载",
-    "statusChanged": "插件状态已更新",
-    "storage": "插件存储位置",
-    "managed": "已迁移",
-    "migrate": "迁移",
-    "remigrate": "改迁",
-    "migrateConfirm": "将把 {{app}} 的插件目录迁移到：\n{{target}}\n\n原路径会保留为 Junction 链接。继续？",
-    "migrateDone": "插件存储已迁移",
-    "migrateFailed": "插件存储迁移失败",
-    "alreadyInstalled": "已安装",
-    "codexToggleUnsupported": "Codex does not support changing plugin status from this page."
-  },
   "codexSessionVisibilityRepair": {
     "message": "将本机 Codex 会话重新关联到当前登录方式使用的供应商，以恢复历史列表可见性。\n\n会在改动前自动备份 JSONL 与本地索引库；不会修改登录信息、会话正文或 session_index.jsonl。跨供应商继续旧会话仍可能因 encrypted_content 无法解密而失败。",
     "title": "恢复 Codex 会话历史",
@@ -5907,5 +5792,18 @@
     "empty": "No installation or update records",
     "success": "Success",
     "failure": "Failed"
+  },
+  "pluginStorage": {
+    "title": "플러그인 디렉터리 마이그레이션",
+    "helpTitle": "플러그인 디렉터리 마이그레이션",
+    "help": "Claude Code와 Codex의 plugins 디렉터리만 이동합니다. 원래 경로는 Junction으로 남고 플러그인 관리는 각 공식 CLI가 계속 담당합니다.",
+    "loading": "디렉터리 읽는 중…",
+    "migrationComplete": "플러그인 저장소를 마이그레이션했습니다",
+    "migrationFailed": "플러그인 저장소를 마이그레이션하지 못했습니다",
+    "migrate": "마이그레이션",
+    "remigrate": "다시 이동",
+    "confirmTitle": "플러그인 디렉터리 마이그레이션",
+    "confirmMessage": "{{app}} 플러그인 저장소를 다음 위치로 이동합니다:\n{{path}}\n\n원래 경로는 Junction으로 남습니다. 먼저 해당 앱을 종료하세요.",
+    "confirmAction": "마이그레이션 시작"
   }
 }

@@ -1,7 +1,7 @@
 import { YoloModeSettings } from "./YoloModeSettings";
 import { CliMonitorSettings } from "./CliMonitorSettings";
 import { CodexHistorySettings } from "./CodexHistorySettings";
-import { PluginsPanel } from "@/components/plugins/PluginsPanel";
+import { PluginStorageSettings } from "./PluginStorageSettings";
 import { ManagedHomeSettings } from "./ManagedHomeSettings";
 import { ToolDiagnosticsSettings } from "./ToolDiagnosticsSettings";
 import { RtkSettings } from "./RtkSettings";
@@ -557,7 +557,7 @@ export function SettingsPage({
             <YoloModeSettings />
             <CliMonitorSettings />
             <CodexHistorySettings />
-            <PluginsPanel />
+            <PluginStorageSettings />
             <ToolDiagnosticsSettings />
           </div>
         );

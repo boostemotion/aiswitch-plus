@@ -43,6 +43,16 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
 
+## 2026-12-05 的 4.0.47 移除插件市场构建
+
+- 独立插件页、设置页插件市场、前端查询与写操作、Rust `plugin_manager`、CLI 市场命令及测试夹具已移除；应用增强保留 Claude Code / Codex 的插件目录 Junction 迁移与改迁。
+- 官方 Codex 运行时五个插件目录保留；Claude 未安装插件，旧市场 `cache`、`marketplaces` 目录和两份市场目录缓存已清理；OpenCode、Hermes、Pi、Oh My Pi 的 RTK 文件均保留。
+- 校验：`pnpm typecheck`、`pnpm format:check`、语言包/能力表/AGY 定向前端测试 74 项、Rust 应用能力表测试 1 项通过；`cargo check --manifest-path src-tauri/Cargo.toml --locked` 为 0 错误（54 条上游既有警告）；`git diff --check` 通过。
+- Windows x64 NSIS/MSI 构建成功，产物未签名、未覆盖安装、未发布 GitHub Release。当前运行中的旧版仍来自 `D:\AIswitch+\cc-switch.exe`。
+- Release EXE：57,424,384 字节，版本 `4.0.47`，SHA256 `C7E13660D63C0DF28AE141020D82FE9068ADC3F32C743B3D3DF710AAF0EC88CE`。
+- NSIS：16,144,801 字节，SHA256 `2655C5D23091D6E6CAE0A8B56454E50B2500A0E80B54021425EEEFB790FA5F4B`。
+- MSI：22,188,032 字节，SHA256 `F7DCFB28DA3AEBC9088EA72FDED9B7F7D9D9CC18FCF43AF2269002290453FCF4`。
+
 ## 2026-12-05 的 4.0.47 会话直接打开终端构建
 
 - 会话列表行与阅读页提供“在终端中恢复”：Windows 读取“设置 → 通用 → 首选终端”的 `cmd`、`powershell` 或 `wt`；直接打开终端、进入会话记录的项目目录并执行恢复命令，项目目录或命令失败时窗口保持打开。

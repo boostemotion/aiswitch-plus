@@ -4,7 +4,7 @@ import type { AppId } from "@/lib/api";
  * 主窗口的导航模型（v7）：侧栏选一个应用或一个全局页；设置单独占一屏。
  *
  * - 应用页：点侧栏应用行进入供应商页；OpenClaw、Hermes 在页头下用分段控件切到自己的专属页。
- * - 全局页：用量统计、授权中心、MCP、Skills、插件、提示词、会话、应用（安装与显示），每样只出现一次。
+ * - 全局页：用量统计、授权中心、MCP、Skills、提示词、会话、应用（安装与显示），每样只出现一次。
  * - 设置：侧栏换成设置目录，6 个分组。
  */
 
@@ -20,7 +20,6 @@ export type GlobalPage =
   | "mcp"
   | "skills"
   | "skillsDiscovery"
-  | "plugins"
   | "prompts"
   | "sessions"
   | "apps";
@@ -61,7 +60,6 @@ const GLOBAL_PAGES: GlobalPage[] = [
   "mcp",
   "skills",
   "skillsDiscovery",
-  "plugins",
   "prompts",
   "sessions",
   "apps",
@@ -72,6 +70,7 @@ export const APP_STORAGE_KEY = "cc-switch-last-app";
 
 /** 旧版视图名 → 新视图（OpenClaw 的三个配置页合成了一个）。 */
 const LEGACY_VIEWS: Record<string, View> = {
+  plugins: "providers",
   openclawEnv: "openclawConfig",
   openclawTools: "openclawConfig",
   openclawAgents: "openclawConfig",
