@@ -800,15 +800,45 @@ describe("SessionManagerPage", () => {
     launch.mockRestore();
   });
 
+  it("launches the resume command in the preferred terminal on Windows", async () => {
+    platform.windows = true;
+    setSettings({ preferredTerminal: "powershell" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /在 .* 中恢复$/,
+    });
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({
+        command: "codex resume codex-session-1",
+        cwd: "/mock/codex",
+      }),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+    launch.mockRestore();
+  });
+
   it("copies the portable resume command in the session reader", async () => {
     platform.windows = true;
     renderPage("codex");
     await screen.findByText("Alpha Session");
     openRow("Alpha Session");
 
-    fireEvent.click(
+    await userEvent.click(
       await screen.findByRole("button", {
-        name: "复制「进入目录并恢复」命令",
+        name: "更多恢复方式",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: /复制「进入目录并恢复」命令/,
       }),
     );
     await waitFor(() =>

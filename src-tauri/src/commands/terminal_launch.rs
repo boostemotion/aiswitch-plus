@@ -2366,6 +2366,69 @@ fn build_running_windows_bat(
     )
 }
 
+/// 生成 `-EncodedCommand` 接收的 PowerShell 脚本。目录来自会话记录，必须用
+/// 单引号字面量并按 PowerShell 规则把内嵌单引号写成两个。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_session_resume_powershell_script(command: &str, cwd: Option<&str>) -> String {
+    let set_location = cwd
+        .filter(|dir| !dir.trim().is_empty())
+        .map(|dir| {
+            format!(
+                "Set-Location -LiteralPath '{}'\r\n",
+                dir.replace('\'', "''")
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "{set_location}{command}\r\n\r\n# [cc-switch] Resume command exited. Inspect the output above, then close this window when ready."
+    )
+}
+
+/// 在首选 Windows 终端中打开一个项目会话。命令交给 PowerShell
+/// `-EncodedCommand`，因此中文、引号、`&`、`;` 等字符都不会先被
+/// `cmd.exe` 重新解释；`-NoExit` 保留窗口以便查看恢复失败原因。
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_session_resume_terminal(
+    command: &str,
+    cwd: Option<&str>,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let script = build_session_resume_powershell_script(command, cwd);
+    let encoded = STANDARD.encode(
+        script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+
+    let preferred = crate::settings::get_preferred_terminal();
+    let terminal = preferred.as_deref().unwrap_or("cmd");
+    let powershell = windows_powershell_program(&effective_path_string());
+    let result = match terminal {
+        "wt" => run_windows_start_command(
+            &["wt", powershell, "-NoExit", "-EncodedCommand", &encoded],
+            "Windows Terminal",
+        ),
+        _ => run_windows_start_command(
+            &[powershell, "-NoExit", "-EncodedCommand", &encoded],
+            "PowerShell",
+        ),
+    };
+    if result.is_err() && terminal == "wt" {
+        log::warn!(
+            "首选 Windows Terminal 启动失败，回退到 PowerShell: {:?}",
+            result.as_ref().err()
+        );
+        run_windows_start_command(
+            &[powershell, "-NoExit", "-EncodedCommand", &encoded],
+            "PowerShell",
+        )
+    } else {
+        result
+    }
+}
+
 /// 打开用户首选终端并在其中执行一段可信命令脚本。脚本尾部 `read -r` / `pause`
 /// 是刻意设计的——让命令退出后窗口不要瞬间关闭，用户才看得到 `command
 /// not found` / `ModuleNotFoundError` 这类诊断信息。
@@ -2375,6 +2438,7 @@ fn build_running_windows_bat(
 ///
 /// 设置里配了全局代理时，代理变量写在脚本里交给命令（脚本只给本人读写）。agy 登录自己
 /// 把代理拼进命令（含 SOCKS5），走 [`launch_terminal_running_with_exit_file`]，不经这里。
+
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
     let proxy_env = crate::proxy::http_client::get_current_proxy_url()
         .map(|url| crate::services::claude_account::login::global_proxy_env(&url, false, |_| false))
@@ -2532,6 +2596,35 @@ fn launch_terminal_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_resume_powershell_script_quotes_cwd_and_keeps_command_intact() {
+        let source = "D:\\AI's (lab)\\项目";
+        let command = "codex resume abc-123 --flag 'value'";
+        let script = build_session_resume_powershell_script(command, Some(source));
+        assert!(script.contains("Set-Location -LiteralPath 'D:\\AI''s (lab)\\项目'\r\n"));
+        assert!(script.contains(command));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn session_resume_powershell_script_is_encoded_as_utf16le() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let script =
+            build_session_resume_powershell_script("codex resume abc", Some("D:\\AI\\项目"));
+        let encoded = STANDARD.encode(
+            script
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        );
+        let decoded = STANDARD.decode(encoded).unwrap();
+        let decoded = decoded
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>();
+        assert_eq!(String::from_utf16(&decoded).unwrap(), script);
+    }
     #[cfg(target_os = "windows")]
     use crate::commands::misc::{decode_command_output, merge_path_segments_win};
 

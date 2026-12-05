@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-02。当前源码版本 `4.0.47`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-05。当前源码版本 `4.0.47`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 项目与工具
 
@@ -23,8 +23,8 @@
 
 ```powershell
 pnpm typecheck
-pnpm exec vitest run tests/components/SessionTrashButton.test.tsx tests/components/CodexHistorySettings.test.tsx tests/components/ManagedHomeSettings.test.tsx
-cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.bat >nul && pnpm tauri build --ci --no-sign --bundles nsis msi -- --locked --offline"
+pnpm exec vitest run tests/components/SessionManagerPage.test.tsx tests/components/SessionReader.test.tsx tests/components/SessionItem.test.tsx
+cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.bat >nul && pnpm exec tauri build --ci --no-sign --bundles nsis msi -- --locked --offline"
 ```
 
 `--offline` 要求 Cargo 依赖已缓存；Tauri 打包工具也需事先可用。其他机器请使用实际安装位置的 VS 开发者终端或初始化脚本。
@@ -42,6 +42,23 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 - MSI：`src-tauri/target/release/bundle/msi/AIswitch+_<版本>_x64_en-US.msi`
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
+
+## 2026-12-05 的 4.0.47 会话直接打开终端构建
+
+- 会话列表行与阅读页提供“在终端中恢复”：Windows 读取“设置 → 通用 → 首选终端”的 `cmd`、`powershell` 或 `wt`；直接打开终端、进入会话记录的项目目录并执行恢复命令，项目目录或命令失败时窗口保持打开。
+- Windows 后端把项目目录和命令编为 UTF-16LE PowerShell 脚本并经 `-EncodedCommand` 启动，避免中文路径、单引号、`&` 和 `;` 被 `cmd.exe` 二次解释。macOS/Linux 分支保持原有行为。
+- `pnpm typecheck` 通过；会话页、阅读页和行组件 64 项测试通过；PowerShell 路径转义/编码 2 项 Rust 测试通过；`cargo check --lib --locked -j 1` 通过（0 errors）。新 Release EXE 已实际启动并保持响应。
+- 构建使用 `vcvars64.bat` 和 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4`、`CARGO_BUILD_JOBS=1`；前端生产构建、Release 编译、NSIS 与 MSI 全部完成。产物未签名、未覆盖安装现有版本、未发布 GitHub Release。
+- Release EXE：55,471,104 字节，版本 `4.0.47`，SHA256 `9EE8AFB4E97B50B93FBE4583456AEB828D9F10F233FFCF3555C26178F84489D4`。
+- NSIS：15,870,946 字节，SHA256 `755EA3DB0005D7FC259D0D9E460CB83321DB30931C08E2F3FEE6D48836AEDC31`。
+- MSI：21,508,096 字节，SHA256 `C139567B558F9235238B431596B2C683CD620D0FE7F2422A549109232C9BB5F6`。
+
+## 2026-12-05 的 4.0.47 OMP 检测修复
+
+- Oh My Pi 的独立安装位于用户选择目录时，应用启动后可能仍继承过期 PATH。工具搜索路径现在会读取 `managed-program-dirs.json` 的 OMP 记录，仅在保存目录仍有 `omp.exe` 时加入探测候选。
+- 本机布局：本体与数据在 `D:\AI\oh-my-pi`，启动器 `D:\AI\oh-my-pi\program\omp.exe`，版本 `omp/18.16.0`。修复后自动探测、安装列表、升级锚点和会话启动器共用这个候选位置。
+- 新增 Windows 回归测试直接调用 `build_tool_search_paths("omp")` 并确认保存目录出现；已通过。前端 64 项测试、TypeScript、Prettier、Rust 库编译均通过。
+- NSIS 覆盖安装到 `D:\AIswitch+` 成功；运行中程序为 `4.0.47`。WebView 在此机器的 UI Automation 中读取会卡住，界面目测仍以用户实际打开应用为准。
 
 ## 2026-12-02 的 4.0.47 构建
 

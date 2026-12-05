@@ -222,6 +222,20 @@ pub async fn launch_session_terminal(
     cwd: Option<String>,
     custom_config: Option<String>,
 ) -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = &state;
+        let _ = custom_config;
+        return crate::commands::terminal_launch::launch_session_resume_terminal(
+            &command,
+            cwd.as_deref(),
+        )
+        .map(|_| true)
+        .map_err(|e| format!("Failed to launch terminal: {e}"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
     // Antigravity 第三方 Key 的会话：命令里只有私有目录、没有 Key，按「打开终端」的方式补上
     // 那张卡的 Key 再恢复。
     if let Some((provider, conversation)) =
@@ -259,6 +273,7 @@ pub async fn launch_session_terminal(
     .map_err(|e| format!("Failed to launch terminal: {e}"))??;
 
     Ok(true)
+    }
 }
 
 /// 把设置里的全局代理加在恢复命令前面（`NAME=值 命令`，用户 shell 的 alias / 函数照常生效）。

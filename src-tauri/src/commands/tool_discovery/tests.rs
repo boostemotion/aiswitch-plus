@@ -9,6 +9,28 @@ fn probe_version_command_captures_healthy_tool_output() {
     assert!(out.status.success());
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+#[serial_test::serial]
+fn omp_saved_program_dir_reaches_tool_search_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let program = root.path().join("AI").join("oh-my-pi").join("program");
+    let config_dir = home.join(".cc-switch");
+    std::fs::create_dir_all(&program).unwrap();
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::write(program.join("omp.exe"), "binary").unwrap();
+    let saved = serde_json::json!({ "omp": program.to_string_lossy() });
+    std::fs::write(
+        config_dir.join("managed-program-dirs.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let _home = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", &home);
+
+    assert!(build_tool_search_paths("omp").contains(&program));
+}
+
 #[test]
 fn legacy_kimi_native_update_reruns_the_installer() {
     let install = |path: &str, version: &str| ToolInstallation {

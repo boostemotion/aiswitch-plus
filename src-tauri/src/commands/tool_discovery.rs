@@ -516,6 +516,18 @@ pub(crate) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         if !home.as_os_str().is_empty() {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
         }
+        // OMP is a standalone binary, not an npm package. After the user chooses
+        // its install location, the GUI process still has the PATH it inherited
+        // at launch, so the saved directory is the stable discovery source.
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(dir) = program_locations::managed_program_dir(tool)
+                .map(std::path::PathBuf::from)
+                .filter(|dir| dir.join("omp.exe").is_file())
+            {
+                push_unique_path(&mut search_paths, dir);
+            }
+        }
     }
     if tool == "pi" {
         if let Some(agent_dir) = std::env::var_os("PI_CODING_AGENT_DIR")
