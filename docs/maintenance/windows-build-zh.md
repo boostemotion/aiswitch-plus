@@ -56,7 +56,7 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 ## 2026-12-05 的 4.0.47 OMP 检测修复
 
 - Oh My Pi 的独立安装位于用户选择目录时，应用启动后可能仍继承过期 PATH。工具搜索路径现在会读取 `managed-program-dirs.json` 的 OMP 记录，仅在保存目录仍有 `omp.exe` 时加入探测候选。
-- 本机布局：本体与数据在 `D:\AI\oh-my-pi`，启动器 `D:\AI\oh-my-pi\program\omp.exe`，版本 `omp/18.16.0`。修复后自动探测、安装列表、升级锚点和会话启动器共用这个候选位置。
+- 本机布局：本体与数据在 `D:\AI\oh-my-pi`，启动器 `D:\AI\oh-my-pi\program\omp.exe`。修复后自动探测、安装列表、升级锚点和会话启动器共用这个候选位置；OMP 自升级子进程也会把同一目录放到 PATH 首位。实际从 `18.16.0` 升级到 `19.4.4` 成功。
 - 新增 Windows 回归测试直接调用 `build_tool_search_paths("omp")` 并确认保存目录出现；已通过。前端 64 项测试、TypeScript、Prettier、Rust 库编译均通过。
 - NSIS 覆盖安装到 `D:\AIswitch+` 成功；运行中程序为 `4.0.47`。WebView 在此机器的 UI Automation 中读取会卡住，界面目测仍以用户实际打开应用为准。
 

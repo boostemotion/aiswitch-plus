@@ -682,7 +682,20 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    let mut effective_path = effective_path_string();
+    // OMP's updater re-resolves `omp` from PATH even when launched by absolute path.
+    // The saved standalone directory is a discovery source but not necessarily on
+    // the inherited PATH. Add it only for this OMP update child.
+    if label == "tool_update" {
+        if let Some(dir) = program_locations::managed_program_dir("omp") {
+            let dir = PathBuf::from(dir);
+            if dir.join("omp.exe").is_file() {
+                effective_path =
+                    merge_path_segments_win(&[&dir.to_string_lossy(), &effective_path]);
+            }
+        }
+    }
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path);
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
@@ -1660,6 +1673,31 @@ mod tests {
             "restored-user-path"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_lifecycle_omp_update_child_resolves_saved_omp_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("AI").join("oh-my-pi").join("program");
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::write(program.join("omp.exe"), "binary").unwrap();
+        let script = root.path().join("tool_update.bat");
+        std::fs::write(&script, "@echo off\r\nexit /b 0\r\n").unwrap();
+        let path = merge_path_segments_win(&[&program.to_string_lossy(), "C:\\Windows\\System32"]);
+        let command = windows_lifecycle_command(&script, &path);
+        let child_path = command
+            .get_envs()
+            .find_map(|(key, value)| {
+                key.eq_ignore_ascii_case("PATH")
+                    .then_some(value)
+                    .flatten()
+                    .map(|value| value.to_string_lossy().into_owned())
+            })
+            .unwrap();
+        assert!(child_path
+            .split(';')
+            .any(|segment| segment == program.to_string_lossy()));
     }
 
     #[cfg(target_os = "windows")]
