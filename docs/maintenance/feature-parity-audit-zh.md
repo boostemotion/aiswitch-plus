@@ -27,6 +27,7 @@
 | 应用更新保护 | 只检查本产品版本并打开本产品发布页，阻断应用内下载与安装 | 当前没有本仓库签名的更新清单；保留保护，防止官方安装包覆盖本产品 |
 | 统一供应商复用 | Claude、Codex、Gemini、Pi、Hermes 共享地址和 Key，各应用分别保存模型与协议；现有自定义卡片可预填并一键复制到所选应用 | Pi 和 Hermes 已接入统一供应商转换；目标应用未启用的子供应商只保存在 AIswitch+，切到该应用后再写入 live |
 | 可移植会话恢复命令 | 会话列表与阅读器可复制完整的“进入项目目录并恢复”命令；Windows 使用 `Set-Location -LiteralPath`，可从任意 PowerShell 继续会话 | 官方 `resume` 命令保持不变；路径已完成 shell 引号处理，真实客户端命令仍需随对应 CLI 版本验收 |
+| Pi MCP 启动同步 | 启动时按数据库开关补投影 Pi 的 `mcp.json`，保留 Pi 自有字段和其他服务器；修复空文件导致勾选已开但重启仍无 MCP 的问题 |
 | 模型能力自动匹配 | 优先采用供应商 `/models` 实报能力，再从同接口预设、models.dev、本地精确模型目录和 OpenRouter 补缺；本地目录包含 `codex-auto-review` 与 DeepSeek V4.1 Flash 的已核对元数据。只补空白值、只把支持项从关闭改为开启，不覆盖手填值 | 公共补全入口覆盖 Codex/Copilot、Pi、Hermes、OpenClaw、WorkBuddy 等模型表单。Pi 和 Codex 打开表单或重新拉取列表时会静默处理已有行。OpenRouter 仅采用 `context_length`，歧义 ID 和 `free`/`batch` 变体不自动匹配 |
 | Codex 历史可见性修复 | 已接回，改写必要的 provider 元数据前备份 | 属于历史可靠性功能；不能保证不同 provider 的旧会话可继续运行 |
 | 工具版本探测防卡顿 | 旧版有串行探测、后端 TTL、延迟及目录检查节流；新版沿用官方 Apps 页缓存，但前端逐工具并发探测 | 尚不能证明性能等价。保留为验收项，有实测问题再做小范围限流，不复制旧关于页 |

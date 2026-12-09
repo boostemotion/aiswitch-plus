@@ -43,6 +43,15 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 构建与安装分别进行。运行中的构建输出可能被占用；不要为打包随意结束其他安装位置的应用。直接运行程序仍读取现有产品配置。
 
+## 2026-12-09 的 4.0.47 Pi MCP 启动同步修复
+
+- 根因：数据库中的 Pi MCP 开关有效，但 `D:\AI\PI\mcp.json` 被重写成空对象；Pi 1.8.0 的 `pi mcp list --json` 因而返回 0 个服务器。
+- 修复：AIswitch+ 启动时对 Pi 做一次幂等 MCP 补投影，仅处理已勾选服务器，保留 Pi 自有字段与未管理条目；失败只记日志。现场已恢复并验证 `AI_Memory`、`context7`、`rea` 三个服务器全部 `connected`，错误数为 0。
+- 校验：`cargo check --manifest-path src-tauri/Cargo.toml --locked` 为 0 错误（54 条仓库既有警告）；MCP Pi 定向测试 4 项通过；`pnpm typecheck`、单文件 rustfmt 与 `git diff --check` 通过。
+- Windows x64 NSIS/MSI 构建成功，未签名、未覆盖当前运行版本。Release EXE：57,380,864 字节，版本 `4.0.47`，SHA256 `1A8886BB11A245CAC50C0423E9117C89B91BBF58A8279567B40548C46F2398D4`。
+- NSIS：16,151,098 字节，SHA256 `1923899313A9A1035B23A72E493622A20C357BB7B89E8681DCD47417CD2E92B8`。
+- MSI：22,167,552 字节，SHA256 `841DC415EB9468CD5EE3BE96613D9A659DE82E2CAC9A22115F1E818BC564464C`。
+
 ## 2026-12-05 的 4.0.47 移除插件市场构建
 
 - 独立插件页、设置页插件市场、前端查询与写操作、Rust `plugin_manager`、CLI 市场命令及测试夹具已移除；应用增强保留 Claude Code / Codex 的插件目录 Junction 迁移与改迁。

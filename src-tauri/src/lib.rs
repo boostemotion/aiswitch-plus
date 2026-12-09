@@ -1129,6 +1129,16 @@ pub fn run() {
                 }
             }
 
+            // Pi 可能在 AIswitch+ 关闭期间重写或清空全局 mcp.json（升级、云同步或
+            // 用户手动删除都会触发）。启动时按数据库勾选幂等补投影；Pi 同步只更新
+            // 已勾选条目并保留文件里的其他自定义字段，失败也不阻断应用启动。
+            if let Err(error) = crate::services::mcp::McpService::sync_enabled_for_app(
+                &app_state,
+                &crate::app_config::AppType::Pi,
+            ) {
+                log::warn!("✗ Failed to resync Pi MCP at startup: {error}");
+            }
+
             // 4. 导入提示词文件（表空时触发）
             if app_state.db.is_prompts_table_empty().unwrap_or(false) {
                 log::info!("Prompts table empty, importing from live configurations...");
