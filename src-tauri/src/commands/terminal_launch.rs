@@ -2034,6 +2034,7 @@ fn windows_start_command(
         .arg("start")
         .args(args)
         .env("PATH", effective_path)
+        .env_remove("TERM")
         .envs(envs.iter().copied())
         .creation_flags(CREATE_NO_WINDOW);
     command
@@ -2863,6 +2864,15 @@ mod tests {
             "{restored:?}"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_start_command_does_not_pass_a_dumb_term_to_the_terminal() {
+        let command = windows_start_command(&["/C", "exit", "0"], &[], "");
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "TERM" && value.is_none()));
     }
 
     #[cfg(target_os = "windows")]
