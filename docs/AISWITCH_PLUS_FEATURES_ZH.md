@@ -39,7 +39,7 @@
 
 - 历史 ZIP 不包含认证、配置、SQLite 或机器状态；导入只追加选定内容，不覆盖冲突文件。索引重建失败单独报告，列表刷新不因此取消。
 - 废纸篓保存会话文件本体，伴随目录保留。恢复前重新验证路径，原位置已有内容时拒绝覆盖；永久删除直接从磁盘删除产品废纸篓中的条目，不能恢复。
-- SQLite OpenCode/Hermes 会话暂不支持废纸篓；Antigravity、MiniMax Code、Kimi Code、DeepSeek Harness 需在原生工具中删除，以维护其存储一致性。
+- OpenCode V1/V2 的 SQLite 会话沿用同一个删除按钮，通过 OpenCode 官方删除命令连同子会话和关联记录永久删除，不进入废纸篓；确认框会明确提示不可恢复。Hermes SQLite 仍不支持废纸篓。Antigravity、MiniMax Code、Kimi Code、DeepSeek Harness 需在原生工具中删除，以维护其存储一致性。
 - Codex 移入废纸篓后，Codex Desktop 的索引和侧栏状态不会自动完整清理；之后打开旧索引仍可能遇到 `failed to resolve rollout path`。永久删除只清理废纸篓，不等同于完整的 Desktop 状态修复。
 - 所有条目永久删除成功后关闭弹窗；部分失败时保留失败项和选择状态，可重试或关闭。空列表也有明确关闭入口。
 

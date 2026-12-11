@@ -1897,7 +1897,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "OpenCode SQLite sessions will be permanently deleted and cannot be restored.",
+    "deleteLeadMixed": "File-based sessions move to the trash; OpenCode SQLite sessions are permanently deleted.",
+    "consequenceOpencode": "Permanently deleted from the OpenCode SQLite database; it does not enter the trash.",
+    "consequenceOpencodeMixed": "Legacy file sessions move to the trash; OpenCode SQLite sessions are permanently deleted."
   },
   "console": {
     "openLinkFailed": "Failed to open link:",

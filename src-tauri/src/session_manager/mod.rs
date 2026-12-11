@@ -270,9 +270,11 @@ fn delete_session_source(
             "Delete this session in ZCode so its history and usage records stay consistent".into(),
         );
     }
-    // SQLite sessions bypass the file-based deletion path
+    // OpenCode V1/V2 store sessions in SQLite. Use OpenCode's native delete
+    // command so child sessions, linked records, and the running service stay
+    // consistent; the file-based trash cannot represent this store.
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
-        return Err("SQLite OpenCode sessions cannot be moved to the session trash".to_string());
+        return providers::opencode::delete_session_sqlite(session_id, source_path);
     }
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
         return Err("SQLite Hermes sessions cannot be moved to the session trash".to_string());

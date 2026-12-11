@@ -1897,7 +1897,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "Сеансы OpenCode в SQLite будут удалены безвозвратно и не могут быть восстановлены.",
+    "deleteLeadMixed": "Файловые сеансы будут перемещены в корзину, а сеансы OpenCode в SQLite удалены безвозвратно.",
+    "consequenceOpencode": "Удаляется безвозвратно из базы OpenCode SQLite и не попадает в корзину.",
+    "consequenceOpencodeMixed": "Старые файловые сеансы перемещаются в корзину; сеансы OpenCode SQLite удаляются безвозвратно."
   },
   "console": {
     "openLinkFailed": "Не удалось открыть ссылку:",

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -789,8 +790,48 @@ pub fn delete_session(storage: &Path, path: &Path, session_id: &str) -> Result<b
     Ok(true)
 }
 
-/// Delete a session from the OpenCode SQLite database.
+/// Delete a session through OpenCode's native command.
+///
+/// The native command removes child sessions and lets the running OpenCode
+/// service release its runtime state and linked records. Verifying the
+/// database prevents a false success when the command targeted a different
+/// background service or data store.
 pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, String> {
+    delete_session_sqlite_with(session_id, source, run_opencode_session_delete)
+}
+
+#[derive(Debug)]
+struct SessionDeleteCommandResult {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn delete_session_sqlite_with<F>(session_id: &str, source: &str, run: F) -> Result<bool, String>
+where
+    F: FnOnce(&str, &Path) -> Result<SessionDeleteCommandResult, String>,
+{
+    let db_path = validate_sqlite_delete_source(session_id, source)?;
+    let result = run(session_id, &db_path)?;
+
+    if !result.success {
+        let detail = if !result.stderr.trim().is_empty() {
+            result.stderr.trim()
+        } else if !result.stdout.trim().is_empty() {
+            result.stdout.trim()
+        } else {
+            "OpenCode exited without an error message"
+        };
+        return Err(format!(
+            "OpenCode could not delete session {session_id}: {detail}"
+        ));
+    }
+
+    wait_for_session_removed(&db_path, session_id)?;
+    Ok(true)
+}
+
+fn validate_sqlite_delete_source(session_id: &str, source: &str) -> Result<PathBuf, String> {
     let (db_path, ref_session_id) = parse_sqlite_source(source)
         .ok_or_else(|| format!("Invalid SQLite source reference: {source}"))?;
     let db_path = db_path
@@ -809,84 +850,73 @@ pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, Str
         return Err("SQLite path does not match expected OpenCode database".to_string());
     }
 
-    let conn =
-        Connection::open(&db_path).map_err(|e| format!("Failed to open OpenCode database: {e}"))?;
+    Ok(db_path)
+}
 
-    let schema = detect_schema(&conn);
+fn run_opencode_session_delete(
+    session_id: &str,
+    db_path: &Path,
+) -> Result<SessionDeleteCommandResult, String> {
+    let db_env = db_path.to_string_lossy().into_owned();
+    let working_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let output = crate::commands::run_detected_tool_command_with_timeout(
+        PROVIDER_ID,
+        &["session", "delete", session_id],
+        Some(Duration::from_secs(20)),
+        &[("OPENCODE_DB", db_env)],
+        working_dir,
+    )?;
+    let stdout = crate::commands::decode_command_output(&output.stdout);
+    let stderr = crate::commands::decode_command_output(&output.stderr);
 
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| format!("Failed to begin transaction: {e}"))?;
+    Ok(SessionDeleteCommandResult {
+        success: output.status.success(),
+        stdout,
+        stderr,
+    })
+}
 
-    let deleted = match schema {
-        OpenCodeSchema::V2 => {
-            tx.execute(
-                "DELETE FROM session_message WHERE session_id = ?1",
+fn wait_for_session_removed(db_path: &Path, session_id: &str) -> Result<(), String> {
+    const ATTEMPTS: usize = 20;
+    let conn = Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("Failed to reopen OpenCode database after deletion: {e}"))?;
+    conn.busy_timeout(Duration::from_secs(2))
+        .map_err(|e| format!("Failed to wait for OpenCode database: {e}"))?;
+
+    for attempt in 0..ATTEMPTS {
+        if !sqlite_session_exists(&conn, session_id)? {
+            return Ok(());
+        }
+        if attempt + 1 < ATTEMPTS {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    Err(format!(
+        "OpenCode reported success, but session {session_id} is still present in the database"
+    ))
+}
+
+fn sqlite_session_exists(conn: &Connection, session_id: &str) -> Result<bool, String> {
+    for table in ["session_v2", "session"] {
+        if !sqlite_table_exists(conn, table) {
+            continue;
+        }
+        let exists = conn
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
                 [session_id],
+                |row| row.get::<_, i64>(0),
             )
-            .map_err(|e| format!("Failed to delete OpenCode V2 messages: {e}"))?;
-
-            // Best-effort cleanup of auxiliary V2 tables whose schema may evolve
-            for child in [
-                "session_part",
-                "session_pending",
-                "session_inbox",
-                "instruction_entry",
-                "instruction_state",
-            ] {
-                if sqlite_table_exists(&tx, child) {
-                    let _ = tx.execute(
-                        &format!("DELETE FROM {child} WHERE session_id = ?1"),
-                        [session_id],
-                    );
-                }
-            }
-            if sqlite_table_exists(&tx, "event_sequence") {
-                let _ = tx.execute(
-                    "DELETE FROM event_sequence WHERE aggregate_id = ?1",
-                    [session_id],
-                );
-            }
-            let mut deleted_count = tx
-                .execute("DELETE FROM session_v2 WHERE id = ?1", [session_id])
-                .map_err(|e| format!("Failed to delete OpenCode V2 session: {e}"))?;
-
-            // Also clean up legacy V1 tables if present (for mixed databases or migrated sessions)
-            if sqlite_table_exists(&tx, "session") {
-                if sqlite_table_exists(&tx, "part") {
-                    tx.execute("DELETE FROM part WHERE session_id = ?1", [session_id])
-                        .map_err(|e| format!("Failed to delete OpenCode parts: {e}"))?;
-                }
-                if sqlite_table_exists(&tx, "message") {
-                    tx.execute("DELETE FROM message WHERE session_id = ?1", [session_id])
-                        .map_err(|e| format!("Failed to delete OpenCode messages: {e}"))?;
-                }
-                let v1_deleted = tx
-                    .execute("DELETE FROM session WHERE id = ?1", [session_id])
-                    .map_err(|e| format!("Failed to delete OpenCode legacy session: {e}"))?;
-                deleted_count += v1_deleted;
-            }
-
-            deleted_count
+            .map_err(|e| format!("Failed to verify OpenCode session deletion: {e}"))?;
+        if exists != 0 {
+            return Ok(true);
         }
-        OpenCodeSchema::V1 => {
-            if sqlite_table_exists(&tx, "part") {
-                tx.execute("DELETE FROM part WHERE session_id = ?1", [session_id])
-                    .map_err(|e| format!("Failed to delete OpenCode parts: {e}"))?;
-            }
-            if sqlite_table_exists(&tx, "message") {
-                tx.execute("DELETE FROM message WHERE session_id = ?1", [session_id])
-                    .map_err(|e| format!("Failed to delete OpenCode messages: {e}"))?;
-            }
-            tx.execute("DELETE FROM session WHERE id = ?1", [session_id])
-                .map_err(|e| format!("Failed to delete OpenCode session: {e}"))?
-        }
-    };
-
-    tx.commit()
-        .map_err(|e| format!("Failed to commit session deletion: {e}"))?;
-
-    Ok(deleted > 0)
+    }
+    Ok(false)
 }
 
 fn parse_session_with_status(
@@ -1102,6 +1132,93 @@ mod tests {
     fn opencode_env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    fn delete_session_sqlite_direct(session_id: &str, db_path: &Path) -> Result<bool, String> {
+        let conn =
+            Connection::open(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
+        let schema = detect_schema(&conn);
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to begin transaction: {e}"))?;
+
+        let deleted = match schema {
+            OpenCodeSchema::V2 => {
+                tx.execute(
+                    "DELETE FROM session_message WHERE session_id = ?1",
+                    [session_id],
+                )
+                .map_err(|e| format!("Failed to delete V2 messages: {e}"))?;
+
+                for child in [
+                    "session_part",
+                    "session_pending",
+                    "session_inbox",
+                    "instruction_entry",
+                    "instruction_state",
+                ] {
+                    if sqlite_table_exists(&tx, child) {
+                        let _ = tx.execute(
+                            &format!("DELETE FROM {child} WHERE session_id = ?1"),
+                            [session_id],
+                        );
+                    }
+                }
+                if sqlite_table_exists(&tx, "event_sequence") {
+                    let _ = tx.execute(
+                        "DELETE FROM event_sequence WHERE aggregate_id = ?1",
+                        [session_id],
+                    );
+                }
+                let mut count = tx
+                    .execute("DELETE FROM session_v2 WHERE id = ?1", [session_id])
+                    .map_err(|e| format!("Failed to delete V2 session: {e}"))?;
+
+                if sqlite_table_exists(&tx, "session") {
+                    if sqlite_table_exists(&tx, "part") {
+                        tx.execute("DELETE FROM part WHERE session_id = ?1", [session_id])
+                            .map_err(|e| format!("Failed to delete legacy parts: {e}"))?;
+                    }
+                    if sqlite_table_exists(&tx, "message") {
+                        tx.execute("DELETE FROM message WHERE session_id = ?1", [session_id])
+                            .map_err(|e| format!("Failed to delete legacy messages: {e}"))?;
+                    }
+                    count += tx
+                        .execute("DELETE FROM session WHERE id = ?1", [session_id])
+                        .map_err(|e| format!("Failed to delete legacy session: {e}"))?;
+                }
+                count
+            }
+            OpenCodeSchema::V1 => {
+                if sqlite_table_exists(&tx, "part") {
+                    tx.execute("DELETE FROM part WHERE session_id = ?1", [session_id])
+                        .map_err(|e| format!("Failed to delete parts: {e}"))?;
+                }
+                if sqlite_table_exists(&tx, "message") {
+                    tx.execute("DELETE FROM message WHERE session_id = ?1", [session_id])
+                        .map_err(|e| format!("Failed to delete messages: {e}"))?;
+                }
+                tx.execute("DELETE FROM session WHERE id = ?1", [session_id])
+                    .map_err(|e| format!("Failed to delete session: {e}"))?
+            }
+        };
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit session deletion: {e}"))?;
+        Ok(deleted > 0)
+    }
+
+    fn delete_session_sqlite_without_cli(session_id: &str, source: &str) -> Result<bool, String> {
+        delete_session_sqlite_with(session_id, source, |id, db_path| {
+            if !delete_session_sqlite_direct(id, db_path)? {
+                return Err("Test session was not deleted".to_string());
+            }
+            Ok(SessionDeleteCommandResult {
+                success: true,
+                stdout: format!("Session {id} deleted"),
+                stderr: String::new(),
+            })
+        })
     }
 
     fn create_sqlite_schema(conn: &Connection) {
@@ -1402,7 +1519,8 @@ mod tests {
         drop(conn);
 
         let source = format!("sqlite:{}:ses_1", db_path.display());
-        let deleted = delete_session_sqlite("ses_1", &source).expect("delete sqlite session");
+        let deleted =
+            delete_session_sqlite_without_cli("ses_1", &source).expect("delete sqlite session");
         assert!(deleted);
 
         let conn = Connection::open(&db_path).expect("re-open sqlite db");
@@ -1431,6 +1549,56 @@ mod tests {
         assert_eq!(remaining_sessions, 0);
         assert_eq!(remaining_messages, 0);
         assert_eq!(remaining_parts, 0);
+
+        if let Some(value) = original_xdg {
+            std::env::set_var("XDG_DATA_HOME", value);
+        } else {
+            std::env::remove_var("XDG_DATA_HOME");
+        }
+    }
+
+    #[test]
+    fn delete_session_sqlite_reports_native_command_failure() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _guard = opencode_env_lock().lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original_xdg = std::env::var_os("XDG_DATA_HOME");
+        std::env::set_var("XDG_DATA_HOME", temp.path());
+
+        let base_dir = temp.path().join("opencode");
+        std::fs::create_dir_all(&base_dir).expect("create base dir");
+        let db_path = base_dir.join("opencode.db");
+        let conn = Connection::open(&db_path).expect("open sqlite db");
+        create_sqlite_schema(&conn);
+        conn.execute(
+            "INSERT INTO session (id, title, directory, time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5)",
+            ("ses_1", "Session", "/tmp/project-a", 1000_i64, 3000_i64),
+        )
+        .expect("insert session");
+        drop(conn);
+
+        let source = format!("sqlite:{}:ses_1", db_path.display());
+        let err = delete_session_sqlite_with("ses_1", &source, |_, _| {
+            Ok(SessionDeleteCommandResult {
+                success: false,
+                stdout: String::new(),
+                stderr: "Session not found: ses_1".to_string(),
+            })
+        })
+        .expect_err("native command failure should be reported");
+        assert!(err.contains("Session not found: ses_1"));
+
+        let conn = Connection::open(&db_path).expect("re-open sqlite db");
+        let remaining: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM session WHERE id = 'ses_1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count sessions");
+        assert_eq!(remaining, 1);
 
         if let Some(value) = original_xdg {
             std::env::set_var("XDG_DATA_HOME", value);
@@ -1641,7 +1809,8 @@ mod tests {
         drop(conn);
 
         let source = format!("sqlite:{}:ses_v2_1", db_path.display());
-        let deleted = delete_session_sqlite("ses_v2_1", &source).expect("delete v2 sqlite session");
+        let deleted = delete_session_sqlite_without_cli("ses_v2_1", &source)
+            .expect("delete v2 sqlite session");
         assert!(deleted);
 
         let conn = Connection::open(&db_path).expect("re-open sqlite db");
@@ -1925,9 +2094,13 @@ mod tests {
         assert_eq!(v2_msgs[0].content, "From V2 table");
 
         // Delete the post-migration V1 session
-        assert!(delete_session_sqlite("ses_v1_post", &v1_source).expect("delete v1_post"));
+        assert!(
+            delete_session_sqlite_without_cli("ses_v1_post", &v1_source).expect("delete v1_post")
+        );
         // Delete the migrated session (should clean up both session_v2 and legacy session)
-        assert!(delete_session_sqlite("ses_migrated", &v2_source).expect("delete migrated"));
+        assert!(
+            delete_session_sqlite_without_cli("ses_migrated", &v2_source).expect("delete migrated")
+        );
 
         let conn = Connection::open(&db_path).expect("re-open sqlite db");
         let remaining_v2: i64 = conn

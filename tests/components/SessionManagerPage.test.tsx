@@ -895,6 +895,93 @@ describe("SessionManagerPage", () => {
     expect(screen.getByText("Beta Session")).toBeInTheDocument();
   });
 
+  it("warns that OpenCode SQLite sessions are permanently deleted", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "opencode",
+          sessionId: "ses_v2_sqlite",
+          title: "OpenCode SQLite",
+          projectDir: null,
+          createdAt: now - HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
+          resumeCommand: "opencode --session ses_v2_sqlite",
+        },
+      ],
+      {},
+    );
+    renderPage("opencode");
+    await screen.findByText("OpenCode SQLite");
+    openRow("OpenCode SQLite");
+    await screen.findByRole("heading", { level: 1, name: "OpenCode SQLite" });
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "OpenCode SQLite 的更多操作",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "删除…" }),
+    );
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "OpenCode 的 SQLite 会话会被永久删除，无法恢复。",
+    );
+    expect(dialog).toHaveTextContent(
+      "通过 OpenCode 官方删除流程永久删除，不会进入废纸篓。",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  });
+
+  it("distinguishes mixed OpenCode file and SQLite deletes", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "opencode",
+          sessionId: "ses_v2_sqlite",
+          title: "OpenCode SQLite",
+          projectDir: null,
+          createdAt: now - HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
+        },
+        {
+          providerId: "opencode",
+          sessionId: "ses_legacy_file",
+          title: "OpenCode Legacy",
+          projectDir: null,
+          createdAt: now - 2 * HOUR,
+          lastActiveAt: now - 2 * HOUR,
+          sourcePath: "C:/mock/opencode/storage/message/ses_legacy_file",
+        },
+      ],
+      {},
+    );
+    renderPage("opencode");
+    await screen.findByText("OpenCode SQLite");
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择 OpenCode SQLite" }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择 OpenCode Legacy" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "删除 2 个会话…" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。",
+    );
+    expect(dialog).toHaveTextContent(
+      "旧版文件会话会移入废纸篓；SQLite 会话会被永久删除。",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  });
+
   it("selects several sessions and deletes them in one batch", async () => {
     const deleteMany = vi.spyOn(sessionsApi, "deleteMany");
     renderPage("codex");

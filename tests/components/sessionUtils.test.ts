@@ -8,6 +8,7 @@ import {
   groupSessionsByProject,
   groupSessionsByTime,
   isArchivedSession,
+  isPermanentDeleteSession,
   formatMessageTime,
   nativeDeleteHintKey,
 } from "@/components/sessions/utils";
@@ -64,6 +65,23 @@ describe("session utils", () => {
     };
     expect(canDeleteSession(zcode)).toBe(false);
     expect(nativeDeleteHintKey(zcode)).toBe("sessionManager.zcodeDeleteHint");
+  });
+
+  it("marks OpenCode SQLite sessions as permanent deletes", () => {
+    const sqlite: SessionMeta = {
+      providerId: "opencode",
+      sessionId: "ses_v2",
+      sourcePath: "sqlite:C:/data/opencode.db:ses_v2",
+    };
+    expect(isPermanentDeleteSession(sqlite)).toBe(true);
+    expect(canDeleteSession(sqlite)).toBe(true);
+    expect(
+      isPermanentDeleteSession({
+        providerId: "opencode",
+        sessionId: "legacy",
+        sourcePath: "C:/data/session/message/legacy",
+      }),
+    ).toBe(false);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

@@ -87,6 +87,11 @@ export const nativeDeleteHintKey = (
       : undefined
     : NATIVE_DELETE_HINT_KEYS[session.providerId];
 
+/** OpenCode SQLite sessions are deleted in place because the trash stores file snapshots. */
+export const isPermanentDeleteSession = (session: SessionMeta) =>
+  session.providerId === "opencode" &&
+  Boolean(session.sourcePath?.startsWith("sqlite:"));
+
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);
 

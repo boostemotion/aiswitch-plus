@@ -1897,7 +1897,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "OpenCode の SQLite セッションは完全に削除され、復元できません。",
+    "deleteLeadMixed": "ファイルセッションはゴミ箱へ移動し、OpenCode の SQLite セッションは完全に削除されます。",
+    "consequenceOpencode": "OpenCode の SQLite データベースから完全に削除され、ゴミ箱には入りません。",
+    "consequenceOpencodeMixed": "旧形式のファイルセッションはゴミ箱へ移動し、OpenCode SQLite セッションは完全に削除されます。"
   },
   "console": {
     "openLinkFailed": "リンクを開けませんでした:",

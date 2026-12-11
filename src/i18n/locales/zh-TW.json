@@ -1897,7 +1897,11 @@
     "trashSelected": "已选择 {{count}} 项",
     "trashSelectionHint": "选择会话以执行操作",
     "trashRestoreSelected": "恢复所选",
-    "codexHistoryExportButton": "导出 {{count}} 个 Codex 会话"
+    "codexHistoryExportButton": "导出 {{count}} 个 Codex 会话",
+    "deleteLeadPermanent": "OpenCode 的 SQLite 工作階段會被永久刪除，無法復原。",
+    "deleteLeadMixed": "檔案工作階段會移入資源回收筒；OpenCode SQLite 工作階段會被永久刪除。",
+    "consequenceOpencode": "從 OpenCode SQLite 資料庫永久刪除，不會進入資源回收筒。",
+    "consequenceOpencodeMixed": "舊版檔案工作階段會移至資源回收筒；OpenCode SQLite 工作階段會永久刪除。"
   },
   "console": {
     "openLinkFailed": "開啟連結失敗：",

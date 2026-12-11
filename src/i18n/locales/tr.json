@@ -1826,7 +1826,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "OpenCode SQLite oturumları kalıcı olarak silinir ve geri yüklenemez.",
+    "deleteLeadMixed": "Dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir.",
+    "consequenceOpencode": "OpenCode SQLite veritabanından kalıcı olarak silinir; çöp kutusuna taşınmaz.",
+    "consequenceOpencodeMixed": "Eski dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir."
   },
   "console": {
     "openLinkFailed": "Bağlantı açılamadı:",

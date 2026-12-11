@@ -1897,7 +1897,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "OpenCode SQLite 세션은 영구 삭제되며 복구할 수 없습니다.",
+    "deleteLeadMixed": "파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다.",
+    "consequenceOpencode": "OpenCode SQLite 데이터베이스에서 영구 삭제되며 휴지통에 들어가지 않습니다.",
+    "consequenceOpencodeMixed": "기존 파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다."
   },
   "console": {
     "openLinkFailed": "링크를 열지 못했습니다:",

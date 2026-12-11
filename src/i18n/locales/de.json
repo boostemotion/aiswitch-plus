@@ -1897,7 +1897,11 @@
     "trashSelected": "{{count}} selected",
     "trashSelectionHint": "Select sessions to restore or delete",
     "trashRestoreSelected": "Restore selected",
-    "codexHistoryExportButton": "Export {{count}} Codex sessions"
+    "codexHistoryExportButton": "Export {{count}} Codex sessions",
+    "deleteLeadPermanent": "OpenCode-SQLite-Sitzungen werden endgültig gelöscht und können nicht wiederhergestellt werden.",
+    "deleteLeadMixed": "Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht.",
+    "consequenceOpencode": "Wird endgültig aus der OpenCode-SQLite-Datenbank gelöscht und nicht in den Papierkorb verschoben.",
+    "consequenceOpencodeMixed": "Legacy-Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht."
   },
   "console": {
     "openLinkFailed": "Link konnte nicht geöffnet werden:",

@@ -10,6 +10,7 @@ import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { SessionMeta } from "@/types";
 import {
   formatSessionTitle,
+  isPermanentDeleteSession,
   isSessionAppId,
   SESSION_APP_IDS,
   SESSION_SOURCE_PATHS,
@@ -36,6 +37,13 @@ export function SessionDeleteDialog({
   const { t } = useTranslation();
   const list = targets ?? [];
   const single = list.length === 1;
+  const permanentCount = list.filter(isPermanentDeleteSession).length;
+  const deleteLeadKey =
+    permanentCount === 0
+      ? "sessionManager.deleteLead"
+      : permanentCount === list.length
+        ? "sessionManager.deleteLeadPermanent"
+        : "sessionManager.deleteLeadMixed";
 
   const perApp = new Map<string, number>();
   list.forEach((session) =>
@@ -63,6 +71,29 @@ export function SessionDeleteDialog({
         return t("sessionManager.consequenceGrok", {
           defaultValue: "删除这个会话的整个目录。",
         });
+      case "opencode": {
+        const opencodeSessions = list.filter(
+          (session) => session.providerId === "opencode",
+        );
+        const permanent = opencodeSessions.filter(
+          isPermanentDeleteSession,
+        ).length;
+        if (permanent === opencodeSessions.length) {
+          return t("sessionManager.consequenceOpencode", {
+            defaultValue:
+              "通过 OpenCode 官方删除流程永久删除，不会进入废纸篓。",
+          });
+        }
+        if (permanent > 0) {
+          return t("sessionManager.consequenceOpencodeMixed", {
+            defaultValue: "旧版文件会话会移入废纸篓；SQLite 会话会被永久删除。",
+          });
+        }
+        return t("sessionManager.consequenceGeneric", {
+          defaultValue: "将 {{app}} 的会话记录移入废纸篓。",
+          app: name,
+        });
+      }
       default:
         return t("sessionManager.consequenceGeneric", {
           defaultValue: "从 {{app}} 的本地记录中永久删除。",
@@ -97,8 +128,13 @@ export function SessionDeleteDialog({
                   })}
             </DialogTitle>
             <DialogDescription className="text-body text-fg-2">
-              {t("sessionManager.deleteLead", {
-                defaultValue: "会话将移入废纸篓，可恢复到原位置。",
+              {t(deleteLeadKey, {
+                defaultValue:
+                  permanentCount === list.length
+                    ? "OpenCode 的 SQLite 会话会被永久删除，无法恢复。"
+                    : permanentCount > 0
+                      ? "文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。"
+                      : "会话将移入废纸篓，可恢复到原位置。",
               })}
             </DialogDescription>
           </div>
