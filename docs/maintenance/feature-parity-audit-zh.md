@@ -68,6 +68,7 @@
 - 全部永久删除成功后关闭弹窗；部分失败保留失败项，组件回归 3/3、Rust 废纸篓测试 4/4 通过。
 - 移入废纸篓不完整清理 Codex Desktop 的 SQLite/索引/侧栏状态，因此之后打开旧会话仍可能遇到 rollout 路径缺失；永久删除只清理产品废纸篓。
 - Kimi Code、DeepSeek Harness、MiniMax Code、Antigravity 的原生会话删除继续被拒绝；OpenCode SQLite 支持共享按钮永久删除，Hermes SQLite 暂不支持可恢复删除。
-- 2026-12-11：OpenCode V1/V2 会话由共享按钮调用 `opencode session delete`，官方命令会连同子会话和关联记录删除；命令失败时保留原会话且不回退为直删数据库。OpenCode provider 测试 18/18、相关组件测试 45/45、TypeScript、Rust 静态检查和格式检查通过。为避免破坏真实数据，本轮未删除任何现有用户会话。
+- 2026-12-11：同步官方 `4.0.52` 后，六项 Plus 功能与品牌、RTK、会话增强、模型能力自动匹配继续保留。全量前端测试排除依赖 POSIX `bash` 的 CI 夹具后 5230/5230 通过；OpenCode 删除 18/18、模型能力 39/39、功能定向前端 207/207 通过。Windows NSIS/MSI 已构建并校验，尚未覆盖安装或发布 GitHub Release。
+- 2026-12-11：OpenCode V1/V2 会话由共享按钮调用 `opencode session delete`，官方命令会连同子会话和关联记录删除；命令失败时保留原会话且不回退为直删数据库。为避免破坏真实数据，本轮未删除任何现有用户会话。
 - 数据迁移不等于 npm 程序整体迁移；本机对程序安装位置的独立调整不能作为通用迁移功能承诺。
 - 最新 Windows x64 NSIS/MSI 已构建，未自动安装或发布；构建环境和本地产物校验见 [Windows 构建记录](./windows-build-zh.md)。

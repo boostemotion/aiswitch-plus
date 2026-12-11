@@ -74,7 +74,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-测试与构建记录见下方维护文档；编译和模拟测试通过不代表已完成所有真实 CLI 升级、系统通知、整体迁移或覆盖安装验收。
+2026-12-11 的 `4.0.52` 源码已通过 TypeScript、格式与 Rust 静态检查；全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。NSIS 与 MSI 已构建并校验版本、大小和 SHA-256。编译与模拟测试通过仍不代表真实 CLI 升级、系统通知、整体迁移或覆盖安装已经验收。
 
 - [功能对照审计及待办](./maintenance/feature-parity-audit-zh.md)
 - [上游基线、移植与验证记录](./maintenance/upstream-rebuild-zh.md)

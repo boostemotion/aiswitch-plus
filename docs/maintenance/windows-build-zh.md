@@ -1,6 +1,18 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-05。当前源码版本 `4.0.47`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-11。当前源码版本 `4.0.52`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+
+## 2026-12-11 的 4.0.52 构建
+
+上游同步合并提交为 `098d193`，版本号、Cargo 和 Tauri 配置均为 `4.0.52`，产品名继续使用 `AIswitch+`。
+
+- 验证：TypeScript、Prettier、rustfmt、`cargo check --locked --offline` 均通过；全量前端测试排除依赖 `bash` 的 CI 工作流夹具后为 383 个测试文件、5230 项全部通过。当前 Windows 环境没有可直接执行的 `bash`，该 33 项 CI 夹具中有 28 项在调用外部 `bash` 时失败，其余 5 项通过；这不是应用功能回归。
+- Rust 定向回归：OpenCode 会话删除 18/18、模型列表与模型能力 39/39 通过。
+- 构建命令：`vcvars64.bat` + `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4`、`CARGO_BUILD_JOBS=1`，执行 `pnpm exec tauri build --ci --no-sign --bundles nsis msi -- --locked --offline`。Release 编译约 11 分 47 秒，NSIS 和 MSI 均完成。
+- Release EXE：`src-tauri/target/release/cc-switch.exe`，56,704,512 字节，产品名 `AIswitch+`，文件/产品版本 `4.0.52`，SHA-256 `CA47E7EE5307B641CDF8AB20DFDA907B6AC7B1A056660887B5E17CF53BD08577`。
+- NSIS：`src-tauri/target/release/bundle/nsis/AIswitch+_4.0.52_x64-setup.exe`，16,204,800 字节（15.45 MiB），文件/产品版本 `4.0.52`，SHA-256 `455FEC8F29FE99A52107752F8EC65288AF93A1F233A9A3CB8742B29830E61EC2`。
+- MSI：`src-tauri/target/release/bundle/msi/AIswitch+_4.0.52_x64_en-US.msi`，21,843,968 字节（20.83 MiB），生成的 WiX 元数据为产品名 `AIswitch+`、版本 `4.0.52`，SHA-256 `272F53DA3C1408288A16382C1D7FC0C3F7D8D6679CA2F490A02C68B995A4E6BE`。
+- 构建日志：`src-tauri/target/windows-build-4.0.52.log`。三份产物均未签名、未覆盖安装、未创建 GitHub Release。直接运行 EXE 会读取当前用户配置；本轮未把自动启动结果当作隔离界面验收。
 
 ## 项目与工具
 
