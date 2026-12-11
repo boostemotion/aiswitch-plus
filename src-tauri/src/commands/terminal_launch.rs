@@ -2035,6 +2035,9 @@ fn windows_start_command(
         .args(args)
         .env("PATH", effective_path)
         .env_remove("TERM")
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR")
+        .env_remove("CLICOLOR_FORCE")
         .envs(envs.iter().copied())
         .creation_flags(CREATE_NO_WINDOW);
     command
@@ -2873,6 +2876,11 @@ mod tests {
         assert!(command
             .get_envs()
             .any(|(key, value)| key == "TERM" && value.is_none()));
+        for key in ["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"] {
+            assert!(command
+                .get_envs()
+                .any(|(env_key, value)| env_key == key && value.is_none()));
+        }
     }
 
     #[cfg(target_os = "windows")]
