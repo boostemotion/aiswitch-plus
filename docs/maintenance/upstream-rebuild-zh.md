@@ -92,7 +92,7 @@ Windows x64 NSIS/MSI 已重新构建成功，产品与文件版本均为 `4.0.26
 | 工具安装/更新诊断 | 设置 → 应用增强；记录真实子进程结果，最多保留 100 条日志 |
 | 只检查版本并打开发布页 | 前后端均禁用应用内下载安装；检查 AIswitch+ 自己的发布源，避免把官方安装包当作本产品更新 |
 
-目录迁移现增加 Pi、MiniMax Code、Kimi Code、DeepSeek Harness：分别使用官方适配器解析的 `.pi/agent`、`.minimax`、`.kimi-code`、`.dsh` 数据目录。沿用 Pi 设置目录及 `PI_CODING_AGENT_DIR`、`MINIMAX_DATA_DIR` / `MAVIS_DATA_DIR`、`KIMI_CODE_HOME`、`DSH_HOME` 环境变量规则；将当前数据目录迁往所选目标，原目录保留 Junction，不修改 CLI 环境变量或程序安装位置。Pi 的外部 `sessionDir` 和项目目录不在迁移范围内。迁移保留符合条件的外部绝对符号链接，不跟随嵌套 Junction；不支持的链接会使迁移报错。
+目录迁移曾在历史版本增加 Pi、MiniMax Code、Kimi Code、DeepSeek Harness。**2026-12-11 起，应用增强只保留 Pi；MiniMax Code、Kimi Code、DeepSeek Harness 三个迁移入口和后端工具变体已删除，不再作为当前功能。** Pi 继续使用官方适配器解析的 `.pi/agent` 目录，并沿用 `PI_CODING_AGENT_DIR`；将当前数据目录迁往所选目标，原目录保留 Junction，不修改 CLI 环境变量或程序安装位置。Pi 的外部 `sessionDir` 和项目目录不在迁移范围内。
 
 迁移前须退出对应工具，并等待安装、升级或卸载结束；本轮按用户决定未增加跨操作互斥锁，也未扩展到运行进程自动检测。
 
@@ -159,9 +159,9 @@ MSVC 工具实际存在，先前找不到 `cl.exe` 是新终端未加载开发�
 ## 2026-11-01 程序位置与迁移边界
 
 - 应用页默认建议 `D:\AI`，程序目标为 `<根目录>\<工具名>\program`；Oh My Pi 使用官方 Binary 安装器，补充其 Windows 默认原生入口检测。
-- 检测到 Pi、DeepSeek、Oh My Pi、MiniMax Code、Kimi Code、OpenCode 或 Antigravity 的部分目录嵌套会导致程序或数据入口失效时，拒绝对应的单独迁移。该检查只覆盖已识别路径，不是通用整体迁移或进程锁。
+- 检测到 Pi、Oh My Pi、OpenCode 或 Antigravity 的部分目录嵌套会导致程序或数据入口失效时，拒绝对应的单独迁移。该检查只覆盖仍保留迁移入口的已识别路径，不是通用整体迁移或进程锁。
 - 本机手动整理 Pi、DeepSeek 的 npm Junction，使其直接指向各自 D 盘程序目录；npm 共享缓存调整到 `D:\DevTools\npm-cache`。这些是本机操作，不能作为产品功能或其他机器状态的证明。
-- 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收；MiniMax Code 和 Kimi Code 尚未安装，但包含在目标范围。目录功能现状统一维护在[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。
+- 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收。2026-12-11 起 MiniMax Code、Kimi Code、DeepSeek Harness 不再包含应用增强迁移目标。目录功能现状统一维护在[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。
 
 ## 2026-11-01 跟进 4.0.23
 

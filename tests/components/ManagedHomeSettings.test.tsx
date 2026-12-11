@@ -37,9 +37,6 @@ describe("managed data directories", () => {
 
   it.each([
     ["pi", "Pi"],
-    ["mcode", "MiniMax Code"],
-    ["kimi", "Kimi Code"],
-    ["dsh", "DeepSeek Harness"],
     ["omp", "Oh My Pi"],
     ["hermes", "Hermes"],
   ])(
@@ -124,6 +121,6 @@ describe("managed data directories", () => {
     );
     await screen.findAllByText("E:/actual/data");
     expect(screen.queryByText("D:/AI/suggested")).not.toBeInTheDocument();
-    expect(screen.getAllByText("· 已迁移")).toHaveLength(11);
+    expect(screen.getAllByText("· 已迁移")).toHaveLength(8);
   });
 });

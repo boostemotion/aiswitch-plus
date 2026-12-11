@@ -33,9 +33,6 @@ fn merge_settings_for_save(
     incoming.opencode_home_dir = existing.opencode_home_dir.clone();
     incoming.agy_home_dir = existing.agy_home_dir.clone();
     incoming.pi_home_dir = existing.pi_home_dir.clone();
-    incoming.mcode_home_dir = existing.mcode_home_dir.clone();
-    incoming.kimi_home_dir = existing.kimi_home_dir.clone();
-    incoming.dsh_home_dir = existing.dsh_home_dir.clone();
     incoming.hermes_home_dir = existing.hermes_home_dir.clone();
     incoming.omp_home_dir = existing.omp_home_dir.clone();
     match (&mut incoming.webdav_sync, &existing.webdav_sync) {

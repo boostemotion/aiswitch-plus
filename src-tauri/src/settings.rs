@@ -552,12 +552,6 @@ pub struct AppSettings {
     pub agy_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_home_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcode_home_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kimi_home_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dsh_home_dir: Option<String>,
     /// Hermes 整体迁移的厂商根目录；实际包含 `home` 与 `desktop` 两个受管子目录。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes_home_dir: Option<String>,
@@ -882,9 +876,6 @@ impl Default for AppSettings {
             opencode_home_dir: None,
             agy_home_dir: None,
             pi_home_dir: None,
-            mcode_home_dir: None,
-            kimi_home_dir: None,
-            dsh_home_dir: None,
             hermes_home_dir: None,
             omp_home_dir: None,
             copilot_vscode: Default::default(),
@@ -1024,9 +1015,6 @@ impl AppSettings {
             &mut self.opencode_home_dir,
             &mut self.agy_home_dir,
             &mut self.pi_home_dir,
-            &mut self.mcode_home_dir,
-            &mut self.kimi_home_dir,
-            &mut self.dsh_home_dir,
             &mut self.hermes_home_dir,
             &mut self.omp_home_dir,
         ] {

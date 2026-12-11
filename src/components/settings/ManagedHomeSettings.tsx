@@ -18,20 +18,10 @@ const TOOLS = [
   ["agy", "Antigravity"],
   ["hermes", "Hermes"],
   ["pi", "Pi"],
-  ["mcode", "MiniMax Code"],
-  ["kimi", "Kimi Code"],
-  ["dsh", "DeepSeek Harness"],
   ["omp", "Oh My Pi"],
 ] as const;
 type Tool = (typeof TOOLS)[number][0];
-const ADDITIONAL_TOOLS = new Set<Tool>([
-  "hermes",
-  "pi",
-  "mcode",
-  "kimi",
-  "dsh",
-  "omp",
-]);
+const ADDITIONAL_TOOLS = new Set<Tool>(["hermes", "pi", "omp"]);
 const HOME_STATUS_COMMANDS: Record<Tool, string> = {
   claude: "get_claude_home_status",
   codex: "get_codex_home_status",
@@ -40,9 +30,6 @@ const HOME_STATUS_COMMANDS: Record<Tool, string> = {
   agy: "get_agy_home_status",
   hermes: "get_additional_home_status",
   pi: "get_additional_home_status",
-  mcode: "get_additional_home_status",
-  kimi: "get_additional_home_status",
-  dsh: "get_additional_home_status",
   omp: "get_additional_home_status",
 };
 const HOME_PREPARE_COMMANDS: Record<Tool, string> = {
@@ -53,9 +40,6 @@ const HOME_PREPARE_COMMANDS: Record<Tool, string> = {
   agy: "prepare_agy_home",
   hermes: "prepare_additional_home",
   pi: "prepare_additional_home",
-  mcode: "prepare_additional_home",
-  kimi: "prepare_additional_home",
-  dsh: "prepare_additional_home",
   omp: "prepare_additional_home",
 };
 interface HomeStatus {

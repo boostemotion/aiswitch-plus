@@ -5,9 +5,6 @@ use std::path::PathBuf;
 pub enum AdditionalHomeTool {
     Hermes,
     Pi,
-    Mcode,
-    Kimi,
-    Dsh,
     Omp,
 }
 
@@ -22,9 +19,6 @@ impl AdditionalHomeTool {
             Self::Pi => crate::pi_config::get_pi_agent_dir()
                 .map(|path| vec![path])
                 .map_err(|error| error.to_string()),
-            Self::Mcode => Ok(vec![crate::mcode_config::data_dir()]),
-            Self::Kimi => Ok(vec![crate::kimi_config::data_dir()]),
-            Self::Dsh => Ok(vec![crate::dsh_config::data_dir()]),
             Self::Omp => crate::omp_config::get_omp_data_dir()
                 .map(|path| vec![path])
                 .map_err(|error| error.to_string()),
@@ -43,9 +37,6 @@ impl AdditionalHomeTool {
         let (saved, fallback) = match self {
             Self::Hermes => (settings.hermes_home_dir, r"D:\AI\hermes"),
             Self::Pi => (settings.pi_home_dir, r"D:\AI\pi"),
-            Self::Mcode => (settings.mcode_home_dir, r"D:\AI\minimax"),
-            Self::Kimi => (settings.kimi_home_dir, r"D:\AI\kimi"),
-            Self::Dsh => (settings.dsh_home_dir, r"D:\AI\deepseek"),
             Self::Omp => (settings.omp_home_dir, r"D:\AI\omp"),
         };
         saved
@@ -99,9 +90,6 @@ impl AdditionalHomeTool {
         crate::settings::mutate_settings(|settings| match self {
             Self::Hermes => settings.hermes_home_dir = path,
             Self::Pi => settings.pi_home_dir = path,
-            Self::Mcode => settings.mcode_home_dir = path,
-            Self::Kimi => settings.kimi_home_dir = path,
-            Self::Dsh => settings.dsh_home_dir = path,
             Self::Omp => settings.omp_home_dir = path,
         })
         .map_err(|error| error.to_string())
@@ -187,27 +175,9 @@ fn prevent_data_only_relocation_of_program(
     tool: AdditionalHomeTool,
     target: &std::path::Path,
 ) -> Result<(), String> {
-    let tool_name = match tool {
-        AdditionalHomeTool::Mcode => Some("mcode"),
-        AdditionalHomeTool::Kimi => Some("kimi"),
-        _ => None,
-    };
-    if let Some(name) = tool_name {
-        if search_paths_contain_nested_launcher(
-            &tool.source()?,
-            target,
-            name,
-            &super::misc::build_tool_search_paths(name),
-        ) {
-            return Err(format!("{name} 的程序入口位于当前数据目录内，单独迁移数据会导致入口失效；当前版本暂不能整体迁移此布局。"));
-        }
-    }
     let program = match tool {
         AdditionalHomeTool::Pi => {
             super::misc::program_locations::program_dir_for_display("pi").map(PathBuf::from)
-        }
-        AdditionalHomeTool::Dsh => {
-            super::misc::program_locations::program_dir_for_display("dsh").map(PathBuf::from)
         }
         AdditionalHomeTool::Omp => dirs::data_local_dir()
             .map(|path| path.join("omp").join("omp.exe"))
@@ -276,20 +246,6 @@ if ($matches.Count -gt 0) {
         "无法确认 Hermes 是否已退出，迁移已取消。{}",
         if stderr.is_empty() { detail } else { stderr }
     ))
-}
-
-#[cfg(target_os = "windows")]
-fn search_paths_contain_nested_launcher(
-    source: &std::path::Path,
-    target: &std::path::Path,
-    name: &str,
-    search_paths: &[PathBuf],
-) -> bool {
-    search_paths.iter().any(|dir| {
-        ["exe", "cmd", "ps1"].iter().any(|extension| {
-            relocation_would_orphan(source, target, &dir.join(format!("{name}.{extension}")))
-        })
-    })
 }
 
 #[cfg(target_os = "windows")]
@@ -641,29 +597,6 @@ mod tests {
     use std::{env, ffi::OsString, fs};
 
     #[test]
-    fn additional_installers_cannot_be_orphaned_by_data_relocation() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("data");
-        let bin = source.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        for name in ["mcode", "kimi"] {
-            fs::write(bin.join(format!("{name}.exe")), "program").unwrap();
-            assert!(search_paths_contain_nested_launcher(
-                &source,
-                &root.path().join("other"),
-                name,
-                std::slice::from_ref(&bin),
-            ));
-            assert!(!search_paths_contain_nested_launcher(
-                &source,
-                &source,
-                name,
-                std::slice::from_ref(&bin),
-            ));
-        }
-    }
-
-    #[test]
     fn relocation_rejects_a_nested_live_program_but_allows_the_same_location() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("data");
@@ -708,10 +641,6 @@ mod tests {
             let keys = [
                 "CC_SWITCH_TEST_HOME",
                 "PI_CODING_AGENT_DIR",
-                "MINIMAX_DATA_DIR",
-                "MAVIS_DATA_DIR",
-                "KIMI_CODE_HOME",
-                "DSH_HOME",
                 "PI_CONFIG_DIR",
                 "HERMES_HOME",
                 "APPDATA",
@@ -881,9 +810,6 @@ mod tests {
         let home = crate::config::get_home_dir();
         for (tool, relative) in [
             (AdditionalHomeTool::Pi, ".pi/agent"),
-            (AdditionalHomeTool::Mcode, ".minimax"),
-            (AdditionalHomeTool::Kimi, ".kimi-code"),
-            (AdditionalHomeTool::Dsh, ".dsh"),
             (AdditionalHomeTool::Omp, ".omp/agent"),
         ] {
             let source = tool.source().unwrap();
@@ -945,13 +871,7 @@ mod tests {
     fn additional_tools_migrate_the_native_environment_override() {
         let _home = IsolatedHome::new();
         let home = crate::config::get_home_dir();
-        for (tool, key) in [
-            (AdditionalHomeTool::Pi, "PI_CODING_AGENT_DIR"),
-            (AdditionalHomeTool::Mcode, "MINIMAX_DATA_DIR"),
-            (AdditionalHomeTool::Mcode, "MAVIS_DATA_DIR"),
-            (AdditionalHomeTool::Kimi, "KIMI_CODE_HOME"),
-            (AdditionalHomeTool::Dsh, "DSH_HOME"),
-        ] {
+        for (tool, key) in [(AdditionalHomeTool::Pi, "PI_CODING_AGENT_DIR")] {
             let source = home.join(key);
             env::set_var(key, &source);
             assert_eq!(tool.source().unwrap(), source);

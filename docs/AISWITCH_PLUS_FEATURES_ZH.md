@@ -23,7 +23,7 @@
 ### 迁移边界
 
 - Windows 应用页对 Claude Code、Codex、Gemini CLI、OpenCode、OpenClaw、Pi、DeepSeek Harness 和 Oh My Pi 提供首次安装程序位置选择。默认建议根目录为 `D:\AI`，目标为 `<根目录>\<工具名>\program`；Oh My Pi 使用 `oh-my-pi`，DeepSeek 当前使用命令名 `dsh`。Oh My Pi 使用官方 Binary 安装器，其余使用 npm。MiniMax Code、Kimi Code、Grok 和 Antigravity 当前没有该选择入口。
-- 应用增强中的数据迁移与程序安装位置通常是两个独立操作，不会自动把程序、会话、附件、缓存和配置一起迁移。普通数据目录迁移覆盖 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi、Oh My Pi、MiniMax Code、Kimi Code、DeepSeek Harness 的对应受管路径；Antigravity 入口主要处理程序目录，不等同于所有会话数据迁移。
+- 应用增强中的数据迁移与程序安装位置通常是两个独立操作，不会自动把程序、会话、附件、缓存和配置一起迁移。普通数据目录迁移覆盖 Claude Code、Codex、Grok Build、OpenCode、Antigravity、Pi 和 Oh My Pi 的对应受管路径；Antigravity 入口主要处理程序目录，不等同于所有会话数据迁移。2026-12-11 起 MiniMax Code、Kimi Code、DeepSeek Harness 不再提供应用增强中的迁移入口，这三个应用的其他官方能力保持不变。
 - Hermes 使用独立整体布局：`%LOCALAPPDATA%\hermes` 整体迁往所选根目录的 `home`，`%APPDATA%\Hermes` 整体迁往 `desktop`，默认厂商根目录为 `D:\AI\hermes`。两处原路径分别保留 Junction；程序、会话、配置、认证、Skills、插件、缓存及 Desktop 用户状态均随目录移动。AIswitch+ 的 `hermes_config_dir` 只影响配置读取覆盖，不会被误当作 Hermes 实际 Home。
 - Hermes 安装中的内部 Junction 会在新根目录按相对目标安全重建；只接受仍位于 Hermes 管理树内的 Junction。迁移器会在复制前检查 Hermes Desktop、CLI 和 gateway，检测到运行进程时返回错误并停止迁移。
 - Hermes 的依赖环境按安装绝对路径哈希。首次从新根目录启动时，官方启动器可能提示 `no dependency environment is committed for this install` 并自动执行依赖修复，或要求运行 `hermes pm repair`；等待修复完成后即可继续使用，会话、配置和 SQLite 数据不会因此被重置。
@@ -33,7 +33,7 @@
 - Codex Desktop 根目录、配置、认证和 SQLite 状态保留本地；只迁移允许的会话、归档和附件子目录，不将整个 Codex 根目录 Junction 到目标盘。
 - 路径以实际检测结果展示；不存在的目录显示“尚未生成数据目录”，建议目标不冒充当前目录。OpenCode 配置与数据目录分别显示。Pi 外部 `sessionDir` 和项目目录不在迁移范围。
 - Skills 存储迁移使用官方功能；Claude Code / Codex 插件目录在应用增强中单独迁移。
-- 后续目标是以工具自身目录容纳程序及会持续增长的会话、附件、日志和缓存；须逐个适配安装器、数据位置和升级机制。Codex/Claude 本体暂不要求迁移；MiniMax Code 和 Kimi Code 尽管当前不安装，仍需纳入后续整体安装与迁移支持。
+- 后续目标是以工具自身目录容纳程序及会持续增长的会话、附件、日志和缓存；须逐个适配安装器、数据位置和升级机制。Codex/Claude 本体暂不要求迁移。按 2026-12-11 的决定，MiniMax Code、Kimi Code、DeepSeek Harness 不再纳入应用增强迁移范围。
 
 ### 历史与废纸篓边界
 
