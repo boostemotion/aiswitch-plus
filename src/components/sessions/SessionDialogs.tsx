@@ -22,6 +22,7 @@ const dialogClass =
 
 interface SessionDeleteDialogProps {
   targets: SessionMeta[] | null;
+  archiveSelection?: { status: string; query: string; hiddenCount: number };
   pending: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -30,6 +31,7 @@ interface SessionDeleteDialogProps {
 /** 删除确认：按应用写清删了什么、没删什么。会话先移入废纸篓，可恢复。 */
 export function SessionDeleteDialog({
   targets,
+  archiveSelection,
   pending,
   onConfirm,
   onCancel,
@@ -137,6 +139,27 @@ export function SessionDeleteDialog({
                       : "会话将移入废纸篓，可恢复到原位置。",
               })}
             </DialogDescription>
+            {archiveSelection && (
+              <p className="m-0 break-words text-caption text-fg-2">
+                {archiveSelection.status}
+                {archiveSelection.query && (
+                  <>
+                    {" · "}
+                    <q>{archiveSelection.query}</q>
+                  </>
+                )}
+                {" · "}
+                {t("sessionManager.selectedSessions", {
+                  defaultValue: "已选 {{count}} 个会话",
+                  count: list.length,
+                })}
+                {archiveSelection.hiddenCount > 0 &&
+                  t("sessionManager.hiddenSelected", {
+                    defaultValue: " · 其中 {{count}} 个不在当前结果里",
+                    count: archiveSelection.hiddenCount,
+                  })}
+              </p>
+            )}
           </div>
           <ul className="m-0 flex list-none flex-col gap-2.5 rounded-panel bg-subtle px-3.5 py-3">
             {apps.map((app) => {

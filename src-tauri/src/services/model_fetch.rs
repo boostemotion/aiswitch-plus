@@ -350,8 +350,12 @@ fn positive_u64(value: &Value) -> Option<u64> {
 }
 
 /// `models[]` 条目：`slug` 优先，回退 OpenAI 风格的 `id`；同时保留条目里
-/// 可识别的上下文和输出上限。非数组、非对象、非字符串或空串一律跳过。
-fn catalog_models(models: Option<Value>) -> Vec<FetchedModel> {
+/// 可识别的上下文、输出上限和模型能力。
+///
+/// 两者都没有时看 `name`：Google 写成 `models/<id>`，去掉前缀即可。New API 的
+/// `/v1beta/models` 直接写 `<id>`、不带前缀，只有按 Gemini 协议取列表时
+/// （`gemini_protocol`）才认，其他目录里的 `name` 可能只是显示名。
+fn catalog_models_for_protocol(models: Option<Value>, gemini_protocol: bool) -> Vec<FetchedModel> {
     let Some(Value::Array(entries)) = models else {
         return Vec::new();
     };
@@ -362,9 +366,9 @@ fn catalog_models(models: Option<Value>) -> Vec<FetchedModel> {
                 .iter()
                 .find_map(|k| m.get(k)?.as_str().filter(|s| !s.is_empty()))
                 .or_else(|| {
-                    m.get("name")?
-                        .as_str()?
-                        .strip_prefix("models/")
+                    let name = m.get("name")?.as_str()?;
+                    name.strip_prefix("models/")
+                        .or(gemini_protocol.then_some(name))
                         .filter(|s| !s.is_empty())
                 })?;
             let owned_by = ["owned_by", "ownedBy"]
@@ -377,6 +381,33 @@ fn catalog_models(models: Option<Value>) -> Vec<FetchedModel> {
             ))
         })
         .collect()
+}
+
+fn catalog_models(models: Option<Value>) -> Vec<FetchedModel> {
+    catalog_models_for_protocol(models, false)
+}
+
+/// 仅保留模型 id 的兼容入口，供只需要判断模型列表的调用方和测试使用。
+fn catalog_model_ids(models: Option<Value>, gemini_protocol: bool) -> Vec<String> {
+    catalog_models_for_protocol(models, gemini_protocol)
+        .into_iter()
+        .map(|model| model.id)
+        .collect()
+}
+
+/// 解析成功的响应转成选择器条目（按 id 排序）；有 `data` 用 `data`，否则看 `models`。
+fn models_from_response(
+    resp: ModelsResponse,
+    api_format: Option<&str>,
+    include_non_chat_models: bool,
+) -> Vec<FetchedModel> {
+    let mut models: Vec<FetchedModel> = if let Some(data) = resp.data {
+        data_models(data, include_non_chat_models)
+    } else {
+        catalog_models_for_protocol(resp.models, api_format == Some("google-generative-ai"))
+    };
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models
 }
 
 const FETCH_TIMEOUT_SECS: u64 = 15;
@@ -464,14 +495,11 @@ pub async fn fetch_models(
                 .await
                 .map_err(|e| format!("Failed to parse response: {e}"))?;
 
-            let mut models: Vec<FetchedModel> = if let Some(data) = resp.data {
-                data_models(data, include_non_chat_models)
-            } else {
-                catalog_models(resp.models)
-            };
-
-            models.sort_by(|a, b| a.id.cmp(&b.id));
-            return Ok(models);
+            return Ok(models_from_response(
+                resp,
+                api_format,
+                include_non_chat_models,
+            ));
         }
 
         if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED {
@@ -536,6 +564,13 @@ fn build_model_fetch_headers(
             ),
         };
         headers.insert(name, value);
+    }
+    // Anthropic 的 /v1/models 缺版本头会直接 400（#3738）
+    if api_format == Some("anthropic-messages") {
+        headers.insert(
+            HeaderName::from_static("anthropic-version"),
+            HeaderValue::from_static("2023-06-01"),
+        );
     }
 
     if let Some(user_agent) = user_agent {
@@ -693,6 +728,7 @@ mod tests {
             build_model_fetch_headers("anthropic-key", Some("anthropic-messages"), None, None)
                 .unwrap();
         assert_eq!(anthropic["x-api-key"], "anthropic-key");
+        assert_eq!(anthropic["anthropic-version"], "2023-06-01");
         assert!(!anthropic.contains_key(AUTHORIZATION));
 
         let google =
@@ -1094,38 +1130,17 @@ mod tests {
         assert_eq!(data.len(), 2);
         assert_eq!(data[0].id, "model-a");
         assert_eq!(data[1].id, "model-b");
-        let model = FetchedModel::from_json_fields(data[1].id.clone(), None, &data[1].metadata);
-        assert_eq!(model.context_window, Some(1_000_000));
-        assert_eq!(model.max_output_tokens, Some(32_000));
     }
 
     #[test]
     fn model_fetch_preserves_common_context_and_output_aliases() {
         let json = r#"{"data":[
-            {
-                "id":"nested",
-                "limit":{"context":"1050000","output":131072},
-                "owned_by":"relay"
-            },
-            {
-                "id":"openrouter-shaped",
-                "context_length":200000,
-                "top_provider":{"context_length":1000000,"max_completion_tokens":64000}
-            },
-            {
-                "id":"gemini-shaped",
-                "inputTokenLimit":922000,
-                "outputTokenLimit":65536.0
-            }
+            {"id":"nested","limit":{"context":"1050000","output":131072},"owned_by":"relay"},
+            {"id":"openrouter-shaped","context_length":200000,"top_provider":{"context_length":1000000,"max_completion_tokens":64000}},
+            {"id":"gemini-shaped","inputTokenLimit":922000,"outputTokenLimit":65536.0}
         ]}"#;
         let resp: ModelsResponse = serde_json::from_str(json).unwrap();
-        let models: Vec<FetchedModel> = resp
-            .data
-            .unwrap()
-            .into_iter()
-            .map(|model| FetchedModel::from_json_fields(model.id, model.owned_by, &model.metadata))
-            .collect();
-
+        let models = data_models(resp.data.unwrap(), false);
         assert_eq!(models[0].context_window, Some(1_050_000));
         assert_eq!(models[0].max_output_tokens, Some(131_072));
         assert_eq!(models[1].context_window, Some(200_000));
@@ -1148,7 +1163,6 @@ mod tests {
             .into_iter()
             .next()
             .unwrap();
-
         assert_eq!(model.reasoning, Some(true));
         assert_eq!(
             model.input_modalities,
@@ -1167,14 +1181,9 @@ mod tests {
 
     #[test]
     fn catalog_models_preserves_metadata_from_slug_entries() {
-        let models = catalog_models(Some(serde_json::json!([
-            {
-                "slug":"gpt-6.2-sol",
-                "context_window":"1050000",
-                "max_output_tokens":128000
-            }
-        ])));
-
+        let models = catalog_models(Some(serde_json::json!([{
+            "slug":"gpt-6.2-sol","context_window":"1050000","max_output_tokens":128000
+        }])));
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "gpt-6.2-sol");
         assert_eq!(models[0].context_window, Some(1_050_000));
@@ -1183,17 +1192,35 @@ mod tests {
 
     #[test]
     fn agy_google_model_catalog_keeps_other_protocol_ids() {
-        let models = catalog_models(Some(serde_json::json!([
-            {"name":"models/gemini-test"}, {"id":"models/custom-id"},
-            {"slug":"slug","name":"models/ignored"}, {"name":"Display name"}
-        ])));
-        assert_eq!(
-            models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            ["gemini-test", "models/custom-id", "slug"]
+        let models = catalog_model_ids(
+            Some(serde_json::json!([
+                {"name":"models/gemini-test"}, {"id":"models/custom-id"},
+                {"slug":"slug","name":"models/ignored"}, {"name":"Display name"}
+            ])),
+            false,
         );
+        assert_eq!(models, ["gemini-test", "models/custom-id", "slug"]);
+    }
+
+    #[test]
+    fn gemini_protocol_accepts_new_api_names_without_models_prefix() {
+        // New API 的 GET /v1beta/models：name 不带 models/ 前缀，其余字段多为 null
+        let json = r#"{"models": [
+            {"name": "gemini-b", "baseModelId": null, "displayName": "gemini-b",
+             "supportedGenerationMethods": null},
+            {"name": "models/gemini-a", "displayName": "Gemini A"},
+            {"name": "models/"}, {"name": ""}, {"name": null}
+        ], "nextPageToken": null}"#;
+        let ids = |api_format| {
+            let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+            models_from_response(resp, api_format, false)
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(Some("google-generative-ai")), ["gemini-a", "gemini-b"]);
+        // 其他协议不变：没有前缀的 name 可能只是显示名
+        assert_eq!(ids(None), ["gemini-a"]);
     }
 
     #[test]
@@ -1206,13 +1233,10 @@ mod tests {
             {}
         ]}"#;
         let resp: ModelsResponse = serde_json::from_str(json).unwrap();
-        let models = catalog_models(resp.models);
+        let ids = catalog_model_ids(resp.models, false);
         assert_eq!(
-            models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["glm-4.7", "openai-shaped"]
+            ids,
+            vec!["glm-4.7".to_string(), "openai-shaped".to_string()]
         );
     }
 
@@ -1234,10 +1258,7 @@ mod tests {
         let resp: ModelsResponse =
             serde_json::from_str(r#"{"models":[{"slug":"glm","id":123}]}"#).unwrap();
         assert_eq!(
-            catalog_models(resp.models)
-                .into_iter()
-                .map(|model| model.id)
-                .collect::<Vec<_>>(),
+            catalog_model_ids(resp.models, false),
             vec!["glm".to_string()]
         );
     }

@@ -1,8 +1,8 @@
 # AIswitch+ v4
 
-当前源码版本 **4.0.47**，以官方 CC Switch `v4.0.47` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
+当前源码版本 **4.0.52**，以官方 CC Switch `v4.0.52` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
 
-保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、AIswitch+ 品牌及产品发布页更新保护。Claude Desktop、ZCode、Antigravity 路由、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
+保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、AIswitch+ 品牌及产品发布页更新保护。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
 
 - [特色功能、入口与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md)
 - [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
@@ -128,8 +128,8 @@ The platform also supports enterprise-grade concurrency, a dedicated admin conso
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Thanks to SudoCode for sponsoring this project! SudoCode gives Claude Code and Codex one shared API endpoint, so a single key works with both tools. Its console breaks down the token usage and cost of every request by model, so you always know where your spend goes. SudoCode offers CC Switch users a special perk: register via <a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">this link</a>, then join QQ group 1030742788 to claim a day pass worth ¥10!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>Thanks to SudoCode for sponsoring this project! SudoCode gives Claude Code and Codex one shared API endpoint, so a single key works with both tools. Its console breaks down the token usage and cost of every request by model, so you always know where your spend goes. SudoCode offers CC Switch users a special perk: register via <a href="https://links.sudocode.chat/cc-switch-web">this link</a>, then join QQ group 1030742788 to claim a day pass worth ¥10!</td>
 </tr>
 
 <tr>
@@ -170,8 +170,8 @@ TeamoRouter also offers enterprise features including centralized billing, team 
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>Thanks to 88API Token Aggregation Platform for sponsoring this project! 88API is a one-stop multi-model API platform operated by a Hong Kong company, built mainly for developers, creators and AI application users. A unified interface gives access to text, image, speech and video models, covering common workflows such as AI coding, smart translation, content creation, voice-over, image generation and video generation. You can add it as a provider and switch to it right inside CC Switch. 88API supports major international payment methods, can issue invoices, and provides enterprise-grade stable service. Register via <a href="https://88api.ai/sign-up?aff=HSGY">this link</a> to receive exclusive bonus credits!</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>Thanks to 88API Token Aggregation Platform for sponsoring this project! 88API is a one-stop multi-model API platform operated by a Hong Kong company, built mainly for developers, creators and AI application users. A unified interface gives access to text, image, speech and video models, covering common workflows such as AI coding, smart translation, content creation, voice-over, image generation and video generation. You can add it as a provider and switch to it right inside CC Switch. 88API supports major international payment methods, can issue invoices, and provides enterprise-grade stable service. Register via <a href="https://88api.net/sign-up?aff=HSGY">this link</a> to receive exclusive bonus credits!</td>
 </tr>
 
 <tr>
@@ -386,6 +386,7 @@ For detailed guides on every feature, check out the **[User Manual](docs/user-ma
 | Kimi Code | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 | Oh My Pi | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
 | CodeBuddy | Coexist | – | – | – | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| Qoder CLI | Coexist | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
 - **Switch**: only one provider is active at a time; **Coexist**: multiple providers are written into the tool's own config at the same time, and you pick one inside the tool.
 - **Local Routing**: CC Switch forwards requests on your machine and converts API formats; see [Local Routing & Failover](#local-routing--failover) below. Claude Desktop providers can use "Direct" or "Model Mapping"; with "Model Mapping", requests go through local routing.
@@ -599,6 +600,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 If you launch from a desktop icon, add it to the `.desktop` `Exec=` line (e.g. `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`) or set it in your session environment. The variable is generic: on tiling Wayland compositors (sway/Hyprland) where clicks don't register, try `CC_SWITCH_GDK_BACKEND=x11` instead. Leaving it unset keeps the default behavior.
+
+</details>
+
+<details>
+<summary><strong>Linux: switch WebView to software rendering</strong></summary>
+
+On WebKitGTK 2.54.4 or newer with accessible GPU render devices, CC Switch enables WebView acceleration and uses shared memory to transfer frames. If you see a blank window, drawing artifacts, or crashes when resizing, quit CC Switch and relaunch with `CC_SWITCH_DISABLE_GPU=1`.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

@@ -68,6 +68,9 @@ export function UniversalProviderFormModal({
 
   // Populate before paint so opening the panel never shows empty/stale fields.
   useLayoutEffect(() => {
+    setShowApiKey(false);
+    setSyncConfirmOpen(false);
+    setPendingProvider(null);
     const provided = editingProvider || initialProvider;
     if (provided) {
       // 编辑模式：加载现有数据

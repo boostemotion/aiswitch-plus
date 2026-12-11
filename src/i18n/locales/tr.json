@@ -53,9 +53,9 @@
   },
   "firstRunNotice": {
     "title": "AIswitch+’e hoş geldiniz",
-    "bodyDefault": "AIswitch+, tek bir tıklamayla birden fazla Claude Code / Codex / Gemini CLI sağlayıcısı arasında geçiş yapmanızı sağlar. Bu araçları zaten yapılandırdıysanız, AIswitch+ mevcut kurulumunuzu \"varsayılan\" adlı bir sağlayıcı olarak kaydetmiştir, böylece önceki yapılandırmalarınızın hiçbiri kaybolmaz.",
-    "bodyOfficial": "Listede “Resmî” ön ayarı da bulunur; resmî varsayılan ayarlara dönmek istediğinizde buna tıklayın. AIswitch+, geçiş yapmadan önce mevcut yapılandırmanızı “default” olarak yedekler; böylece iki yapılandırma arasında rahatça geçiş yapabilirsiniz. AIswitch+ böyle çalışır 😊",
-    "confirm": "Anladım"
+    "bodyDefault": "AIswitch+; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
+    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yaparken yalnızca uç nokta, anahtar ve model değişir; yapılandırma dosyanızdaki diğer ayarlar olduğu gibi kalır, böylece güvenle geçiş yapabilirsiniz.",
+    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, AIswitch+ mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz."
   },
   "apiKeyInput": {
     "placeholder": "API Anahtarını Girin",
@@ -73,8 +73,8 @@
     "fullSettingsHint": "Tam Claude Code settings.json içeriği",
     "hideAttribution": "AI İlişkilendirmesini Gizle",
     "hideAttributionHelp": "Claude Code tarafından oluşturulan taahhütler ve PR'ler artık Ortak Yazarın fragmanını veya oturum bağlantısını taşımamaktadır. Global: Her sağlayıcı için geçerlidir.",
-    "enableToolSearch": "Araç Aramayı Etkinleştir",
-    "enableToolSearchHelp": "Bağlamdan tasarruf etmek için MCP araç tanımlarını gerektiğinde yükler. Üçüncü taraf uç noktalarında varsayılan olarak kapalıdır; yalnızca sağlayıcı tool_reference destekliyorsa etkinleştirin. Sağlayıcıyla birlikte değişir.",
+    "enableToolSearch": "Araç aramayı açıkça etkinleştir",
+    "enableToolSearchHelp": "İşaretlediğinizde bu sağlayıcı için ENABLE_TOOL_SEARCH değeri \"true\" olur ve Claude Code MCP araçlarını gerektiğinde yükleyebilir. İşareti kaldırdığınızda ayar silinir ve Claude Code varsayılan davranışına döner. Araç aramayı kapatmak için aşağıdaki JSON düzenleyicisinde env altındaki ENABLE_TOOL_SEARCH değerini \"false\" yapın.",
     "disableAutoUpgrade": "Otomatik Yükseltmeyi Devre Dışı Bırak",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; Gerektiğinde Claude Update'i kendiniz çalıştırın. Küresel.",
     "disableArtifact": "Artifact Aracını Devre Dışı Bırak",
@@ -254,7 +254,7 @@
         "maxOutputTokens": "Azami çıktı",
         "limitsHelp": "agy yalnızca Gemini, GPT ve Claude modellerinin bağlam penceresini bilir. Diğer modeller (DeepSeek, Kimi veya Qwen gibi) bir bağlam penceresi ister, yoksa her agy turu hata verir; yalnızca bağlam penceresiyle 4096 çıktı token'ı alırlar. Çıktı sınırını bağlam penceresiyle birlikte, en az iki katı büyüklükte ayarlayın. Listeden model seçince değerler models.dev'den doldurulur.",
         "effortVariants": "Muhakeme Seviyeleri",
-        "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yalnızca Yönlendirme veya Birleştirme modunda etkilidir, doğrudan bağlantıda henüz etkili değildir. Listeden model seçince otomatik doldurulur.",
+        "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yönlendirme ve Birleştirme modlarında etkilidir. Doğrudan bağlantıda yalnızca Gemini 4 (Argon, Carbon, Hydrogen, Neon) için geçerlidir: xhigh yalnızca yerel Gemini protokolünde Hydrogen ve Neon için kullanılabilir, max kullanılamaz. Listeden model seçince otomatik doldurulur.",
         "imageInput": "Görüntü girişini destekler",
         "imageInputHelp": "agy yalnızca kimliğinde gemini, claude veya gpt geçen modellerin görüntü okumasına izin verir; diğer modeller \"not supported by the current model\" hatası verir. Üst akış modeli görüntü görebiliyorsa bunu açın. Listeden model seçtiğinizde models.dev'e göre otomatik açılır.",
         "imageInputGenaiOnly": "OpenAI uyumlu protokolde agy görüntüleri üst akışa göndermez; bu anahtar yalnızca Gemini yerel protokolünde çalışır.",
@@ -274,6 +274,7 @@
         "model": "Model",
         "oauthTitle": "OAuth Kimlik Doğrulama Modu",
         "oauthHint": "Google’ın resmî hizmeti kişisel OAuth kimlik doğrulaması kullanır; API anahtarı girmeniz gerekmez. İlk kullanımda oturum açmanız için tarayıcı otomatik açılır.",
+        "oauthHintGeminiCli": "18 Haziran 2026 itibarıyla Google, kişisel hesaplara (ücretsiz, Google AI Pro, Google AI Ultra) Gemini CLI hizmeti vermiyor. Bu kart yalnızca Gemini Code Assist Standard veya Enterprise için OAuth girişiyle çalışır. Kişisel hesapla Antigravity kullanın ya da başka bir ön ayar seçip API anahtarı girin.",
         "apiKeyPlaceholder": "Gemini API Anahtarını girin"
       },
       "managedAccount": {
@@ -294,8 +295,7 @@
         "plan": {
           "pro": "Pro",
           "max": "Max",
-          "max5x": "Max 5x",
-          "max20x": "Max 20x",
+          "ultra": "Ultra",
           "team": "Team",
           "teamPremium": "Team Premium",
           "enterprise": "Enterprise"
@@ -307,6 +307,18 @@
         "manage": "xAI hesaplarını ekle veya yönet",
         "help": "Bu karta geçtiğinizde Grok CLI'nin oturumu (~/.grok/auth.json) seçilen hesaba geçer. Önceden oturum açılmış hesap önce Kimlik Doğrulama Merkezi'ne kaydedilir ve \"Grok CLI oturumunu kullan\" kartına geri döndüğünüzde geri yüklenir.",
         "xaiAccount": "xAI hesabı"
+      },
+      "officialManaged": {
+        "addDescription": "Resmi hesaplar Auth Center üzerinden merkezi olarak yapılandırılır ve yönetilir. Eklenen her hesap hızlı geçiş için sağlayıcı sayfasında ayrı bir kart olarak otomatik görünür.",
+        "manageAccounts": "Hesapları yönetmek için Auth Center'a git",
+        "accountLabel": "Resmi hesap",
+        "unboundAccount": "Bağlı resmi hesap yok",
+        "openAuthCenter": "Auth Center'ı Aç",
+        "editBoundHelp": "Bu kart bu resmi hesaba sabitlenmiştir ve kart içinde hesap değişimini desteklemez. Başka bir hesap kullanmak için doğrudan onun kartına geçin veya Auth Center üzerinden yönetin.",
+        "editUnboundHelp": "Her resmi hesap ayrı bir kart olarak gösterilir ve kart içinde hesap değişimini desteklemez. Lütfen Auth Center üzerinden giriş yapın veya resmi hesapları yönetin.",
+        "bindOnce": "Yetkilendirme Merkezi hesabına bağla",
+        "bindOnceHelp": "Bu kart güncellemeden önce oluşturuldu ve bağlı bir hesabı yok. Bir kez bağlayabilirsiniz; kaydettikten sonra değiştirilemez. Hesapları Yetkilendirme Merkezi’nde ekleyin ve silin.",
+        "deleteHint": "Resmî hesapları Yetkilendirme Merkezi’nde ekleyin ve silin"
       }
     },
     "duplicateLiveIdsLoadFailed": "Sağlayıcı tanımlayıcıları yapılandırmadan okunamadı. Lütfen yapılandırmayı düzeltip tekrar deneyin.",
@@ -333,7 +345,6 @@
     "officialRouting": "Resmi Hesap Yönlendirme",
     "nativeLogin": "Codex Oturum aç",
     "followCodexLogin": "Codex girişini takip edin",
-    "followCodexLoginDescription": "Hesap mevcut Codex CLI giriş bilgileri ile değişir",
     "openAiAccount": "OpenAI hesabı",
     "accountNotSelected": "Hesap seçilmedi",
     "chooseAccount": "Hesap seçin",
@@ -436,7 +447,7 @@
       "officialBucket": "resmî abonelik",
       "thirdPartyBucket": "üçüncü taraf sağlayıcılar",
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
-      "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
+      "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. AIswitch+ bir sonraki açılışta yeniden deneyecek."
     },
     "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
     "providerSaved": "Provider configuration saved",
@@ -465,7 +476,7 @@
     },
     "unifyCodexHistory": {
       "title": "Birleşik Codex oturum geçmişi",
-      "message": "Etkinleştirildiğinde resmî abonelik paylaşılan \"custom\" sağlayıcı kimliğiyle çalışır ve resmî ile üçüncü taraf oturumlar tek grupta toplanır: yeni Codex her ikisine de devam edebilir, CLI'nin devam listesi de bunları birlikte gösterir.\n\nMevcut resmî oturumlarınızı da taşıyabilirsiniz; taşırsanız CC Switch her açılışta geride kalan resmî oturumları da taşır (önce ~/.cc-switch/backups konumuna yedeklenir; bu ayarı kapatırken geri yükleyebilirsiniz). Taşımadığınız oturumlar yeni Codex'te salt okunur kalır. Taşıma bittikten sonra Codex'i yeniden başlatın.\n\nNot: Diğer arka uç encrypted_content içindeki akıl yürütme verilerinin şifresini çözemediği için eski bir oturuma farklı bir sağlayıcıyla devam etmek başarısız olabilir.",
+      "message": "Etkinleştirildiğinde resmî abonelik paylaşılan \"custom\" sağlayıcı kimliğiyle çalışır ve resmî ile üçüncü taraf oturumlar tek grupta toplanır: yeni Codex her ikisine de devam edebilir, CLI'nin devam listesi de bunları birlikte gösterir.\n\nMevcut resmî oturumlarınızı da taşıyabilirsiniz; taşırsanız AIswitch+ her açılışta geride kalan resmî oturumları da taşır (önce ~/.cc-switch/backups konumuna yedeklenir; bu ayarı kapatırken geri yükleyebilirsiniz). Taşımadığınız oturumlar yeni Codex'te salt okunur kalır. Taşıma bittikten sonra Codex'i yeniden başlatın.\n\nNot: Diğer arka uç encrypted_content içindeki akıl yürütme verilerinin şifresini çözemediği için eski bir oturuma farklı bir sağlayıcıyla devam etmek başarısız olabilir.",
       "migrateExisting": "Ayrıca mevcut resmi oturum geçmişini taşıyın",
       "confirm": "Anladım, etkinleştir"
     },
@@ -519,7 +530,7 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir.",
+      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir. Qoder hesapları, Uygulamalar sayfasında seçilen sürüm için resmî Qoder CLI oturumunu değiştirir.",
       "beta": "beta"
     },
     "advanced": {
@@ -608,7 +619,7 @@
       },
       "privacyFilter": {
         "title": "Gizlilik Filtresi",
-        "description": "Açıkken proxy, isteği iletmeden önce kullanıcı girdisindeki ve sistem istemlerindeki kişisel verileri (e-posta, telefon, kimlik numarası, banka kartı, IP) ve gizli anahtarları (API anahtarı, token, parola, özel anahtar) [E-POSTA], [GİZLİ_ANAHTAR] gibi yer tutucularla değiştirir. Kapalıyken istekler olduğu gibi iletilir. Yer tutucular arayüz dilini izler. Yerel, kural tabanlı bir filtredir ve değişiklikler geri alınamaz. Yönlendirme ve Birleştirme modlarında çalışır; Doğrudan modda istekler CC Switch üzerinden geçmez ve filtrelenmez. Model yanıtları, düşünme blokları, araç çağrısı argümanları ve görseller değiştirilmez; araç sonuçları varsayılan olarak değiştirilmez ve aşağıdaki anahtarla dahil edilebilir. 127.0.0.1 gibi geri döngü adresleri IP sayılmaz. packyme/privacy-filter projesinden uyarlanmıştır.",
+        "description": "Açıkken proxy, isteği iletmeden önce kullanıcı girdisindeki ve sistem istemlerindeki kişisel verileri (e-posta, telefon, kimlik numarası, banka kartı, IP) ve gizli anahtarları (API anahtarı, token, parola, özel anahtar) [E-POSTA], [GİZLİ_ANAHTAR] gibi yer tutucularla değiştirir. Kapalıyken istekler olduğu gibi iletilir. Yer tutucular arayüz dilini izler. Yerel, kural tabanlı bir filtredir ve değişiklikler geri alınamaz. Yönlendirme ve Birleştirme modlarında çalışır; Doğrudan modda istekler AIswitch+ üzerinden geçmez ve filtrelenmez. Model yanıtları, düşünme blokları, araç çağrısı argümanları ve görseller değiştirilmez; araç sonuçları varsayılan olarak değiştirilmez ve aşağıdaki anahtarla dahil edilebilir. 127.0.0.1 gibi geri döngü adresleri IP sayılmaz. packyme/privacy-filter projesinden uyarlanmıştır.",
         "enabled": "Gizlilik filtresini etkinleştir",
         "filterToolResults": "Araç sonuçlarını da filtrele",
         "filterToolResultsDescription": "Dosya içerikleri ve komut çıktıları gibi araç sonuçları da değiştirilir. Model yalnızca yer tutucuları görür: Edit / apply_patch özgün metinle eşleşmediği için başarısız olabilir, dosyanın tamamı yeniden yazılırken yer tutucular gerçek dosyalarınıza yazılabilir. Yalnızca bunu kabul ediyorsanız açın."
@@ -763,7 +774,7 @@
       "encryptionKeyPlaceholder": "Şifreleme anahtarını girin (isteğe bağlı)",
       "encryptionKeyMismatch": "Bu cihazdaki Bulut Veri Şifreleme Anahtarı şifrelenmiş uzak anlık görüntüyle eşleşmiyor. Diğer cihazlarınızda kullandığınız anahtarı girin.",
       "encryptionMissingKey": "Uzak eşitleme verileri şifrelenmiş. Önce Bulut Veri Şifreleme Anahtarınızı girin.",
-      "encryptionUnsupported": "Uzak eşitleme verileri desteklenmeyen veya geçersiz bir şifreleme biçimi kullanıyor. Lütfen CC Switch'i güncelleyip tekrar deneyin.",
+      "encryptionUnsupported": "Uzak eşitleme verileri desteklenmeyen veya geçersiz bir şifreleme biçimi kullanıyor. Lütfen AIswitch+'i güncelleyip tekrar deneyin.",
       "test": "Bağlantıyı Test Et",
       "testing": "Test ediliyor...",
       "testSuccess": "Bağlantı başarılı",
@@ -983,7 +994,7 @@
     "codexAuth": "Codex Uygulama Geliştirmeleri",
     "codexQuotaProtection": {
       "title": "Resmî kota koruması",
-      "help": "Kullanım eşiklerinden birine ulaşıldığında yeni resmî istekleri durdurur; üçüncü taraf modeller kullanılabilir kalır. Yalnızca CC Switch yerel yönlendirmesinden geçen Codex resmî isteklerini kapsar. Kullanım, resmî yanıtların zaten taşıdığı kota bilgisinden okunur; normal kullanımda ek istek gönderilmez. Yalnızca ilk istekte veya yaklaşık 5 dakikalık boşta kalmanın ardından ayrı bir kota sorgusu yapılır. Kullanım belirlenemezse (ağ sorunu, oturumun süresinin dolması vb.) istekler engellenmez, normal şekilde geçer. Önceden kabul edilmiş istekler ve diğer uygulamalar kullanımı eşiğin üzerine çıkarabilir; duraklatma sırasında normal kotanın tükenmesi Luna Reserve'i etkinleştirmez.",
+      "help": "Kullanım eşiklerinden birine ulaşıldığında yeni resmî istekleri durdurur; üçüncü taraf modeller kullanılabilir kalır. Yalnızca AIswitch+ yerel yönlendirmesinden geçen Codex resmî isteklerini kapsar. Kullanım, resmî yanıtların zaten taşıdığı kota bilgisinden okunur; normal kullanımda ek istek gönderilmez. Yalnızca ilk istekte veya yaklaşık 5 dakikalık boşta kalmanın ardından ayrı bir kota sorgusu yapılır. Sorgu başarısız olursa (örneğin ağ sorunu nedeniyle) ve bilinen son kullanım zaten bir eşiğe ulaşmışsa, istekler pencere sıfırlanana veya sorgu yeniden başarılı olana kadar duraklatılmış kalır; bilinen kullanım yoksa veya oturumun süresi dolmuşsa istekler normal şekilde geçer. Önceden kabul edilmiş istekler ve diğer uygulamalar kullanımı eşiğin üzerine çıkarabilir; duraklatma sırasında normal kotanın tükenmesi Luna Reserve'i etkinleştirmez.",
       "thresholds": "Resmî istekler için kullanım eşikleri",
       "fiveHour": "5 saatlik kullanım (%)",
       "weekly": "Haftalık kullanım (%)",
@@ -1034,6 +1045,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "kaku",
           "warp": "Warp"
@@ -1049,7 +1061,12 @@
           "xfce4Terminal": "Xfce4 Terminali",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1215,7 +1232,11 @@
       "pluginStorage": "Eklenti dizini taşıma"
     },
     "appConfig": {
-      "configDir": "Yapılandırma dizini"
+      "configDir": "Yapılandırma dizini",
+      "quickJump": "Hızlı geçiş",
+      "unsavedChanges": "Kaydedilmemiş değişiklikler",
+      "scrollUp": "Uygulama listesini yukarı kaydır",
+      "scrollDown": "Uygulama listesini aşağı kaydır"
     },
     "routing": {
       "service": "Hizmet"
@@ -1226,13 +1247,13 @@
     "ipDiagnostics": {
       "title": "IP tanılama",
       "scope": "Seçilen ağ yolunun çıkış bilgilerini inceleyin. Bu örnekler DNS veya tarayıcı yalıtımını doğrulamaz ve hesap kısıtlamalarını öngörmez.",
-      "exitScope": "Burada gösterilen, CC Switch'in seçilen rota üzerinden kontrol hizmetlerine bağlanırken kullandığı çıkıştır ve diğer uygulamalarınkinden farklı olabilir: Doğrudan modda Claude Code ve Codex gibi istemciler kendi proxy ayarlarını kullanır; alan adına göre kural uygulayan bir proxy aracı da yapay zekâ hizmetlerini ve bu kontrol hizmetlerini farklı düğümlerden geçirebilir.",
+      "exitScope": "Burada gösterilen, AIswitch+'in seçilen rota üzerinden kontrol hizmetlerine bağlanırken kullandığı çıkıştır ve diğer uygulamalarınkinden farklı olabilir: Doğrudan modda Claude Code ve Codex gibi istemciler kendi proxy ayarlarını kullanır; alan adına göre kural uygulayan bir proxy aracı da yapay zekâ hizmetlerini ve bu kontrol hizmetlerini farklı düğümlerden geçirebilir.",
       "route": "Ağ yolu",
       "saved": "Kayıtlı genel proxy",
       "custom": "Geçici proxy",
       "proxyUrl": "Geçici proxy URL’si",
       "explicitRoute": "İstekler kayıtlı ayarlar değiştirilmeden bu proxy üzerinden gönderilir. Proxy başarısız olursa doğrudan bağlantıya geçilmez.",
-      "systemRoute": "Proxy belirtilmedi: CC Switch’in sistem proxy davranışı izlenir. Sistem proxy’si veya doğrudan bağlantı kullanılabilir.",
+      "systemRoute": "Proxy belirtilmedi: AIswitch+’in sistem proxy davranışı izlenir. Sistem proxy’si veya doğrudan bağlantı kullanılabilir.",
       "settingsError": "Kayıtlı proxy yüklenemedi. Yeniden deneyin veya geçici proxy seçin.",
       "privacy": "Yalnızca kontrol düğmesine tıkladığınızda çalışır. icanhazip.com ve ipify.org adreslerine istek gönderir, ardından konum ve ağ bilgileri için gözlemlenen IP’yi ipwho.is ile paylaşır.",
       "run": "IP’yi kontrol et",
@@ -1282,7 +1303,7 @@
     "repairCodexSessionVisibilityAction": "恢复历史",
     "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复",
     "upstream": {
-      "title": "Upstream CC Switch",
+      "title": "Upstream AIswitch+",
       "baseline": "Baseline v{{version}}",
       "latest": "Latest v{{version}}",
       "available": "New upstream release",
@@ -1291,7 +1312,15 @@
       "noNotes": "No release notes available",
       "check": "Check upstream",
       "releases": "Upstream releases"
-    }
+    },
+    "browsePlaceholderClaudeDesktop": "örn. /home/<kullanıcı-adınız>/.config/Claude-3p/configLibrary",
+    "browsePlaceholderMcode": "örn. /home/<kullanıcı-adınız>/.minimax",
+    "browsePlaceholderKimi": "örn. /home/<kullanıcı-adınız>/.kimi-code",
+    "browsePlaceholderAgy": "örn. /home/<kullanıcı-adınız>/.gemini",
+    "browsePlaceholderCopilot": "örn. /home/<kullanıcı-adınız>/.copilot",
+    "browsePlaceholderWorkbuddy": "örn. /home/<kullanıcı-adınız>/.workbuddy",
+    "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
+    "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder"
   },
   "apps": {
     "claude": "Claude",
@@ -1778,6 +1807,7 @@
       "outlineAborted": "Kesintiye uğradı",
       "outlineNoReply": "Yanıt yok",
       "chapter": "Bölüm",
+      "outlineChaptersOnly": "Yalnızca bölümler",
       "viewOptions": "Görüntüleme seçenekleri",
       "noChanges": "Bu oturumda dosya değişikliği yok",
       "rawMatch": "Kaynaktaki eşleşmeler",
@@ -1830,7 +1860,11 @@
     "deleteLeadPermanent": "OpenCode SQLite oturumları kalıcı olarak silinir ve geri yüklenemez.",
     "deleteLeadMixed": "Dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir.",
     "consequenceOpencode": "OpenCode SQLite veritabanından kalıcı olarak silinir; çöp kutusuna taşınmaz.",
-    "consequenceOpencodeMixed": "Eski dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir."
+    "consequenceOpencodeMixed": "Eski dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir.",
+    "archiveStatus": "Arşiv durumu",
+    "allArchiveStates": "Tüm durumlar",
+    "unarchived": "Arşivlenmemiş",
+    "noArchiveMatches": "Bu arşiv durumuyla eşleşen oturum yok."
   },
   "console": {
     "openLinkFailed": "Bağlantı açılamadı:",
@@ -1876,7 +1910,7 @@
       "kimi": "Yeni Kimi kullanıcıları ilk başarılı yüklemelerinin %10'unu 1.000 CNY'ye kadar bonus API kredisi olarak geri alırlar.",
       "a6api": "A6API, piyasadaki en düşük fiyatı otomatik olarak seçen, yerleşik gerçek zamanlı fiyat sıralama tablosuna sahip bir token birleştirme platformudur. Sorunsuz ve istikrarlı, kullanımı basit ve sıkıcı fiyat karşılaştırmalarına son. Ücretsiz deneme kredilerinden yararlanmak için şimdi kaydolun!",
       "apione": "APIONE, Claude, GPT, Gemini ve diğer önde gelen yapay zekâ modellerine tek tıkla erişim sunarak uygun maliyetli yapay zekâ destekli kodlama sağlar. Web sürümü kutudan çıktığı gibi kullanılabilir; yapay zekâ sohbeti, görsel ve video üretimini destekler. Yeni kullanıcılara kayıtta 5 $ deneme kredisi verilir; birden çok indirimli hat API maliyetlerini düşürür.",
-      "fastaitoken": "FastAIToken, Claude, GPT ve DeepSeek'e tek noktadan erişim sunar; fiyatlar liste fiyatının %6'sına kadar iner ve kurumsal fatura desteklenir. CC Switch davet bağlantısıyla kaydolanlara 10 $ kredi verilir.",
+      "fastaitoken": "FastAIToken, Claude, GPT ve DeepSeek'e tek noktadan erişim sunar; fiyatlar liste fiyatının %6'sına kadar iner ve kurumsal fatura desteklenir. AIswitch+ davet bağlantısıyla kaydolanlara 10 $ kredi verilir.",
       "sudocode": "SudoCode, Claude Code ve Codex'e ortak tek bir API uç noktası sunar; konsol her isteğin token kullanımını ve maliyetini modele göre gösterir. Kaydolun ve 10 CNY değerinde bir günlük kart almak için 1030742788 numaralı QQ grubuna katılın.",
       "packycode": "PackyCode, AIswitch+’in resmi ortağıdır. Bu bağlantıyı kullanarak kaydolun ve %10 indirimden yararlanmak için şarj sırasında \"cc-switch\" promosyon kodunu girin",
       "apikeyfun": "APIKEY.FUN, AIswitch+ kullanıcıları için özel bir fırsat sunuyor. Kalıcı %5'e varan yükleme indirimlerinden yararlanmak için özel bağlantı aracılığıyla kaydolun.",
@@ -1904,7 +1938,7 @@
       "subrouter": "SubRouter, bir anahtarın birden fazla modele ve sağlayıcıya erişmesine olanak tanıyan bir AI aktarma toplayıcıdır.",
       "qiniu": "Qiniu Cloud, çok protokollü bir yapay zeka aktarımıdır: yerel Claude, GPT ve Gemini modelleri için tek bir anahtar; Anthropic, OpenAI ve Gemini API'lerinin tümü desteklenir.",
       "haoai": "hao.ai; geliştiriciler ve ekipler için hızlı ve kararlı, birleşik bir LLM API ağ geçididir. Tek bir anahtarla, OpenAI ve Anthropic uyumlu API'ler üzerinden GPT, Claude, Grok ve diğer önde gelen modellere; model yönlendirme, otomatik yedek geçiş ve tüm isteklerin günlükleriyle erişebilirsiniz. Fiyatlar resmî referans ücretlerinin %15'i kadar düşük olabilir. Bu bağlantı üzerinden kaydolan AIswitch+ kullanıcıları ilk siparişlerinde %5 bonus bakiye kazanır!",
-      "stringai": "StringAI; yapay zekâ ile kodlama, görsel üretimi, metinden sese ve video üretimine tek noktadan erişim sunan, uygun maliyetli, hızlı ve istikrarlı bir model API platformudur. Özel CC Switch teklifi: Bu bağlantı aracılığıyla kaydolun, ilk 3,74 $'lık yüklemenize ek olarak 3,74 $ bonus kredi kazanın!",
+      "stringai": "StringAI; yapay zekâ ile kodlama, görsel üretimi, metinden sese ve video üretimine tek noktadan erişim sunan, uygun maliyetli, hızlı ve istikrarlı bir model API platformudur. Özel AIswitch+ teklifi: Bu bağlantı aracılığıyla kaydolun, ilk 3,74 $'lık yüklemenize ek olarak 3,74 $ bonus kredi kazanın!",
       "fenno": "Fenno.ai, geniş bir ana akım model yelpazesine erişmenizi sağlayan istikrarlı, verimli bir API rölesidir. Özel AIswitch+ teklifi: Bu bağlantı aracılığıyla 7 gün geçerli, 50$ kredi değerindeki 1,99$ Deneme Planına abone olun!",
       "teamorouter": "TeamoRouter, %90'a varan indirimlerle kurumsal düzeyde bir Agentic LLM ağ geçididir. AIswitch+ kullanıcılarına özel avantajlar sunar: ilk yüklemenizde %10 indirim için bu bağlantı aracılığıyla yeni bir kullanıcı olarak kaydolun!",
       "ppio": "PPIO, Çin'in önde gelen bağımsız Aracı Bulut sağlayıcısıdır ve her amiral gemisi açık kaynak modeline tek bir API anahtarı aracılığıyla hizmet verir. 10 ¥ değerinde kredi kuponu almak için bu bağlantı aracılığıyla kaydolun ve kimlik doğrulamayı tamamlayın.",
@@ -2353,7 +2387,15 @@
     "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme ve Birleştirme modlarında geçerlidir.",
     "officialSpeedTiersLabel": "Resmî Fast katmanını koru",
     "officialSpeedTiersHint": "Model listesindeki GPT modellerinde resmî Fast hız katmanını korur; böylece Codex'te Fast seçildiğinde service_tier=priority gönderilir. Bunu yalnızca resmî ChatGPT hesaplarına yönlendiren aktarım hizmetleri (CPA gibi) kabul eder ve kota daha hızlı tükenir; diğer yukarı akışlar reddedebilir veya daha yüksek fiyattan faturalandırabilir. Açıldığında, resmî kart altında yaptığınız Fast seçimi bu sağlayıcıda hemen geçerli olur. Birleştirme modunda kullanılmaz. Değiştirdikten sonra Codex'i yeniden başlatın.",
-    "officialSpeedTiersNoList": "Bu kartta model listesi yok: Fast katmanı yalnızca model listesindeki GPT modellerine eklenir, bu yüzden şu anda açılamaz. Açmak için yukarıdaki listeye GPT modelleri ekleyin."
+    "officialSpeedTiersNoList": "Bu kartta model listesi yok: Fast katmanı yalnızca model listesindeki GPT modellerine eklenir, bu yüzden şu anda açılamaz. Açmak için yukarıdaki listeye GPT modelleri ekleyin.",
+    "catalogToolModeLabel": "Araç modu",
+    "catalogToolModeHint": "MCP araçları yukarı akışın sınırını aşıyorsa Code Mode'u seçin: yalnızca birkaç araç gönderilir, geri kalanları model kod yazarak çağırır. Yukarı akış özel araçları desteklemiyorsa Doğrudan'ı seçin.",
+    "toolModeDefault": "Varsayılan",
+    "toolModeDirect": "Doğrudan",
+    "toolModeCode": "Code Mode",
+    "thinkingParamLabel": "Düşünme anahtarı alanı",
+    "thinkingParamHint": "Yukarı akışa düşünmeyi açıp kapatmasını bildiren istek alanı. Yukarı akış yalnızca reasoning_effort kabul edip thinking alanını reddediyorsa \"Gönderme\" seçeneğini seçin.",
+    "thinkingParamNone": "Gönderme"
   },
   "geminiConfig": {
     "envFile": "Ortam Değişkenleri (.env)",
@@ -2465,7 +2507,8 @@
       "chatgpt": "ChatGPT hesabıyla oturum açın",
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
-      "google": "Google hesabıyla oturum açın"
+      "google": "Google hesabıyla oturum açın",
+      "qoder": "Qoder hesabıyla oturum açın"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -3902,7 +3945,8 @@
       "privateEndpoint": "Bu adres localhost'a veya özel bir ağa işaret eder. Kendi yerel hizmetiniz olmadığı sürece ithalat yapmayın.",
       "shellCommand": "Bu yapılandırma, bir kabuk aracılığıyla tam bir komut satırı çalıştırır; gerçekte yürütülen şey argümanlardadır. Her satırı inceleyin.",
       "mcpDangerousField": "Bu MCP yapılandırması, ana makine ortam değişkenlerini okuyabilen (ör. bearer_token_env_var, env_http_headers, env_vars), yardımcı komutlar çalıştırabilen (http_headers_helper) veya çalışma dizinini değiştirebilen (cwd) yüksek riskli alanlar içeriyor. Yalnızca tamamen güvendiğiniz bir kaynaktan içe aktarın."
-    }
+    },
+    "fableModel": "Fable Modeli"
   },
   "iconPicker": {
     "search": "Arama Simgeleri",
@@ -4148,7 +4192,7 @@
     "unreachable": "{{providerName}}'ye ulaşılamıyor: {{message}}",
     "unreachableHint": "Bağlantı kurulamadı (DNS / bağlantı / TLS / zaman aşımı). base_url'yi ve ağınızı kontrol edin.",
     "hint": {
-      "blocked": "Sistem bağlantıyı reddetti. Bu genellikle bir güvenlik duvarının ya da güvenlik yazılımının CC Switch'i engellediği anlamına gelir. Güvenlik duvarında CC Switch'in ağ erişimine izin verin; yerel ağ adreslerine bağlanmak için de gereklidir.",
+      "blocked": "Sistem bağlantıyı reddetti. Bu genellikle bir güvenlik duvarının ya da güvenlik yazılımının AIswitch+'i engellediği anlamına gelir. Güvenlik duvarında AIswitch+'in ağ erişimine izin verin; yerel ağ adreslerine bağlanmak için de gereklidir.",
       "refused": "Adrese ulaşılabiliyor ama bu bağlantı noktasında çalışan bir hizmet yok. Hizmetin başlatıldığından ve bağlantı noktasının doğru olduğundan emin olun.",
       "timeout": "Bağlantı zaman aşımına uğradı. Ağınızı ve adresi kontrol edin; bir güvenlik duvarı ya da güvenlik yazılımı bağlantıyı yanıt vermeden engelliyor da olabilir.",
       "dns": "Alan adı çözümlenemedi. Adresteki alan adında yazım hatası olup olmadığını, ağınızı ve DNS'i kontrol edin.",
@@ -4158,12 +4202,12 @@
   },
   "backgroundTask": {
     "updateCheckFailed": {
-      "title": "CC Switch güncellemeleri denetlenemedi",
-      "description": "CC Switch başlangıçta yeni sürüm olup olmadığını dl.ccswitch.io'ya (yedek olarak github.com'a) sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
+      "title": "AIswitch+ güncellemeleri denetlenemedi",
+      "description": "AIswitch+ başlangıçta yeni sürüm olup olmadığını dl.ccswitch.io'ya (yedek olarak github.com'a) sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
     },
     "modelsDevSyncFailed": {
       "title": "Model fiyatları eşitlenemedi",
-      "description": "CC Switch kullanım maliyetlerini hesaplamak için model fiyatlarını düzenli olarak models.dev'den alır; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez."
+      "description": "AIswitch+ kullanım maliyetlerini hesaplamak için model fiyatlarını düzenli olarak models.dev'den alır; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez."
     },
     "networkError": "sunucuya ulaşılamadı",
     "mute": "Bir daha gösterme",
@@ -4450,12 +4494,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 saatlik",
     "agyGeminiWeekly": "Gemini haftalık",
     "agyGeminiArgonWeekly": "Argon haftalık",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 saatlik",
-    "agyThirdPartyWeekly": "Claude/GPT haftalık",
+    "agyThirdPartyFiveHour": "Claude 5 saatlik",
+    "agyThirdPartyWeekly": "Claude haftalık",
     "weeklyLimit": "Haftalık",
     "monthly": "Aylık",
     "kimiMonthlyTotal": "Aylık toplam",
@@ -4545,8 +4589,8 @@
       "omp": "Resmi komut dosyasıyla yüklenir",
       "copilot": "npm ile kurulur"
     },
-    "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
-    "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır.",
+    "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. AIswitch+ ona seçilen sürümün yapılandırma dosyası (~/.workbuddy/models.json veya ~/.workbuddy-ai/models.json) üzerinden bağlanır.",
+    "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. AIswitch+ ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "installLocationTitle": "Choose CLI program location",
     "installLocationMessage": "Install the program to:\n{{path}}\n\n{{installMode}} {{dataHint}}",
@@ -4554,7 +4598,8 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "notDetected": "Algılanamadı"
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",
@@ -4594,7 +4639,7 @@
       "unavailableOption": "{{model}} (artık birleştirmede değil)",
       "unavailable": "Seçilen model artık birleştirmede bulunmuyor (sağlayıcı kaldırıldı veya modeli yayımlamayı durdurdu); bu nedenle alt aracılar şimdilik ana modeli izliyor. Modeli yeniden eklediğinizde tekrar kullanılabilir.",
       "noModels": "Henüz birleştirilmiş model yayımlanmamış. Önce birleştirmeye sağlayıcı ekleyin.",
-      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıda çalıştığı için Codex'in yeni alt ajan araçları görevi, yalnızca ana ajanın sağlayıcısının okuyabileceği şekilde şifreler; alt ajan görevin içeriğini alamaz. Bu araçları kullanmak için aşağıdaki \"Birleştirme modunda klasik alt ajan araçları\" seçeneğini açın.",
+      "classicOff": "Alt ajan ana ajandan farklı bir sağlayıcıda çalışırsa Codex'in yeni alt ajan araçları görevi, yalnızca ana ajanın sağlayıcısının okuyabileceği şekilde şifreler; alt ajan görevin içeriğini alamaz. Bu araçları kullanmak için aşağıdaki \"Birleştirme modunda klasik alt ajan araçları\" seçeneğini açın.",
       "autoReviewModel": "Otomatik inceleme modeli",
       "autoReviewDescription": "Otomatik onay (Benim yerime onayla) açıkken bir işlemin devam edip edemeyeceğine karar veren Codex modeli. Başka bir sağlayıcının birleştirilmiş modeli olabilir. Değişikliklerden sonra Codex'i yeniden başlatın.",
       "autoReviewDefaultOfficial": "Resmî Otomatik İnceleme (varsayılan)",
@@ -4623,7 +4668,9 @@
       "officialLoginPaused": "Codex resmî girişi duraklatıldı",
       "officialLoginPausedBody": "Resmî modeller kullanılamaz ve Codex kenar çubuğundaki Projeler altında bulunan mevcut oturumlarınız şimdilik gizlenir. Resmî kota geri geldiğinde “Resmî girişi sürdür” düğmesine tıklayın, ardından Codex'ten tamamen çıkıp yeniden açın.",
       "resumeOfficialLogin": "Resmî girişi sürdür",
-      "attachFailed": "{{mode}} önceki başlangıçta yeniden bağlanamadığı için {{app}} doğrudan bağlantıya döndü."
+      "attachFailed": "{{mode}} önceki başlangıçta yeniden bağlanamadığı için {{app}} doğrudan bağlantıya döndü.",
+      "agyAdminGateway": "Sistem genelindeki bir Antigravity yapılandırması, AIswitch+ ayarlarını geçersiz kılıyor.",
+      "agyAdminGatewayBody": "{{path}} dosyasında bir ağ geçidi etkin. Antigravity öncelikle bu dosyadaki URL, anahtar, model ve diğer ayarları kullanır; bu nedenle burada sağlayıcı değiştirmek veya Google girişine dönmek etkili olmayabilir. AIswitch+ bu dosyayı değiştirmez. Dosyayı şirketiniz dağıttıysa yöneticinize başvurun. Kendiniz eklediyseniz dosyayı yeniden adlandırın veya silin (yönetici yetkisi gerekir), ardından Antigravity'yi yeniden başlatın."
     },
     "toast": {
       "enteredRoute": "{{app}} artık yönlendirme yapıyor → {{provider}}.",
@@ -4811,7 +4858,8 @@
     "failed": "Kota bilgisi alınamıyor",
     "reason": {
       "loginExpired": "Oturum açma süresi doldu",
-      "tokenRefreshPending": "Token yenilenmesi bekleniyor"
+      "tokenRefreshPending": "Token yenilenmesi bekleniyor",
+      "geminiCliDiscontinued": "Google artık kişisel hesaplara Gemini CLI hizmeti vermiyor. Bunun yerine Antigravity veya bir API anahtarı kullanın"
     },
     "updatedAt": "{{time}} tarihinde güncellendi",
     "clickToRefresh": "Tekrar kontrol etmek için tıklayın",
@@ -4839,6 +4887,20 @@
     "windows": {
       "title": "Tüm sınırlar",
       "showAll": "Tüm sınırları göster"
+    },
+    "pace": {
+      "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
+      "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
+      "fast": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde, çok hızlı)",
+      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
+      "badgeRoomy": "Rahat",
+      "badgeNormal": "Normal",
+      "badgeAhead": "Hızlı",
+      "badgeFast": "Aşırı",
+      "targetRoomy": "Rahat · %{{target}}",
+      "targetNormal": "Normal · %{{target}}",
+      "targetAhead": "Hızlı · %{{target}}",
+      "targetFast": "Aşırı · %{{target}}"
     }
   },
   "appMatrix": {
@@ -4944,7 +5006,9 @@
       "claudeNote": " (üst düzey mcpServers)",
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json içinden ilk mevcut olan)",
       "dshNote": " (başlatılmış her profile yazılır: web, desktop, headless, acp. Ana düzeydeki ~/.dsh/cordis.patch.yml okunmaz ve yazılmaz; içindeki MCP sunucularını o dosyada yönetin)",
-      "ok": "Anladım"
+      "ok": "Anladım",
+      "qoderNote": " (settings.json içindeki üst düzey mcpServers; Çin sürümü: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (Global sürüm: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sıralı düşünme"
@@ -5253,12 +5317,12 @@
       "copilotHelp": "Claude Code, Claude Desktop ve Codex'deki GitHub Copilot ön ayarları ve Copilot CLI'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build'in resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
-      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, agy çalıştıran bir terminal açar; orada oturum açtığınızda hesap otomatik olarak eklenir. agy yüklü değilse ama masaüstü uygulaması varsa, masaüstü uygulaması açılır ve orada oturum açabilirsiniz. Kota yalnızca elle yenilendiğinde agy'nin kendi /usage komutuyla sorgulanır; diğer hesaplar önbellekteki son kotayı gösterir.",
+      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota agy'nin kendi /usage komutuyla sorgulanır, bu yüzden yalnızca şu anda oturum açmış hesap kontrol edilebilir; diğer hesaplar önbellekteki son kotayı gösterir.",
       "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
-      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. AIswitch+ sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5319,12 +5383,19 @@
       "removeNote": "agy'nin oturumu açık kalır: agy bu hesabı kullanıyorsa kaldırdıktan sonra da çalışmaya devam eder.",
       "switched": "Değiştirildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "pendingNote": "agy bir terminalde açıldı (mevcut oturumunuz kaydedildi). Eklenecek hesapla oturum açmak için yönergeleri izleyin; tamamlandığında buraya otomatik olarak eklenir. İptal ederseniz önceki oturumunuz geri yüklenir.",
+      "acpBrowserNote": "Tarayıcınızda Google oturum açma sayfası açıldı. Yetkilendirmeden sonra kodu veya geri çağırma URL'sini aşağıya yapıştırın.",
+      "acpLinkNote": "Oturum açma bağlantısı kopyalandı. İstediğiniz tarayıcıda açın, Google'ı yetkilendirin ve kodu veya geri çağırma URL'sini aşağıya yapıştırın.",
+      "pasteHint": "Google oturum açma sayfasında gösterilen kodu veya tarayıcınızın adres çubuğundaki tam geri çağırma URL'sini buraya yapıştırın.",
+      "pasteLabel": "Yetkilendirme kodu veya geri çağırma URL'si",
+      "pasteSubmit": "Gönder",
+      "pasteSubmitted": "Gönderildi, oturum açma tamamlanıyor…",
       "pendingNoteDesktop": "agy CLI bulunamadı — masaüstü uygulaması girişine geçildi: eklenecek hesapla Antigravity masaüstü uygulamasında oturum açın (mevcut oturum etkilenmez). Tamamlandığında buraya otomatik eklenir. Aynı hesapla yeniden oturum açmak yeni hesap sayılmaz; önce masaüstü uygulamasında çıkış yapın.",
       "reopenTerminal": "Terminali yeniden aç",
       "openDesktop": "Antigravity'yi aç",
       "quotaNotCurrent": "Kotasını görmek için bu hesaba geçin",
       "quotaRefreshNotCurrent": "agy yalnızca oturum açık olan hesabın kotasını sorgulayabilir. Burada, başka hesaba geçmeden önce en son sorgulanan değer gösterilir. Bu hesaba geçip ardından yenileyin.",
-      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin"
+      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin",
+      "quotaNotFound": "agy bulunamadı veya oturum durumu değişti. Yeniden deneyin."
     },
     "codebuddy": {
       "mainland": "Çin",
@@ -5335,14 +5406,14 @@
       "uncollected": "CodeBuddy şu anda {{login}} ile oturum açmış, ancak bu hesap henüz listede yok.",
       "importCurrent": "Geçerli hesabı ekle",
       "unrecognized": "CodeBuddy'nin oturum dosyasının biçimi tanınmadı",
-      "unrecognizedNote": "WorkBuddy tarafından şifrelenmiş olabilir. CC Switch dosyaya dokunmaz ve hesap değiştiremez.",
+      "unrecognizedNote": "WorkBuddy tarafından şifrelenmiş olabilir. AIswitch+ dosyaya dokunmaz ve hesap değiştiremez.",
       "statusLoadFailed": "CodeBuddy hesapları okunamadı. Tekrar deneyin.",
       "empty": "Henüz CodeBuddy hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya CodeBuddy'nin şu anki hesabını ekleyin.",
       "login": "Yeni hesapla oturum aç",
       "current": "CodeBuddy kullanıyor",
       "pendingNote": "codebuddy bir terminalde açıldı. Oturum açmak için yönergeleri izleyin (oturum açma ekranı çıkmazsa /login yazın); bitince hesap buraya eklenir.",
       "reopenTerminal": "Terminali yeniden aç",
-      "removeNote": "Yalnızca CC Switch'teki kopyayı siler. CodeBuddy oturumu açık kalır.",
+      "removeNote": "Yalnızca AIswitch+'teki kopyayı siler. CodeBuddy oturumu açık kalır.",
       "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda saklanır ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "quota": {
         "credits": "Kredi",
@@ -5365,31 +5436,31 @@
       "loginMaybeExpired": "Sign-in may have expired. Sign in again before switching to it.",
       "statusLoadFailed": "Couldn't read Claude accounts. Try again.",
       "empty": "No Claude accounts yet. Sign in here to switch between multiple subscription accounts.",
-      "removeNote": "Only removes the sign-in CC Switch saved for this account; it isn't signed out anywhere else, and Claude Code's current sign-in (~/.claude) is untouched. Cards bound to it switch to Claude Code's current sign-in.",
+      "removeNote": "Only removes the sign-in AIswitch+ saved for this account; it isn't signed out anywhere else, and Claude Code's current sign-in (~/.claude) is untouched. Cards bound to it switch to Claude Code's current sign-in.",
       "wslUnsupported": "The Claude config folder is in WSL. Adding and switching Claude accounts isn't supported there yet."
     },
     "workbuddy": {
       "addedOn": "{{date}} eklendi",
-      "expiredNote": "Oturumun süresi doldu. Tekrar oturum açın'a tıklayın, ardından WorkBuddy'de bu hesapla oturum açın",
-      "reauthPrepared": "WorkBuddy oturum açma sayfasında açılacak. {{login}} olarak oturum açın; CC Switch anlık görüntüsünü yeni oturumla değiştirir.",
+      "expiredNote": "Oturumun süresi doldu. Tekrar oturum açın'a tıklayın, ardından {{app}}'de bu hesapla oturum açın",
+      "reauthPrepared": "WorkBuddy oturum açma sayfasında açılacak. {{login}} olarak oturum açın; AIswitch+ anlık görüntüsünü yeni oturumla değiştirir.",
       "reauthRunningTitle": "WorkBuddy çalışıyor, oturum açma sayfasında açılamıyor",
-      "reauthRunningBody": "WorkBuddy'den tamamen çıkıp (menü çubuğu / tepsi dahil) Tekrar oturum açın'a tıklayın ya da WorkBuddy'de oturumu kapatıp orada {{login}} olarak oturum açın. CC Switch anlık görüntüsünü otomatik olarak değiştirir.",
+      "reauthRunningBody": "WorkBuddy'den tamamen çıkıp (menü çubuğu / tepsi dahil) Tekrar oturum açın'a tıklayın ya da WorkBuddy'de oturumu kapatıp orada {{login}} olarak oturum açın. AIswitch+ anlık görüntüsünü otomatik olarak değiştirir.",
       "reauthOtherAdded": "{{target}} yerine başka bir hesapla oturum açtınız. {{login}} yeni hesap olarak eklendi.",
       "reauthOtherUpdated": "{{target}} yerine başka bir hesapla oturum açtınız. {{login}} zaten listede; kopyası güncellendi.",
-      "statusLoadFailed": "WorkBuddy hesapları yüklenemedi. Tekrar deneyin.",
-      "empty": "Henüz WorkBuddy hesabı yok. WorkBuddy'de oturum açın, ardından açık olan hesabı ekleyin.",
+      "statusLoadFailed": "{{app}} hesapları yüklenemedi. Tekrar deneyin.",
+      "empty": "Henüz {{app}} hesabı yok. {{app}}'de oturum açın, ardından açık olan hesabı ekleyin.",
       "importNow": "Ekle",
-      "removeNote": "Yalnızca CC Switch'teki anlık görüntüyü siler; WorkBuddy oturumu açık kalır.",
+      "removeNote": "Yalnızca AIswitch+'teki anlık görüntüyü siler; {{app}} oturumu açık kalır.",
       "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (oturum bu cihaza bağlıdır) ve eşitlenmez. Başka bir bilgisayarda hesapları yeniden ekleyin.",
       "runningTitle": "WorkBuddy çalışıyor",
       "runningBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil); aksi halde mevcut oturumu geri yazar.",
-      "unrecognizedTitle": "WorkBuddy'nin geçerli hesabı tanınamadı",
+      "unrecognizedTitle": "{{app}}'nin geçerli hesabı tanınamadı",
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
-      "notImportedTitle": "WorkBuddy şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
+      "notImportedTitle": "{{app}} şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
-      "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), WorkBuddy'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
-      "signedOutTitle": "WorkBuddy'de oturum açık değil",
-      "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "alreadyBody": "Başka bir hesap eklemek için: {{app}}'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (AIswitch+ yalnızca bu bilgisayarda {{app}}'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), {{app}}'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
+      "signedOutTitle": "{{app}}'de oturum açık değil",
+      "signedOutBody": "{{app}}'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
       "preparedNewLogin": "Mevcut hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openApp": "WorkBuddy'yi aç",
@@ -5400,7 +5471,17 @@
         "enterprise": "Kurumsal",
         "personal": "Kişisel",
         "_raw": "{{plan}}"
-      }
+      },
+      "reauthPreparedEdition": "{{app}} oturum açma sayfasında açılacak. {{login}} ile oturum açın; AIswitch+ anlık görüntüyü otomatik günceller.",
+      "reauthRunningEditionTitle": "{{app}} çalışıyor, oturum açma sayfasına yönlendirilemedi",
+      "reauthRunningEditionBody": "{{app}} uygulamasını tamamen kapatıp (menü çubuğu/tepsi dahil) yeniden oturum açın veya doğrudan {{app}} içinde çıkış yapıp {{login}} ile oturum açın.",
+      "runningEditionTitle": "{{app}} çalışıyor",
+      "runningEditionBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce {{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "notInstalledTitle": "{{app}} istemcisi algılanmadı",
+      "notInstalledBody": "{{app}} ({{dir}}) için kurulum veya oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin ya da Uygulamalar sayfasından sürümü değiştirin.",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
+      "openEdition": "{{app}} uygulamasını aç",
+      "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",
@@ -5408,7 +5489,7 @@
     },
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
-      "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz. DeepSeek hesap bakiyeleri oturum durumuyla birlikte gösterildiğinden bu anahtardan etkilenmez."
+      "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
     }
   },
   "kimi": {
@@ -5535,7 +5616,9 @@
       "addFailed": "Eklenemedi: {{error}}",
       "switched": "CodeBuddy artık {{name}} ile oturum açtı; çalışan CodeBuddy otomatik geçiş yapar, yeni oturumlar da bunu kullanır.",
       "switchFailed": "Geçiş yapılamadı: {{error}}",
-      "removeHint": "CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin."
+      "removeHint": "CodeBuddy aynı anda yalnızca bir hesapla oturum açabilir. Geçiş yapmak için başka bir resmi kart ekleyin.",
+      "accountRemoved": "Bu hesap Auth Center'dan kaldırıldı",
+      "unboundManaged": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın"
     },
     "login": {
       "confirmTitle": "Başka bir CodeBuddy hesabıyla oturum aç",
@@ -5584,7 +5667,7 @@
     "deleteSessionHint": "Oturum listesi ve geçmişin birlikte güncellenmesi için oturumu WorkBuddy içinden silin.",
     "empty": {
       "title": "Henüz WorkBuddy sağlayıcısı yok",
-      "description": "CC Switch sağlayıcılarını WorkBuddy'nin ~/.workbuddy/models.json dosyasına özel model olarak yazar ve WorkBuddy'de eklediğiniz modellere dokunmaz; bu yüzden içe aktarılacak bir şey yoktur. Ön ayar veya özel sağlayıcı eklemek için sağ üst köşedeki + düğmesini kullanın."
+      "description": "AIswitch+ sağlayıcılarını WorkBuddy'nin ~/.workbuddy/models.json dosyasına özel model olarak yazar ve WorkBuddy'de eklediğiniz modellere dokunmaz; bu yüzden içe aktarılacak bir şey yoktur. Ön ayar veya özel sağlayıcı eklemek için sağ üst köşedeki + düğmesini kullanın."
     },
     "form": {
       "providerKeyHint": "Yalnızca küçük harf, rakam ve kısa çizgi. models.json içindeki hangi girdilerin bu sağlayıcıya ait olduğunu işaretler.",
@@ -5624,7 +5707,19 @@
       "quitFirst": "Hesap değiştirmeden önce WorkBuddy'den çıkın",
       "quitFirstBody": "WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil), sonra yeniden deneyin; aksi halde mevcut oturumu geri yazar.",
       "switched": "\"{{name}}\" hesabına geçildi. WorkBuddy bir sonraki açılışta bu hesabı kullanacak.",
-      "switchFailed": "WorkBuddy hesabı değiştirilemedi"
+      "switchFailed": "WorkBuddy hesabı değiştirilemedi",
+      "emptyBodyEdition": "Başka bir hesapla oturum aç düğmesine tıklayıp {{app}}'de oturum açın; hesap buraya otomatik eklenir.",
+      "notInstalledTitle": "{{app}} istemcisi algılanmadı",
+      "notInstalledBody": "{{app}} ({{dir}}) için kurulum veya oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin ya da Uygulamalar sayfasından sürümü değiştirin.",
+      "addAnotherRunningEdition": "{{app}} çalışıyor. Başka bir hesapla oturum açmadan önce uygulamayı tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
+      "quitFirstEdition": "Hesap değiştirmeden önce {{app}} uygulamasını kapatın",
+      "quitFirstEditionBody": "{{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil) ve tekrar deneyin, aksi halde mevcut oturum geri yazılır.",
+      "switchedEdition": "\"{{name}}\" hesabına geçildi. {{app}} bir sonraki açılışta bu hesabı kullanacak.",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "Bu hesap {{app}} içindir. Önce Uygulamalar sayfasından WorkBuddy sürümünü değiştirin.",
+      "accountRemoved": "Bu hesap Auth Center'dan kaldırıldı",
+      "unboundManaged": "Bağlı resmi hesap yok. Lütfen Auth Center üzerinden giriş yapın"
     },
     "quota": {
       "title": "Kota",
@@ -5649,15 +5744,19 @@
       "expiryTitle": "Kredi son kullanma tarihleri",
       "expiryShowAll": "Her kredi grubunun son kullanma tarihini göster",
       "inTime": "{{time}}'de"
-    }
+    },
+    "edition": "WorkBuddy sürümü",
+    "globalEdition": "Global",
+    "chinaEdition": "Çin",
+    "editionHint": "{{app}} yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin."
   },
   "autoUpdate": {
     "toggle": "Güncellemeleri otomatik indir",
     "toggleHelp": "Yeni sürümleri arka planda indirir ve kurmadan önce sorar. Onayınız olmadan hiçbir şey kurulmaz.",
     "unsupported": "Taşınabilir sürümde ve Linux deb / rpm paketlerinde kullanılamaz",
     "readyTitle": "v{{version}} sürümü indirildi",
-    "readyBody": "Şimdi kurulsun mu? CC Switch yeniden başlatılacak.",
-    "readyBodyRouting": "Şimdi kurulsun mu? CC Switch yeniden başlatılacak ve yerel yönlendirme üzerinden devam eden istekler kesilecek.",
+    "readyBody": "Şimdi kurulsun mu? AIswitch+ yeniden başlatılacak.",
+    "readyBodyRouting": "Şimdi kurulsun mu? AIswitch+ yeniden başlatılacak ve yerel yönlendirme üzerinden devam eden istekler kesilecek.",
     "later": "Daha sonra",
     "installNow": "Kur ve yeniden başlat",
     "installFailed": "Güncelleme kurulamadı",
@@ -5666,9 +5765,9 @@
   },
   "unreadableEntry": {
     "title": "“{{name}}” okunamıyor",
-    "hint": "CC Switch'in daha yeni bir sürümüyle kaydedilmiş olabilir. Veriler olduğu gibi korunur, düzenlenemez veya etkinleştirilemez; güncelleme verileri geri getirir ya da kaydı silebilirsiniz.",
+    "hint": "AIswitch+'in daha yeni bir sürümüyle kaydedilmiş olabilir. Veriler olduğu gibi korunur, düzenlenemez veya etkinleştirilemez; güncelleme verileri geri getirir ya da kaydı silebilirsiniz.",
     "confirmTitle": "Okunamayan kaydı sil",
-    "confirmMessage": "“{{name}}” silinsin mi? Yalnızca bu CC Switch kaydı silinir; uygulamaların kendi yapılandırma dosyaları değişmez."
+    "confirmMessage": "“{{name}}” silinsin mi? Yalnızca bu AIswitch+ kaydı silinir; uygulamaların kendi yapılandırma dosyaları değişmez."
   },
   "zcode": {
     "addModel": "Model ekle",
@@ -5809,5 +5908,125 @@
     "confirmTitle": "Eklenti dizinini taşı",
     "confirmMessage": "{{app}} eklenti deposunu şu konuma taşı:\n{{path}}\n\nÖzgün yol Junction olarak kalır. Önce uygulamayı kapatın.",
     "confirmAction": "Taşımayı başlat"
+  },
+  "tutorial": {
+    "open": "Eğitim",
+    "progress": "Adım {{current}} / {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Atla",
+    "back": "Geri",
+    "next": "İleri",
+    "done": "Başla",
+    "apps": {
+      "title": "Bir uygulama seçin",
+      "body": "Bu kenar çubuğu listesi AIswitch+'in yönettiği uygulamaları gösterir (Claude Code, Codex, Gemini CLI ve daha fazlası). Sağda sağlayıcılarını görmek için birini seçin. Araç yüklemek veya hangi uygulamaların görüneceğini seçmek için alttaki “Uygulamalar”ı kullanın."
+    },
+    "providers": {
+      "title": "Sağlayıcı değiştirin ve yönetin",
+      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın."
+    },
+    "add": {
+      "title": "Sağlayıcı ekleyin",
+      "body": "Yeni bir sağlayıcı eklemek için buraya tıklayın. Yaygın hizmetler için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
+    },
+    "modes": {
+      "title": "Bağlantı modları",
+      "body": "Desteklenen uygulamalarda üst çubuktan isteklerin nasıl iletileceğini seçebilirsiniz:",
+      "directTitle": "Doğrudan",
+      "directDesc": "Varsayılan mod. Uygulama yerel proxy olmadan doğrudan seçili sağlayıcıya bağlanır.",
+      "routeTitle": "Yönlendirme",
+      "routeDesc": "İstekler AIswitch+'in yerel yönlendirme hizmetinden geçer; anlık geçiş, yedekleme sırası ve kullanım takibi sağlar.",
+      "stackTitle": "Birleştirme",
+      "stackDesc": "Claude Code, Codex, Antigravity ve Claude Desktop için üst sekmelerden doğrudan Birleştirme'ye geçerek birden fazla sağlayıcının modellerini aynı anda model listesine ekleyebilirsiniz.",
+      "unavailable": "Geçerli uygulamada bağlantı modu geçişi yok. Üstteki mod sekmelerini görmek için Claude Code, Codex, Gemini CLI, Grok Build, Antigravity veya Claude Desktop seçin."
+    },
+    "shared": {
+      "title": "MCP, Beceriler, Eklentiler, İstemler ve Oturumlar",
+      "body": "MCP, Beceriler ve İstemler sayfaları paylaşılan yapılandırmaları tek yerden yönetir ve her öğeyi seçtiğiniz uygulamalara eşitler. Eklentiler sayfasından uygulamaların resmî CLI eklentilerini yönetebilir, Oturumlar sayfasından geçmiş konuşmalara göz atıp devam edebilirsiniz."
+    },
+    "more": {
+      "title": "Ayarlar ve tercihler",
+      "body": "Ayarlar bölümünde genel tercihleri, yapılandırma klasörlerini, yerel yönlendirmeyi, ağı ve veri yedeklemelerini düzenleyebilirsiniz.",
+      "replay": "Tekrar görmek isterseniz eğitimi Ayarlar → Hakkında bölümünden istediğiniz zaman yeniden açabilirsiniz."
+    },
+    "appsPage": {
+      "title": "Uygulamalar ve kenar çubuğu",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla kenar çubuğu görünürlüğünü ayarlayabilir, kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
+    },
+    "usage": {
+      "title": "Kullanım ve istek günlükleri",
+      "body": "Üstteki filtrelerden tarih aralığı, uygulama, sağlayıcı ve modele göre istekleri, token'ları, önbellek isabet oranını ve maliyeti inceleyin.",
+      "callout": "Sağ üstten oturum günlüklerini hemen eşitleyebilir veya dişli simgesiyle eşitleme sıklığını, sütunları ve model fiyatlarını düzenleyebilirsiniz."
+    },
+    "auth": {
+      "title": "Hesaplar ve abonelikler",
+      "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
+      "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    }
+  },
+  "qoder": {
+    "accountCount": "Kayıtlı hesaplar: {{count}}",
+    "accountManagedByQoder": "Bu hesabı Yetkilendirme Merkezi üzerinden yönetin veya kaldırın.",
+    "addAccount": "Hesap ekle",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "Kimlik doğrulama",
+    "chinaEdition": "Çin",
+    "collectAccount": "AIswitch+'e ekle",
+    "contextWindow": "Bağlam penceresi",
+    "currentAccount": "Oturum açık",
+    "deleteAccount": "{{name}} hesabını kaldır",
+    "deleteAccountConfirm": "“{{name}}” AIswitch+'ten kaldırılsın mı? Yalnızca AIswitch+'in kaydettiği oturum bilgisi silinir; Qoder'dan çıkış yapılmaz. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteAccountTitle": "Qoder hesabını kaldır",
+    "deleteCurrentAccountConfirm": "Geçerli hesap “{{name}}” AIswitch+'ten kaldırılsın mı? Yalnızca AIswitch+'in kaydettiği oturum bilgisi silinir; Qoder bu hesapla oturum açık kalır. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteSessionHint": "Oturum durumu ile geçmişi tutarlı tutmak için oturumları Qoder CLI içinde silin.",
+    "edition": "Qoder sürümü",
+    "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin.",
+    "globalEdition": "Global",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "Oturum açık: {{name}}",
+    "loginBrowserFailed": "Tarayıcı açılamadı. Aşağıdaki düğmeyle yeniden deneyin.",
+    "loginDescription": "Her biri kendi oturumuyla birden çok resmî Qoder hesabını AIswitch+'e kaydedin, ardından Qoder CLI oturumunu değiştirmek için birini seçin.",
+    "loginInstallRequired": "Önce Uygulamalar sayfasından bu Qoder CLI sürümünü yükleyin, ardından hesap durumunu yenileyin.",
+    "loginNotConfirmed": "Qoder oturumu doğrulanamadı. Yeniden deneyin.",
+    "loginOpenBrowser": "Giriş sayfasını aç",
+    "loginWaiting": "Tarayıcı yetkilendirmesi bekleniyor…",
+    "loginWithBrowser": "Qoder hesabına giriş yap",
+    "manageAccounts": "Hesapları yönet",
+    "maxOutputTokens": "En fazla çıktı tokenı",
+    "officialAccount": "Qoder Hesabı",
+    "officialAccountCn": "Qoder CN Hesabı",
+    "providerDefaultModel": "Provider default model",
+    "refreshAccounts": "Qoder hesaplarını yenile",
+    "signedIn": "Oturum açık",
+    "signedOut": "Giriş yapılmadı",
+    "signInAgain": "Yeniden giriş yap",
+    "statusFailed": "Giriş durumu okunamadı",
+    "thinking": "Düşünme modu",
+    "thinkingAdaptive": "Uyarlanabilir",
+    "thinkingEnabled": "Bütçeli",
+    "thinkingOff": "Kapalı",
+    "tools": "Araç çağrıları",
+    "uncollectedLogin": "Qoder'da {{name}} olarak oturum açık, ancak bu hesap AIswitch+'e kaydedilmemiş",
+    "uncollectedLoginHint": "AIswitch+, Qoder oturumlarını kendiliğinden kaydetmez. Hesaplar arasında buradan geçmek için bunu ekleyin.",
+    "useAccount": "Bu hesabı kullan",
+    "vision": "Görsel girdisi",
+    "configJsonSchema": "Yapılandırma bir JSON nesnesi olmalıdır",
+    "modelSelectionHint": "Bu modeller Qoder'ın /model listesinde görünür. Qoder'ın varsayılanını Diğer menüsündeki Varsayılan yap ile seçin.",
+    "officialCardManaged": "Bu kart Yetkilendirme Merkezi'ndeki bir Qoder hesabını temsil eder. Oturum açma ve hesap kaldırma orada yapılır.",
+    "providerDefaultModelHint": "Diğer menüsünden bu sağlayıcıyı model seçmeden varsayılan yaptığınızda kullanılır.",
+    "empty": {
+      "title": "Henüz Qoder sağlayıcısı yok",
+      "description": "Eklediğiniz sağlayıcılar geçerli Qoder sürümünün settings.json dosyasına yazılır. Resmi hesaplar Yetkilendirme Merkezi'nden oturum açtıktan sonra burada görünür."
+    },
+    "official": {
+      "accountMissing": "Bu hesap artık Yetkilendirme Merkezi'nde değil",
+      "added": "{{name}} eklendi. Qoder artık bu hesabı kullanıyor",
+      "adding": "Ekleniyor…",
+      "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
+      "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
+      "statusLoading": "Hesaplar yükleniyor…"
+    }
   }
 }

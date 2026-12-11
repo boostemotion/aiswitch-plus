@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AIswitch+",
-  "version": "4.0.47",
+  "version": "4.0.52",
   "identifier": "com.aiswitch.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -42,6 +42,12 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": false,
+    "publisher": "AIswitch+",
+    "homepage": "https://github.com/boostemotion/aiswitch-plus",
+    "copyright": "Copyright (c) 2025 Jason Young; AIswitch+ fork maintained by boostemotion",
+    "category": "DeveloperTool",
+    "shortDescription": "AIswitch+ desktop assistant for AI coding CLIs",
+    "longDescription": "AIswitch+ is a desktop assistant for Claude Code, Codex, Gemini CLI and other AI coding tools.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -61,9 +67,7 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": [
-          "ccswitch"
-        ]
+        "schemes": ["ccswitch"]
       }
     }
   }
