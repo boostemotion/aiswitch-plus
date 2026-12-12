@@ -1,12 +1,20 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, RefreshCw } from "lucide-react";
+import {
+  BadgeCheck,
+  CircleGauge,
+  Download,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { SettingsBlock, SettingsCard, SettingsRow } from "./SettingsLayout";
+import { cn } from "@/lib/utils";
+import { SettingsBlock } from "./SettingsLayout";
 
 type Agent = {
   id: string;
@@ -25,6 +33,7 @@ type Status = {
   summary: Summary | null;
   agents: Agent[];
 };
+
 const names: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -36,11 +45,49 @@ const names: Record<string, string> = {
   kimi: "Kimi Code",
   grok: "Grok Build",
 };
+const MARKS: Record<string, string> = {
+  claude: "CL",
+  codex: "CX",
+  agy: "AG",
+  opencode: "OC",
+  pi: "PI",
+  omp: "OMP",
+  deepseek: "DS",
+  kimi: "KI",
+  grok: "GK",
+};
+
+function Metric({
+  label,
+  value,
+  detail,
+  icon,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="min-w-0 px-4 py-4">
+      <div className="flex items-center gap-2 text-caption text-fg-2">
+        <span className="text-fg-3">{icon}</span>
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-2 truncate text-title font-semibold tabular-nums text-fg-1">
+        {value}
+      </div>
+      {detail && (
+        <div className="mt-0.5 truncate text-caption text-fg-3">{detail}</div>
+      )}
+    </div>
+  );
+}
 
 export function RtkSettings() {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const status = useQuery({
     queryKey: ["rtk-status"],
     queryFn: () => invoke<Status>("get_rtk_status"),
@@ -52,10 +99,11 @@ export function RtkSettings() {
       await refresh();
       toast.success(t("rtk.installComplete"));
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (error) => toast.error(String(error)),
   });
+
   async function setAgent(agent: Agent, enabled: boolean) {
-    setBusy(true);
+    setBusy(agent.id);
     try {
       await invoke("set_rtk_agent", { agent: agent.id, enabled });
       toast.success(t("rtk.settingUpdated"));
@@ -63,13 +111,28 @@ export function RtkSettings() {
       toast.error(String(error));
     } finally {
       await refresh();
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const summary = status.data?.summary;
+  const installed = Boolean(status.data?.version);
+  const enabledCount =
+    status.data?.agents.filter((agent) => agent.enabled).length ?? 0;
+  const manageableCount =
+    status.data?.agents.filter((agent) => agent.manageable).length ?? 0;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <SettingsBlock
-        title="RTK"
+        title={
+          <span className="inline-flex items-center gap-2">
+            <span className="flex size-7 items-center justify-center rounded-control bg-subtle text-fg-2">
+              <Sparkles className="size-4" />
+            </span>
+            RTK
+          </span>
+        }
         actions={
           <Button
             variant="neutral"
@@ -77,87 +140,205 @@ export function RtkSettings() {
             onClick={() => void refresh()}
             disabled={status.isFetching}
             title={t("rtk.refresh")}
+            aria-label={t("rtk.refresh")}
           >
             <RefreshCw
-              className={status.isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+              className={cn("size-4", status.isFetching && "animate-spin")}
             />
           </Button>
         }
       >
-        <SettingsCard>
-          <SettingsRow
-            label={
-              status.data?.version ??
-              (status.isLoading ? t("rtk.checking") : t("rtk.notDetected"))
-            }
-            description={status.data?.binary ?? undefined}
-            control={
-              !status.data?.version && (
-                <Button
-                  variant="neutral"
-                  size="compact"
-                  disabled={install.isPending}
-                  onClick={() => install.mutate()}
-                >
-                  <Download className="h-4 w-4" />
-                  {t("rtk.install")}
-                </Button>
-              )
-            }
-          />
-          {status.data?.summary && (
-            <SettingsRow
-              label={t("rtk.commandsProcessed", {
-                count: status.data.summary.total_commands,
+        <div className="overflow-hidden rounded-panel border border-border bg-surface">
+          <div className="flex items-start gap-3 border-b border-border px-4 py-4">
+            <div
+              className={cn(
+                "flex size-9 shrink-0 items-center justify-center rounded-control",
+                installed
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                  : "bg-warning-soft text-warning-text",
+              )}
+            >
+              <Terminal className="size-[18px]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-body font-semibold text-fg-1">
+                  {status.isLoading
+                    ? t("rtk.checking")
+                    : installed
+                      ? t("rtk.installedTitle", { defaultValue: "RTK 已就绪" })
+                      : t("rtk.notDetected")}
+                </span>
+                {installed && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-caption font-medium text-emerald-700 dark:text-emerald-300">
+                    <BadgeCheck className="size-3.5" />
+                    {status.data?.version}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 break-all text-caption text-fg-3">
+                {status.data?.binary ??
+                  t("rtk.installDescription", {
+                    defaultValue:
+                      "安装后可压缩终端命令输出；是否启用由你逐个 Agent 决定。",
+                  })}
+              </p>
+            </div>
+            {!installed && !status.isLoading && (
+              <Button
+                variant="solid"
+                size="compact"
+                disabled={install.isPending}
+                onClick={() => install.mutate()}
+              >
+                <Download className="size-4" />
+                {t("rtk.install")}
+              </Button>
+            )}
+          </div>
+
+          <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+            <Metric
+              icon={<CircleGauge className="size-4" />}
+              label={t("rtk.enabledAgents", {
+                defaultValue: "已启用 Agent",
               })}
-              description={t("rtk.savings", {
-                saved: status.data.summary.total_saved.toLocaleString(),
-                percent: status.data.summary.avg_savings_pct.toFixed(1),
-              })}
+              value={`${enabledCount} / ${manageableCount}`}
             />
-          )}
-        </SettingsCard>
-        <p className="text-caption text-fg-2">{t("rtk.statsNote")}</p>
+            <Metric
+              icon={<Terminal className="size-4" />}
+              label={t("rtk.totalCommands", {
+                defaultValue: "处理命令",
+              })}
+              value={(summary?.total_commands ?? 0).toLocaleString()}
+            />
+            <Metric
+              icon={<Sparkles className="size-4" />}
+              label={t("rtk.tokensSaved", {
+                defaultValue: "估算节省",
+              })}
+              value={(summary?.total_saved ?? 0).toLocaleString()}
+              detail="tokens"
+            />
+            <Metric
+              icon={<BadgeCheck className="size-4" />}
+              label={t("rtk.outputReduced", {
+                defaultValue: "输出压缩",
+              })}
+              value={`${(summary?.avg_savings_pct ?? 0).toFixed(1)}%`}
+            />
+          </div>
+        </div>
+        <p className="m-0 text-caption text-fg-3">{t("rtk.statsNote")}</p>
         {status.error && (
-          <p className="text-caption text-danger">{String(status.error)}</p>
+          <p className="m-0 text-caption text-danger-text">
+            {String(status.error)}
+          </p>
         )}
       </SettingsBlock>
-      <SettingsBlock title={t("rtk.agents")}>
-        <SettingsCard>
-          {status.data?.agents.map((agent) => (
-            <SettingsRow
-              key={agent.id}
-              label={names[agent.id] ?? agent.id}
-              description={agent.path || undefined}
-              control={
-                <>
-                  <span className="text-caption text-fg-2">
-                    {agent.manageable
-                      ? ""
-                      : ["deepseek", "kimi", "grok"].includes(agent.id)
-                        ? t("rtk.unsupported")
-                        : t("rtk.notAdapted")}
+
+      <SettingsBlock
+        title={t("rtk.agents")}
+        actions={
+          <span className="text-caption tabular-nums text-fg-3">
+            {t("rtk.enabledSummary", {
+              defaultValue: "{{enabled}} 已启用 · {{total}} 可管理",
+              enabled: enabledCount,
+              total: manageableCount,
+            })}
+          </span>
+        }
+      >
+        <div className="overflow-hidden rounded-panel border border-border bg-surface">
+          <div className="flex items-center gap-3 border-b border-border bg-subtle/55 px-4 py-2.5 text-caption font-medium text-fg-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-surface text-fg-3 shadow-v7-sm">
+              <Terminal className="size-3.5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              {t("rtk.agentPanelTitle", { defaultValue: "选择要接入的 Agent" })}
+            </span>
+            <span>{t("rtk.integration", { defaultValue: "接入状态" })}</span>
+          </div>
+          <div className="divide-y divide-border">
+            {status.data?.agents.map((agent) => {
+              const unsupported = ["deepseek", "kimi", "grok"].includes(
+                agent.id,
+              );
+              const switchDisabled =
+                !agent.manageable ||
+                (!status.data?.version &&
+                  !(agent.enabled && ["opencode", "agy"].includes(agent.id))) ||
+                busy !== null;
+              const statusKey = agent.enabled
+                ? "rtk.statusEnabled"
+                : agent.manageable
+                  ? "rtk.statusReady"
+                  : unsupported
+                    ? "rtk.unsupported"
+                    : "rtk.notAdapted";
+              return (
+                <div
+                  key={agent.id}
+                  className="flex min-h-[68px] items-center gap-3 px-4 py-3"
+                >
+                  <span
+                    className={cn(
+                      "flex size-8 shrink-0 items-center justify-center rounded-control border text-caption font-semibold",
+                      agent.enabled
+                        ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-border bg-subtle text-fg-3",
+                    )}
+                    aria-hidden="true"
+                  >
+                    {MARKS[agent.id] ?? "AI"}
                   </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-body font-medium text-fg-1">
+                        {names[agent.id] ?? agent.id}
+                      </span>
+                      <span
+                        className={cn(
+                          "inline-flex h-5 items-center gap-1 rounded-full px-2 text-badge font-medium",
+                          agent.enabled
+                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : agent.manageable
+                              ? "bg-subtle text-fg-2"
+                              : "bg-warning-soft text-warning-text",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1 rounded-full",
+                            agent.enabled
+                              ? "bg-emerald-500"
+                              : agent.manageable
+                                ? "bg-fg-3"
+                                : "bg-amber-500",
+                          )}
+                        />
+                        {t(statusKey)}
+                      </span>
+                    </div>
+                    <p className="m-0 mt-0.5 truncate text-caption text-fg-3">
+                      {agent.path ||
+                        t("rtk.noConfigPath", {
+                          defaultValue: "暂无可安全接管的配置路径",
+                        })}
+                    </p>
+                  </div>
                   <Switch
-                    aria-label={names[agent.id]}
+                    aria-label={names[agent.id] ?? agent.id}
                     checked={agent.enabled}
-                    disabled={
-                      !agent.manageable ||
-                      (!status.data?.version &&
-                        !(
-                          agent.enabled &&
-                          ["opencode", "agy"].includes(agent.id)
-                        )) ||
-                      busy
-                    }
+                    disabled={switchDisabled}
                     onCheckedChange={(value) => void setAgent(agent, value)}
                   />
-                </>
-              }
-            />
-          ))}
-        </SettingsCard>
-        <p className="text-caption text-fg-2">{t("rtk.restartHint")}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <p className="m-0 text-caption text-fg-3">{t("rtk.restartHint")}</p>
       </SettingsBlock>
     </div>
   );

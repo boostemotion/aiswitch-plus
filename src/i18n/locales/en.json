@@ -5884,7 +5884,19 @@
     "agents": "Agents",
     "unsupported": "Not yet supported by RTK",
     "notAdapted": "This switch is not adapted yet",
-    "restartHint": "Restart the matching Agent after changing this setting."
+    "restartHint": "Restart the matching Agent after changing this setting.",
+    "installedTitle": "RTK is ready",
+    "installDescription": "Install RTK to reduce terminal command output. Each Agent remains independently controlled.",
+    "statusEnabled": "Enabled",
+    "statusReady": "Ready",
+    "enabledAgents": "Enabled agents",
+    "totalCommands": "Commands processed",
+    "tokensSaved": "Estimated saved",
+    "outputReduced": "Output reduced",
+    "enabledSummary": "{{enabled}} enabled · {{total}} manageable",
+    "agentPanelTitle": "Choose the Agents to integrate",
+    "integration": "Status",
+    "noConfigPath": "No safely manageable configuration path"
   },
   "toolDiagnostics": {
     "title": "Tool installation and update log",

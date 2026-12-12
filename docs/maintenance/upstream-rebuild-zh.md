@@ -15,6 +15,12 @@
 
 AIswitch+ 的应用页安装按钮此前固定安装 1.x 的 `opencode-ai`，与已支持的 OpenCode 2.x 更新/识别逻辑不一致。现在新安装默认安装 `@opencode/cli@latest`，POSIX/WSL 官方安装入口使用 `https://opencode.ai/v2/install`，Windows 与复制的一键安装命令也指向 2.x；已安装 1.x 的更新仍沿 `opencode-ai`，不会因更新被强制切换发行线。
 
+## 2026-12-12 RTK 仪表盘与隐藏控制台
+
+RTK 设置页改为与新版设置界面一致的状态仪表盘，首屏直接显示安装状态和版本，并将已启用 Agent、处理命令数、估算节省和输出压缩率拆成四个指标卡；Agent 列表保留每个工具的接入状态、配置路径和独立开关。未安装、尚可接管和暂未适配状态均有明确样式。
+
+Windows 下 RTK 是控制台程序。此前刷新、查看统计、探测版本、安装和逐 Agent 接入都可能短暂弹出命令行窗口。现在这些调用统一通过 `hidden_command` 设置 `CREATE_NO_WINDOW`，覆盖 PATH 探测、`gain`、`--version`、WinGet 安装、原生插件和 Agent 初始化/卸载；不在 RTK 模块之外做宽泛的全局进程封装。
+
 ## 2026-12-11 跟进 4.0.52
 
 合并官方 `v4.0.48` 至 `v4.0.52` 以及主线提交至 `deb12b5c6`。这一轮加入 Qoder CLI、引导教程、Antigravity 应用内 Google 登录、全应用托盘入口、Codex 归档筛选、全部 19 个应用的配置目录设置、Antigravity Gemini 4 思考等级与网关深链接、Claude Desktop 请求覆盖、Codex 每模型工具模式、用量排序、WorkBuddy AI 和额度时间进度线。

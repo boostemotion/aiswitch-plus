@@ -5884,7 +5884,19 @@
     "agents": "Agents",
     "unsupported": "Not yet supported by RTK",
     "notAdapted": "This switch is not adapted yet",
-    "restartHint": "Restart the matching Agent after changing this setting."
+    "restartHint": "Restart the matching Agent after changing this setting.",
+    "installedTitle": "RTK ist bereit",
+    "installDescription": "Nach der Installation kann die Terminalausgabe reduziert werden; die Aktivierung erfolgt pro Agent.",
+    "statusEnabled": "Aktiviert",
+    "statusReady": "Bereit",
+    "enabledAgents": "Aktive Agents",
+    "totalCommands": "Verarbeitete Befehle",
+    "tokensSaved": "Geschätzte Einsparung",
+    "outputReduced": "Ausgabe reduziert",
+    "enabledSummary": "{{enabled}} aktiv · {{total}} verwaltbar",
+    "agentPanelTitle": "Agents für die Integration auswählen",
+    "integration": "Status",
+    "noConfigPath": "Kein sicher verwaltbarer Konfigurationspfad"
   },
   "toolDiagnostics": {
     "title": "Tool installation and update log",

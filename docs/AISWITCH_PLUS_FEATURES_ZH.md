@@ -1,9 +1,10 @@
 # AIswitch+ v4 特色功能清单
 
-更新日期：2026-12-11；当前源码版本：`4.0.52`。以 CC Switch 官方 `v4.0.52` 主线（上游提交 `deb12b5c6`）为底座，采用官方新版界面，只通过独立模块接入必要增强。官方已经提供的功能直接继承，不在 Plus 中重复实现第二套界面或服务。
+更新日期：2026-12-12；当前源码版本：`4.0.52`。以 CC Switch 官方 `v4.0.52` 主线（上游提交 `deb12b5c6`）为底座，采用官方新版界面，只通过独立模块接入必要增强。官方已经提供的功能直接继承，不在 Plus 中重复实现第二套界面或服务。
 
 ## 本次同步结论
 
+- 2026-12-12：RTK 设置页改为状态仪表盘，统一展示安装状态、版本、命令数、估算节省量、输出压缩率及各 Agent 接入路径；所有 RTK、版本探测、统计、接入和卸载进程在 Windows 上使用隐藏控制台，不再因刷新或切换弹出黑框。
 - 2026-12-12：OpenCode 新安装默认使用 v2 的 `@opencode/cli` 与 `https://opencode.ai/v2/install`，1.x 仅在已有 1.x 安装需要更新时继续沿用自己的 `opencode-ai` 通道；手工一键安装总表与自动安装按钮同步。
 - 上游底座从 `4.0.47` 推进到 `4.0.52`，合并 `v4.0.48` 至 `v4.0.52` 及主线后续提交。新增 Qoder CLI、引导教程、Antigravity 应用内账号登录、全应用托盘入口、Codex 归档筛选，以及全部 19 个应用的配置目录设置；同时吸收 Antigravity Gemini 4 思考等级与网关导入、Claude Desktop 请求覆盖、Codex 工具模式、用量排序、WorkBuddy AI 和额度时间进度线。
 - Plus 继续只保留下列六项长期功能：目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知和 Claude/Codex 插件目录迁移。独立插件市场仍不恢复，插件安装、启停和卸载回到各应用官方 CLI。
@@ -57,7 +58,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 - 上游跟进提醒：启动后检查官方 CC Switch 最新正式版，与本项目记录的上游底座版本比较；设置和关于页提示，并在关于页展示该版本的官方发布说明（最多 20,000 字符），可手动刷新或打开官方发布页。它独立于 AIswitch+ 自身更新，不下载或安装上游软件；合并新版底座后需同步更新 `src/lib/upstreamUpdate.ts` 的基线。仅显示最新正式版，不汇总中间版本。
 - 模型能力自动匹配：从供应商 `/models` 读取上下文窗口、最大输入和输出、扩展思考、图片输入和思考档位；直报值优先，再用同地址预设、models.dev 的供应商/原厂资料、本地精确模型目录及 OpenRouter 公开目录补缺。`codex-auto-review` 使用 Codex 内置目录的 272K 窗口与推理档位，DeepSeek V4.1 Flash、Qoder、WorkBuddy 等已核对模型可从本地目录补齐，并兼容上游新增的 Gemini 协议无前缀模型 ID。打开表单或重新拉取列表时，已有模型行会静默补全一次。OpenRouter 只读取 `context_length`，要求完整 ID 或去掉命名空间后的 ID 唯一匹配；`max_completion_tokens` 等输出上限不会被当成上下文。写回只补空白能力、把支持项从关闭改为开启，并仅修复旧版 GPT 自动写入的精确 `272000` 标记；手填值和已有明确开关保持不动。
 - Oh My Pi 检测：Windows 下除 PATH 和默认原生安装目录外，还检查已配置数据根目录的 `program` 子目录及已记录的受管程序目录；安装记录已识别但独立版本探测缺失时，应用页可使用安装记录显示版本。
-- RTK：设置 → RTK 显示安装版本及本机命令输出节省统计，并可管理 Claude Code、Codex、OpenCode、Antigravity、Pi 和 Oh My Pi 的 RTK 接入。Windows 可通过 WinGet 安装 RTK，要求 RTK 1.1.0 或更新版本；接入配置后不需要 AIswitch+ 在后台运行，修改后应重启对应 Agent。统计是 RTK 对命令输出的估算，不代表总 token 或费用节省。
+- RTK：设置 → RTK 采用状态仪表盘展示安装版本、本机命令输出节省统计和各 Agent 接入状态，并可管理 Claude Code、Codex、OpenCode、Antigravity、Pi 和 Oh My Pi 的 RTK 接入；Windows 后台调用统一隐藏控制台。Windows 可通过 WinGet 安装 RTK，要求 RTK 1.1.0 或更新版本；接入配置后不需要 AIswitch+ 在后台运行，修改后应重启对应 Agent。统计是 RTK 对命令输出的估算，不代表总 token 或费用节省。
 - OpenCode 和 Antigravity 使用 RTK 官方插件；关闭时重命名其插件入口以保留内容，重新开启时恢复。已存在不明文件或 OpenCode 配置位置与 RTK 安装位置不一致时拒绝覆盖。Codex Hook 还取决于所用 Codex 版本及其 Hook 功能配置。DeepSeek Harness、Kimi Code 和 Grok Build 暂无自动接入开关。
 
 ## 直接继承官方

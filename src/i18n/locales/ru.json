@@ -5882,7 +5882,19 @@
     "agents": "Agents",
     "unsupported": "Not yet supported by RTK",
     "notAdapted": "This switch is not adapted yet",
-    "restartHint": "Restart the matching Agent after changing this setting."
+    "restartHint": "Restart the matching Agent after changing this setting.",
+    "installedTitle": "RTK готов",
+    "installDescription": "Установите RTK, чтобы сократить вывод команд терминала. Каждый Agent включается отдельно.",
+    "statusEnabled": "Включено",
+    "statusReady": "Доступно",
+    "enabledAgents": "Активные Agent",
+    "totalCommands": "Обработано команд",
+    "tokensSaved": "Ожидаемая экономия",
+    "outputReduced": "Сокращение вывода",
+    "enabledSummary": "{{enabled}} включено · {{total}} доступно",
+    "agentPanelTitle": "Выберите Agent для интеграции",
+    "integration": "Состояние",
+    "noConfigPath": "Нет безопасного пути конфигурации"
   },
   "toolDiagnostics": {
     "title": "Tool installation and update log",

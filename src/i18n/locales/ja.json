@@ -5884,7 +5884,19 @@
     "agents": "Agents",
     "unsupported": "Not yet supported by RTK",
     "notAdapted": "This switch is not adapted yet",
-    "restartHint": "Restart the matching Agent after changing this setting."
+    "restartHint": "Restart the matching Agent after changing this setting.",
+    "installedTitle": "RTK の準備完了",
+    "installDescription": "RTK をインストールするとコマンド出力を削減できます。有効化は Agent ごとに選べます。",
+    "statusEnabled": "有効",
+    "statusReady": "接続可能",
+    "enabledAgents": "有効な Agent",
+    "totalCommands": "処理したコマンド",
+    "tokensSaved": "推定削減量",
+    "outputReduced": "出力削減率",
+    "enabledSummary": "{{enabled}} 有効 · {{total}} 管理可能",
+    "agentPanelTitle": "接続する Agent を選択",
+    "integration": "接続状態",
+    "noConfigPath": "安全に管理できる設定パスがありません"
   },
   "toolDiagnostics": {
     "title": "Tool installation and update log",

@@ -8,6 +8,20 @@ use std::{
 
 static RTK_LOCK: Mutex<()> = Mutex::new(());
 
+/// RTK is a console program. Every invocation from the settings UI must use a
+/// hidden console on Windows; otherwise refresh, gain, version and init flash a
+/// terminal window over the app.
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(super::misc::CREATE_NO_WINDOW);
+    }
+    command
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RtkAgentStatus {
@@ -38,7 +52,7 @@ fn rtk_binary() -> Option<PathBuf> {
     }
     candidates.into_iter().find(|p| {
         p.is_file()
-            && Command::new(p)
+            && hidden_command(p)
                 .arg("gain")
                 .args(["--format", "json"])
                 .stdin(Stdio::null())
@@ -213,7 +227,7 @@ fn set_native_plugin(
     }
     let bin = bin.ok_or("RTK is not installed")?;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(bin);
+    let mut cmd = hidden_command(bin);
     cmd.args(["init", "-g", "--no-trust-filters"]);
     if agent == "opencode" {
         let parent = target
@@ -292,7 +306,7 @@ pub async fn get_rtk_status() -> Result<RtkStatus, String> {
         let version = binary
             .as_ref()
             .and_then(|p| {
-                Command::new(p)
+                hidden_command(p)
                     .arg("--version")
                     .stdin(Stdio::null())
                     .output()
@@ -303,7 +317,7 @@ pub async fn get_rtk_status() -> Result<RtkStatus, String> {
         let summary = binary
             .as_ref()
             .and_then(|p| {
-                Command::new(p)
+                hidden_command(p)
                     .args(["gain", "--format", "json"])
                     .stdin(Stdio::null())
                     .output()
@@ -343,7 +357,7 @@ pub async fn install_rtk() -> Result<(), String> {
         if !cfg!(windows) {
             return Err("Automatic installation is currently supported on Windows only".into());
         }
-        let output = Command::new("winget")
+        let output = hidden_command("winget")
             .args([
                 "install",
                 "--id",
@@ -377,13 +391,13 @@ pub async fn set_rtk_agent(agent: String, enabled: bool) -> Result<(), String> {
             let path = agent_paths()?.into_iter().find(|(id, _, _, _)| *id == agent).ok_or("Unknown agent")?.1;
             let bin = rtk_binary();
             if enabled && bin.is_some() {
-                let version = Command::new(bin.as_ref().unwrap()).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+                let version = hidden_command(bin.as_ref().unwrap()).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
                 if !version.status.success() || !supported_version(&String::from_utf8_lossy(&version.stdout)) { return Err("RTK 1.1.0 or newer is required".into()); }
             }
             return set_native_plugin(bin.as_deref(), &agent, &path, enabled);
         }
         let bin = rtk_binary().ok_or("RTK is not installed")?;
-        let version = Command::new(&bin).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+        let version = hidden_command(&bin).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
         if !version.status.success() || !supported_version(&String::from_utf8_lossy(&version.stdout)) {
             return Err("RTK 1.1.0 or newer is required".into());
         }
@@ -396,7 +410,7 @@ pub async fn set_rtk_agent(agent: String, enabled: bool) -> Result<(), String> {
         if agent == "claude" && !enabled {
             return remove_claude_hook(&crate::config::get_claude_config_dir().join("settings.json"));
         }
-        let mut cmd = Command::new(bin);
+        let mut cmd = hidden_command(bin);
         cmd.args(["init", "-g"]);
         match agent.as_str() {
             "claude" => { cmd.args(["--auto-patch", "--hook-only"]); cmd.env("CLAUDE_CONFIG_DIR", crate::config::get_claude_config_dir()); }
@@ -418,8 +432,8 @@ pub async fn set_rtk_agent(agent: String, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plugin_switch, remove_claude_hook, rtk_binary, supported_version};
-    use std::process::{Command, Stdio};
+    use super::{hidden_command, plugin_switch, remove_claude_hook, rtk_binary, supported_version};
+    use std::process::Stdio;
 
     #[test]
     fn version_gate_rejects_unknown_and_old_versions() {
@@ -480,7 +494,7 @@ mod tests {
         std::fs::create_dir_all(&codex).unwrap();
         std::fs::write(codex.join("sentinel"), "keep").unwrap();
         for uninstall in [false, true] {
-            let mut cmd = Command::new(&bin);
+            let mut cmd = hidden_command(&bin);
             cmd.args(["init", "-g", "--codex", "--no-trust-filters"])
                 .env("CODEX_HOME", &codex)
                 .current_dir(tmp.path())
@@ -514,7 +528,7 @@ mod tests {
             std::fs::create_dir_all(&other).unwrap();
             std::fs::write(other.join("sentinel"), "keep").unwrap();
             for uninstall in [false, true] {
-                let mut cmd = Command::new(&bin);
+                let mut cmd = hidden_command(&bin);
                 cmd.args(["init", "-g", "--agent", kind, "--no-trust-filters"])
                     .env("PI_CODING_AGENT_DIR", &agent)
                     .env("HOME", tmp.path())

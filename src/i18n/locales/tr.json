@@ -5884,7 +5884,19 @@
     "agents": "Agents",
     "unsupported": "Not yet supported by RTK",
     "notAdapted": "This switch is not adapted yet",
-    "restartHint": "Restart the matching Agent after changing this setting."
+    "restartHint": "Restart the matching Agent after changing this setting.",
+    "installedTitle": "RTK hazır",
+    "installDescription": "Terminal komut çıktısını azaltmak için RTK kurun. Her Agent ayrı ayrı açılır.",
+    "statusEnabled": "Etkin",
+    "statusReady": "Hazır",
+    "enabledAgents": "Etkin Agent",
+    "totalCommands": "İşlenen komut",
+    "tokensSaved": "Tahmini tasarruf",
+    "outputReduced": "Çıktı azaltma",
+    "enabledSummary": "{{enabled}} etkin · {{total}} yönetilebilir",
+    "agentPanelTitle": "Entegre edilecek Agent seçin",
+    "integration": "Durum",
+    "noConfigPath": "Güvenle yönetilebilen yapılandırma yolu yok"
   },
   "toolDiagnostics": {
     "title": "Tool installation and update log",

@@ -5884,7 +5884,19 @@
     "agents": "Agent",
     "unsupported": "RTK 暂不支持",
     "notAdapted": "此开关尚未适配",
-    "restartHint": "更改后重启对应 Agent。"
+    "restartHint": "更改后重启对应 Agent。",
+    "installedTitle": "RTK 已就绪",
+    "installDescription": "安装后可压缩终端命令输出；是否启用由你逐个 Agent 决定。",
+    "statusEnabled": "已启用",
+    "statusReady": "可接入",
+    "enabledAgents": "已启用 Agent",
+    "totalCommands": "处理命令",
+    "tokensSaved": "估算节省",
+    "outputReduced": "输出压缩",
+    "enabledSummary": "{{enabled}} 已启用 · {{total}} 可管理",
+    "agentPanelTitle": "选择要接入的 Agent",
+    "integration": "接入状态",
+    "noConfigPath": "暂无可安全接管的配置路径"
   },
   "toolDiagnostics": {
     "title": "工具安装与更新日志",
