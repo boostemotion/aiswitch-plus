@@ -415,23 +415,26 @@ fn pick_claude_latest_version(
     )
 }
 
-/// OpenCode 的「最新版本」跟着本地那条线走：装的是 2.x 看 `@opencode/cli`，否则（含没装、
-/// 版本认不出）看 1.x 的 `opencode-ai`。2.x 用户若拿 1.x 的 latest 比，永远「已是最新」。
+/// OpenCode 的「最新版本」跟着本地那条线走：装的是 1.x 看 `opencode-ai`，
+/// 已装 2.x 或尚未安装/版本认不出时看 `@opencode/cli`。新安装默认走 v2，因此缺失版本
+/// 不能再误报 v1 为最新。
 fn pick_opencode_latest(
     v1: Option<&serde_json::Map<String, serde_json::Value>>,
     v2: Option<&serde_json::Map<String, serde_json::Value>>,
     local_version: Option<&str>,
 ) -> Option<String> {
-    if local_version.is_some_and(is_opencode_v2_version) {
-        return v2.and_then(|tags| pick_latest_version(tags, &[], local_version));
+    if local_version
+        .is_some_and(|version| parse_semver(version).is_some_and(|([major, ..], _)| major < 2))
+    {
+        return v1.and_then(|tags| {
+            pick_latest_version(
+                tags,
+                tool_spec("opencode").npm_prerelease_tags,
+                local_version,
+            )
+        });
     }
-    v1.and_then(|tags| {
-        pick_latest_version(
-            tags,
-            tool_spec("opencode").npm_prerelease_tags,
-            local_version,
-        )
-    })
+    v2.and_then(|tags| pick_latest_version(tags, &[], local_version))
 }
 
 /// 版本探测请求的请求级超时。全局客户端是给代理转发用的（总超时 600s / 连接 30s），
@@ -1002,14 +1005,11 @@ mod tests {
             pick_opencode_latest(v1, v2, Some("1.19.5")).as_deref(),
             Some("1.19.6")
         );
-        // 没装、版本认不出：安装按钮装的是 1.x，就按 1.x 看。
-        assert_eq!(
-            pick_opencode_latest(v1, v2, None).as_deref(),
-            Some("1.19.6")
-        );
+        // 没装、版本认不出：新安装按钮装的是 2.x，就按 2.x 看。
+        assert_eq!(pick_opencode_latest(v1, v2, None).as_deref(), Some("2.4.2"));
         assert_eq!(
             pick_opencode_latest(v1, v2, Some("dev")).as_deref(),
-            Some("1.19.6")
+            Some("2.4.2")
         );
         // 2.x 那条线取不到时不回退 1.x 的版本。
         assert_eq!(pick_opencode_latest(v1, None, Some("2.4.1")), None);

@@ -11,6 +11,10 @@
 
 新版直接继承官方新版界面、侧栏、导航、账号流程、Stack、会话阅读器和协议实现。旧维护清单里的“保留经典界面”“保留顶部应用切换”“保留旧账号中心布局”等约束，在这条新开发线上由本决策取代。新版不合并旧分支的整个 App、设置页、供应商服务或数据库结构。
 
+## 2026-12-12 OpenCode 安装分流
+
+AIswitch+ 的应用页安装按钮此前固定安装 1.x 的 `opencode-ai`，与已支持的 OpenCode 2.x 更新/识别逻辑不一致。现在新安装默认安装 `@opencode/cli@latest`，POSIX/WSL 官方安装入口使用 `https://opencode.ai/v2/install`，Windows 与复制的一键安装命令也指向 2.x；已安装 1.x 的更新仍沿 `opencode-ai`，不会因更新被强制切换发行线。
+
 ## 2026-12-11 跟进 4.0.52
 
 合并官方 `v4.0.48` 至 `v4.0.52` 以及主线提交至 `deb12b5c6`。这一轮加入 Qoder CLI、引导教程、Antigravity 应用内 Google 登录、全应用托盘入口、Codex 归档筛选、全部 19 个应用的配置目录设置、Antigravity Gemini 4 思考等级与网关深链接、Claude Desktop 请求覆盖、Codex 每模型工具模式、用量排序、WorkBuddy AI 和额度时间进度线。

@@ -172,10 +172,10 @@ const CLAUDE_NPM_INSTALL_COMMAND =
 const MCODE_NPM_INSTALL_COMMAND =
   'npm i -g @minimax-ai/code@latest --ignore-scripts=false --include=optional "--allow-scripts=@minimax-ai/code,better-sqlite3"';
 
-// 与后端 npm_install_command_for("opencode") 保持一致：postinstall 负责把平台二进制
-// 铺到 bin/opencode.exe，npm 12 拦截后只剩文本占位文件。
+// OpenCode 1.x 的 `opencode-ai` 与 2.x 的 `@opencode/cli` 是两个包。AIswitch+
+// 已切到 2.x，因此一键安装默认装 2.x；postinstall 仍必须放行，否则只剩文本占位文件。
 const OPENCODE_NPM_INSTALL_COMMAND =
-  "npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai";
+  "npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli";
 
 // 与后端 npm_install_command_for("grok") 保持一致：postinstall 负责把平台二进制解到
 // ~/.grok/bin 并 relink，npm 12 拦截后升级会一直跑旧版。
@@ -191,7 +191,7 @@ npm i -g @google/gemini-cli@latest
 # Grok Build
 ${GROK_NPM_INSTALL_COMMAND}
 # OpenCode
-${posixScriptInstallCommand("https://opencode.ai/install")} || ${OPENCODE_NPM_INSTALL_COMMAND}
+${posixScriptInstallCommand("https://opencode.ai/v2/install")} || ${OPENCODE_NPM_INSTALL_COMMAND}
 # OpenClaw
 npm i -g openclaw@latest
 # Hermes

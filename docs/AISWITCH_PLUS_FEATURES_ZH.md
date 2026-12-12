@@ -4,6 +4,7 @@
 
 ## 本次同步结论
 
+- 2026-12-12：OpenCode 新安装默认使用 v2 的 `@opencode/cli` 与 `https://opencode.ai/v2/install`，1.x 仅在已有 1.x 安装需要更新时继续沿用自己的 `opencode-ai` 通道；手工一键安装总表与自动安装按钮同步。
 - 上游底座从 `4.0.47` 推进到 `4.0.52`，合并 `v4.0.48` 至 `v4.0.52` 及主线后续提交。新增 Qoder CLI、引导教程、Antigravity 应用内账号登录、全应用托盘入口、Codex 归档筛选，以及全部 19 个应用的配置目录设置；同时吸收 Antigravity Gemini 4 思考等级与网关导入、Claude Desktop 请求覆盖、Codex 工具模式、用量排序、WorkBuddy AI 和额度时间进度线。
 - Plus 继续只保留下列六项长期功能：目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知和 Claude/Codex 插件目录迁移。独立插件市场仍不恢复，插件安装、启停和卸载回到各应用官方 CLI。
 - 原有低耦合增强继续保留：可移植会话恢复命令、模型能力自动匹配、RTK、工具日志、OMP 路径检测、品牌与更新保护。OpenCode SQLite 会话现在复用会话页删除按钮，通过官方删除命令清理子会话和关联记录。

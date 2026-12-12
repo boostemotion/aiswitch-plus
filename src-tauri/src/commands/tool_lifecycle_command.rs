@@ -88,7 +88,7 @@ pub(super) fn build_tool_lifecycle_command(
 const CLAUDE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://claude.ai/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const OPENCODE_INSTALL_UNIX: &str =
-    "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/v2/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 pub(super) const GROK_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 /// MiniMax Code 官方 installer：用 npm `--prefix` 装进 `~/.minimax-code`（`MCODE_INSTALL_DIR`
@@ -533,9 +533,21 @@ fn tool_action_shell_command_for_shell(
         );
     }
 
-    let install = tool_spec(tool).npm_install_command()?;
+    let install = if tool == "opencode" {
+        format!(
+            "npm i -g {}@latest{}",
+            OPENCODE_V2_NPM.name, OPENCODE_V2_NPM.install_args
+        )
+    } else {
+        tool_spec(tool).npm_install_command()?
+    };
     match action {
         ToolLifecycleAction::Install => Some(install),
+        // OpenCode updates stay on the installed distribution line. A bare v2
+        // npm fallback must never replace a v1 install selected by the caller.
+        ToolLifecycleAction::Update if tool == "opencode" => {
+            Some(tool_spec(tool).npm_install_command()?)
+        }
         ToolLifecycleAction::Update => match prefers_official_update(tool, shell)
             .then(|| bare_official_update_command(tool))
             .flatten()
@@ -1710,7 +1722,10 @@ fn posix_install_command_for(tool: &str) -> String {
         // 这是唯一退路，而副作用可自愈——`grok_native_update_command` 的 `||` 官方 installer
         // 会在 npm 路径出问题时把 `installer` 覆写回 `internal`（见该函数 doc 的实测记录）。
         "grok" => installer_with_npm_fallback(GROK_INSTALL_UNIX, tool),
-        "opencode" => installer_with_npm_fallback(OPENCODE_INSTALL_UNIX, tool),
+        "opencode" => format!(
+            "{} || npm i -g {}@latest{}",
+            OPENCODE_INSTALL_UNIX, OPENCODE_V2_NPM.name, OPENCODE_V2_NPM.install_args
+        ),
         "mcode" => installer_with_npm_fallback(MCODE_INSTALL_UNIX, tool),
         "hermes" => HERMES_INSTALL_UNIX.to_string(),
         "kimi" => KIMI_INSTALL_UNIX.to_string(),
@@ -2052,6 +2067,41 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn opencode_install_defaults_to_v2_without_changing_v1_updates() {
+        let v2_npm = format!(
+            "npm i -g {}@latest{}",
+            OPENCODE_V2_NPM.name, OPENCODE_V2_NPM.install_args
+        );
+        for shell in [
+            LifecycleCommandShell::Posix,
+            LifecycleCommandShell::WindowsBatch,
+        ] {
+            assert_eq!(
+                tool_action_shell_command_for_shell(
+                    "opencode",
+                    ToolLifecycleAction::Install,
+                    shell,
+                )
+                .as_deref(),
+                Some(v2_npm.as_str())
+            );
+            assert_eq!(
+                tool_action_shell_command_for_shell(
+                    "opencode",
+                    ToolLifecycleAction::Update,
+                    shell,
+                )
+                .as_deref(),
+                Some(
+                    "npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai"
+                )
+            );
+        }
+        assert!(posix_install_command_for("opencode").contains("opencode.ai/v2/install"));
+        assert!(posix_install_command_for("opencode").contains("@opencode/cli@latest"));
     }
 
     #[test]

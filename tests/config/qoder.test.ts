@@ -4,6 +4,25 @@ import { installCommandsFor } from "@/components/apps/useToolManagement";
 import { uninstallCommandsFor } from "@/components/apps/toolUninstallCommands";
 import * as platform from "@/lib/platform";
 
+describe("OpenCode install instructions", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("defaults manual installs to OpenCode v2 and its native installer", () => {
+    vi.spyOn(platform, "isWindows").mockReturnValue(true);
+    const windows = installCommandsFor("qoder");
+    expect(windows).toContain(
+      "npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
+    );
+    expect(windows).not.toContain("npm i -g opencode-ai@latest");
+
+    vi.mocked(platform.isWindows).mockReturnValue(false);
+    const posix = installCommandsFor("qoder");
+    expect(posix).toContain("https://opencode.ai/v2/install");
+    expect(posix).toContain("@opencode/cli@latest");
+    expect(posix).not.toMatch(/npm i -g opencode-ai@latest/);
+  });
+});
+
 describe("Qoder edition selection", () => {
   afterEach(() => vi.restoreAllMocks());
 
