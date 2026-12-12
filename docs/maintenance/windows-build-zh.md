@@ -25,6 +25,12 @@ pnpm build:installer:msi
 
 `build:bundle` 使用 `tauri bundle` 读取已有 Release EXE，只生成安装器；源码、前端资源或 Rust 代码变化后必须先运行 `build:installer`，否则安装包仍包含上一份二进制。实测同一份二进制重新生成 NSIS 安装器约 17 秒；同时生成 NSIS 与 MSI 约 26 秒。
 
+所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布到滚动 GitHub Release：
+
+<https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest>
+
+发布使用固定标签 `builds-latest`，同名安装包就地替换，同时上传 `<文件名>.sha256`。该标签不匹配正式版本使用的 `v*` 规则，因此不会触发仓库中需要全平台签名资产的 Release workflow。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。
+
 脚本接受 `-Jobs`、`-CodegenUnits` 和 `-VcVars` 覆盖默认值。直接调用时可用：
 
 ```powershell
@@ -172,7 +178,7 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 ## 同步与发布
 
-源码提交推送至 `origin/main`；上游更新从 `upstream` 获取，保留共同祖先。`origin` 只保留 `main`，旧实验分支不再发布；历史提交仍保存在本地 refs 中，但不作为新版构建依赖。发布 tag、上传安装包或覆盖默认分支作为独立发布操作。
+源码提交推送至 `origin/main`；上游更新从 `upstream` 获取，保留共同祖先。`origin` 只保留 `main`，旧实验分支不再发布；历史提交仍保存在本地 refs 中，但不作为新版构建依赖。Windows 构建默认更新 `builds-latest` 滚动 Release；正式版本 tag、签名资产和多平台 GitHub Release workflow 仍是独立发布流程。
 
 ## 程序安装位置流程
 

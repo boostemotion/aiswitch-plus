@@ -12,6 +12,8 @@ param(
 
   [switch]$BundleOnly,
 
+  [switch]$NoPublish,
+
   [switch]$Sign,
 
   [string]$VcVars
@@ -77,6 +79,15 @@ if ($Bundle -in @("msi", "all")) {
   $artifacts += Get-ChildItem -LiteralPath (Join-Path $releaseRoot "bundle\msi") -Filter "*.msi" -File -ErrorAction SilentlyContinue
 }
 
+if ($artifacts.Count -eq 0) {
+  throw "The bundle command completed but no installer artifact was found."
+}
+
 $artifacts | Sort-Object LastWriteTime -Descending | ForEach-Object {
   Write-Host ("Artifact: {0} ({1:N2} MiB, {2:yyyy-MM-dd HH:mm:ss})" -f $_.FullName, ($_.Length / 1MB), $_.LastWriteTime)
+}
+
+if (-not $NoPublish) {
+  $artifactPaths = @($artifacts | Sort-Object Name | ForEach-Object { $_.FullName })
+  & (Join-Path $PSScriptRoot "publish-github-release.ps1") -Paths $artifactPaths
 }
