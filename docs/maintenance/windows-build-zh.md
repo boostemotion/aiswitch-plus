@@ -1,7 +1,38 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-11。当前源码版本 `4.0.52`，开发分支 `codex/v4-upstream-rebuild`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-12。当前源码版本 `4.0.52`，主分支 `main`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
+## 2026-12-12 多核安装包构建
+
+上一版 Windows 安装包为避免 Rust 链接阶段内存不足，实际使用的是 `CARGO_BUILD_JOBS=1` 和 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4`，因此主 crate 的 Release 编译大头基本落在少量线程上。机器已增加 12.8 GB `H:` 页面文件，当前提交限制约 36 GB，不再需要长期维持单作业配置。
+
+本地 Windows 打包统一使用 `scripts/build-windows.ps1`。默认使用 6 个 Cargo 作业和 8 个 Release codegen units，并设置 `CARGO_INCREMENTAL=0`；两者分别控制依赖 crate 并行编译和主 crate 的 LLVM 并行生成，和只设置 `CARGO_BUILD_JOBS` 不同。脚本还传入 `--no-binary-patching`，避免 Tauri 为每种安装器原地改写已编译 EXE；本项目当前不生成 updater artifacts，未签名本地包不需要该二进制标记。完整构建仍会重新生成前端，而前端资源会嵌入 Rust 主程序，所以无源码变化时优先使用 `build:bundle`，不要再触发主 crate 和 ThinLTO。
+
+```powershell
+# 源码或前端有变化：完整编译并生成 NSIS
+pnpm build:installer
+
+# 同一份已编译产物需要重新打安装包：不编译、不重建前端
+pnpm build:bundle
+pnpm build:bundle:all
+
+# 完整构建时同时生成 NSIS 和 MSI
+pnpm build:installer:all
+
+# 完整构建时只生成 MSI
+pnpm build:installer:msi
+```
+
+`build:bundle` 使用 `tauri bundle` 读取已有 Release EXE，只生成安装器；源码、前端资源或 Rust 代码变化后必须先运行 `build:installer`，否则安装包仍包含上一份二进制。实测同一份二进制重新生成 NSIS 安装器约 17 秒；同时生成 NSIS 与 MSI 约 26 秒。
+
+脚本接受 `-Jobs`、`-CodegenUnits` 和 `-VcVars` 覆盖默认值。直接调用时可用：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 `
+  -Bundle all -Jobs 8 -CodegenUnits 8 -Offline
+```
+
+实测本机从原配置的 Release 编译 11 分 47 秒降到并行冷构建约 4 分 30 秒；改动后的单次 NSIS 完整构建总耗时约 3 分 48 秒，其中 Release 编译约 3 分 22 秒。峰值提交内存约 25.4 GB，物理内存最低约剩 3.2 GB，页面文件使用率约 5.6%，未接近 OOM。NSIS 和 MSI 本身是两个安装器打包任务，Tauri 会顺序执行，无法通过增加 CPU 线程合并；只需要 NSIS 时不要同时打 MSI。`pnpm build` 与 `pnpm tauri build` 仍保留上游默认行为。
 ## 2026-12-11 的 4.0.52 构建
 
 上游同步合并提交为 `098d193`，版本号、Cargo 和 Tauri 配置均为 `4.0.52`，产品名继续使用 `AIswitch+`。
@@ -36,7 +67,7 @@
 ```powershell
 pnpm typecheck
 pnpm exec vitest run tests/components/SessionManagerPage.test.tsx tests/components/SessionReader.test.tsx tests/components/SessionItem.test.tsx
-cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.bat >nul && pnpm exec tauri build --ci --no-sign --bundles nsis msi -- --locked --offline"
+pnpm build:installer:all
 ```
 
 `--offline` 要求 Cargo 依赖已缓存；Tauri 打包工具也需事先可用。其他机器请使用实际安装位置的 VS 开发者终端或初始化脚本。
@@ -141,7 +172,7 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 ## 同步与发布
 
-源码提交推送至 `origin` 当前 v4 分支；上游更新从 `upstream` 获取，保留共同祖先。旧分支保留作历史参考，不把旧壳层整体合入新版。发布 tag、上传安装包或覆盖默认分支作为独立发布操作。
+源码提交推送至 `origin/main`；上游更新从 `upstream` 获取，保留共同祖先。`origin` 只保留 `main`，旧实验分支不再发布；历史提交仍保存在本地 refs 中，但不作为新版构建依赖。发布 tag、上传安装包或覆盖默认分支作为独立发布操作。
 
 ## 程序安装位置流程
 

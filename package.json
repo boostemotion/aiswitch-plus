@@ -6,6 +6,11 @@
   "scripts": {
     "dev": "pnpm tauri dev",
     "build": "pnpm tauri build",
+    "build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Offline",
+    "build:bundle": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -BundleOnly",
+    "build:bundle:all": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Bundle all -BundleOnly",
+    "build:installer:all": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Bundle all -Offline",
+    "build:installer:msi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Bundle msi -Offline",
     "tauri": "tauri",
     "dev:renderer": "vite",
     "build:renderer": "vite build",
