@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-13。当前源码版本 `4.0.54`，主分支 `main`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-13。当前源码版本严格对齐官方 `4.0.53`，主分支 `main`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 2026-12-12 多核安装包构建
 
@@ -39,6 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 `
 ```
 
 实测本机从原配置的 Release 编译 11 分 47 秒降到并行冷构建约 4 分 30 秒；改动后的单次 NSIS 完整构建总耗时约 3 分 48 秒，其中 Release 编译约 3 分 22 秒。峰值提交内存约 25.4 GB，物理内存最低约剩 3.2 GB，页面文件使用率约 5.6%，未接近 OOM。NSIS 和 MSI 本身是两个安装器打包任务，Tauri 会顺序执行，无法通过增加 CPU 线程合并；只需要 NSIS 时不要同时打 MSI。`pnpm build` 与 `pnpm tauri build` 仍保留上游默认行为。
+
 ## 2026-12-11 的 4.0.52 构建
 
 上游同步合并提交为 `098d193`，版本号、Cargo 和 Tauri 配置均为 `4.0.52`，产品名继续使用 `AIswitch+`。

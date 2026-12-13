@@ -34,12 +34,15 @@ const REVISION_COMPLETE_SHIFT: u32 = 60;
 const REVISION_SIZE_SHIFT: u32 = 32;
 // The original cursor tag. Flavors without official subagent tool results
 // keep writing it, so their existing history stays incremental.
+#[cfg(test)]
 const LEGACY_REVISION_MARKER: u64 = 0b101;
 // Earlier builds of the timing fix wrote this tag with the same cursor layout.
+#[cfg(test)]
 const COMPAT_REVISION_MARKER: u64 = 0b110;
 // Flavors importing official subagent tool results rescan older cursors once
 // to recover previously ignored subagent usage. The durable request ledger
 // keeps already imported history unchanged.
+#[cfg(test)]
 const SUBAGENT_REVISION_MARKER: u64 = 0b111;
 // Bumped once when request logs started retaining each message's thinking level.
 // The request ledger makes the one-time rescan safe.
@@ -183,14 +186,8 @@ fn revision_marker(_flavor: &Flavor) -> u64 {
     REASONING_EFFORT_REVISION_MARKER
 }
 
-fn accepts_revision_marker(flavor: &Flavor, marker: u64) -> bool {
-    if marker == REASONING_EFFORT_REVISION_MARKER {
-        true
-    } else if flavor.subagent_tool_results {
-        marker == SUBAGENT_REVISION_MARKER
-    } else {
-        marker == LEGACY_REVISION_MARKER || marker == COMPAT_REVISION_MARKER
-    }
+fn accepts_revision_marker(_flavor: &Flavor, marker: u64) -> bool {
+    marker == REASONING_EFFORT_REVISION_MARKER
 }
 
 impl PiFileRevision {
@@ -1757,7 +1754,11 @@ mod tests {
         );
         assert!(parse_subagent_records(&OMP, &entry, "session", None, 0).is_none());
 
-        for marker in [0b101u64, 0b110] {
+        for marker in [
+            LEGACY_REVISION_MARKER,
+            COMPAT_REVISION_MARKER,
+            SUBAGENT_REVISION_MARKER,
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let path = session_path(temp.path(), "omp-cursor");
             let header = r#"{"type":"session","version":3,"id":"omp-cursor"}"#;
@@ -1779,10 +1780,11 @@ mod tests {
                 "UPDATE session_log_sync SET last_synced_at = ?1 WHERE file_path = ?2",
                 rusqlite::params![revision as i64, path.to_string_lossy()],
             )?;
-            // Oh My Pi's existing cursors stay valid: no rescan, no import.
+            // The reasoning-effort cursor generation rescan is idempotent: the
+            // request ledger sees the existing row and only backfills metadata.
             let unchanged = sync_pi_files(&db, &OMP, std::slice::from_ref(&path));
             assert!(unchanged.errors.is_empty());
-            assert_eq!((unchanged.imported, unchanged.skipped), (0, 0));
+            assert_eq!((unchanged.imported, unchanged.skipped), (0, 1));
         }
         Ok(())
     }
@@ -1993,6 +1995,45 @@ mod tests {
     }
 
     #[test]
+    fn old_cursor_rescan_backfills_thinking_level_on_existing_rows() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "thinking-backfill");
+        let header = r#"{"type":"session","version":3,"id":"thinking-backfill"}"#;
+        let assistant = assistant_line("assistant", "2023-11-14T22:13:30Z", 1).replacen(
+            r#""stopReason":"stop""#,
+            r#""thinkingLevel":"high","stopReason":"stop""#,
+            1,
+        );
+        write_lines(&path, &[header, &assistant]);
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET reasoning_effort = NULL", [])?;
+        let cursors = crate::services::session_usage::load_sync_cursors(&db)?;
+        let cursor = &cursors[path.to_string_lossy().as_ref()];
+        let old_revision = (cursor.last_synced_at as u64 & ((1 << REVISION_MARKER_SHIFT) - 1))
+            | (SUBAGENT_REVISION_MARKER << REVISION_MARKER_SHIFT);
+        lock_conn!(db.conn).execute(
+            "UPDATE session_log_sync SET last_synced_at = ?1 WHERE file_path = ?2",
+            rusqlite::params![old_revision as i64, path.to_string_lossy()],
+        )?;
+
+        let rescanned = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(rescanned.errors.is_empty(), "{:?}", rescanned.errors);
+        assert_eq!((rescanned.imported, rescanned.skipped), (0, 1));
+        let conn = lock_conn!(db.conn);
+        let reasoning_effort: Option<String> = conn.query_row(
+            "SELECT reasoning_effort FROM proxy_request_logs WHERE data_source = 'pi_session'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(reasoning_effort.as_deref(), Some("high"));
+        Ok(())
+    }
+
+    #[test]
     fn bounds_untrusted_provider_and_model_labels_at_utf8_boundaries() {
         let mut entry: Value =
             serde_json::from_str(&assistant_line("bounded", "2023-11-14T22:13:21Z", 1))
@@ -2146,7 +2187,7 @@ mod tests {
 
     #[test]
     fn old_cursors_rescan_once_without_changing_existing_history() -> Result<(), AppError> {
-        for marker in [0b101u64, 0b110] {
+        for marker in [LEGACY_REVISION_MARKER, COMPAT_REVISION_MARKER] {
             let temp = tempfile::tempdir().unwrap();
             let path = session_path(temp.path(), "compatible-cursor");
             let header = r#"{"type":"session","version":3,"id":"compatible-cursor"}"#;
