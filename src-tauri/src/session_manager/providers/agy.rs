@@ -34,6 +34,53 @@ pub fn session_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+const NOTIFICATION_FILES_TTL: Duration = Duration::from_secs(20);
+static NOTIFICATION_FILES_CACHE: LazyLock<Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+pub(crate) fn notification_files() -> Vec<PathBuf> {
+    if let Some((_updated, paths)) = NOTIFICATION_FILES_CACHE
+        .lock_recover()
+        .as_ref()
+        .filter(|(updated, _)| updated.elapsed() < NOTIFICATION_FILES_TTL)
+    {
+        return paths.clone();
+    }
+
+    let mut paths = Vec::new();
+    let mut seen = HashSet::new();
+    for source in session_sources() {
+        let base = source.root.parent().unwrap_or(&source.root);
+        let conv_dir = base.join("conversations");
+        let canonical_root = source.root.canonicalize().ok();
+        let canonical_base = base.canonicalize().ok();
+        let mut seen_dbs = HashSet::new();
+        let index = read_summaries(
+            &source.root,
+            base,
+            canonical_root.as_deref(),
+            canonical_base.as_deref(),
+            &source.resume,
+            &mut seen_dbs,
+        );
+        for (id, path) in transcript_files_in_root(&source.root, canonical_root.as_deref()) {
+            if index.subagents.contains(&id)
+                || (index.has_db && !index.sessions.contains_key(&id))
+                || db_file(&conv_dir, canonical_base.as_deref(), &id)
+                    .is_some_and(|db_path| is_non_main_trajectory(&db_path))
+            {
+                continue;
+            }
+            if seen.insert(path.clone()) {
+                paths.push(path);
+            }
+        }
+    }
+    let mut cache = NOTIFICATION_FILES_CACHE.lock_recover();
+    *cache = Some((std::time::Instant::now(), paths.clone()));
+    paths
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ResumeMode {
     /// Default CLI conversation resumed with `agy --conversation=<id>`.

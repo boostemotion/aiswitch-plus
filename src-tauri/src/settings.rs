@@ -540,6 +540,18 @@ pub struct AppSettings {
     pub enable_claude_plugin_integration: bool,
     #[serde(default = "default_true")]
     pub cli_monitor_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_codex_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_claude_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_opencode_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_pi_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_omp_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cli_monitor_agy_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_home_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -870,6 +882,12 @@ impl Default for AppSettings {
             use_app_window_controls: false,
             enable_claude_plugin_integration: false,
             cli_monitor_enabled: true,
+            cli_monitor_codex_enabled: true,
+            cli_monitor_claude_enabled: true,
+            cli_monitor_opencode_enabled: true,
+            cli_monitor_pi_enabled: true,
+            cli_monitor_omp_enabled: true,
+            cli_monitor_agy_enabled: true,
             claude_home_dir: None,
             codex_home_dir: None,
             grok_home_dir: None,
@@ -1968,9 +1986,21 @@ mod tests {
 
     #[test]
     fn cli_monitor_defaults_on_without_overriding_an_explicit_preference() {
-        assert!(AppSettings::default().cli_monitor_enabled);
+        let defaults = AppSettings::default();
+        assert!(defaults.cli_monitor_enabled);
+        assert!(defaults.cli_monitor_codex_enabled);
+        assert!(defaults.cli_monitor_claude_enabled);
+        assert!(defaults.cli_monitor_opencode_enabled);
+        assert!(defaults.cli_monitor_pi_enabled);
+        assert!(defaults.cli_monitor_omp_enabled);
+        assert!(defaults.cli_monitor_agy_enabled);
         let missing: AppSettings = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(missing.cli_monitor_enabled);
+        assert!(missing.cli_monitor_codex_enabled);
+        assert!(missing.cli_monitor_opencode_enabled);
+        assert!(missing.cli_monitor_pi_enabled);
+        assert!(missing.cli_monitor_omp_enabled);
+        assert!(missing.cli_monitor_agy_enabled);
         for enabled in [false, true] {
             let saved: AppSettings = serde_json::from_value(serde_json::json!({
                 "cliMonitorEnabled": enabled
@@ -1978,6 +2008,17 @@ mod tests {
             .unwrap();
             assert_eq!(saved.cli_monitor_enabled, enabled);
         }
+        let saved: AppSettings = serde_json::from_value(serde_json::json!({
+            "cliMonitorOpencodeEnabled": false,
+            "cliMonitorPiEnabled": false,
+            "cliMonitorOmpEnabled": false,
+            "cliMonitorAgyEnabled": false
+        }))
+        .unwrap();
+        assert!(!saved.cli_monitor_opencode_enabled);
+        assert!(!saved.cli_monitor_pi_enabled);
+        assert!(!saved.cli_monitor_omp_enabled);
+        assert!(!saved.cli_monitor_agy_enabled);
     }
 
     #[test]

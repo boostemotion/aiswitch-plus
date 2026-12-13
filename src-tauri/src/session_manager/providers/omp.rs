@@ -45,6 +45,10 @@ pub fn session_roots() -> Vec<PathBuf> {
     pi::session_roots_for(&OMP)
 }
 
+pub(crate) fn notification_files() -> Vec<PathBuf> {
+    pi::notification_files_for(&OMP)
+}
+
 pub fn scan_sessions() -> Vec<SessionMeta> {
     pi::scan_sessions_for(&OMP)
 }

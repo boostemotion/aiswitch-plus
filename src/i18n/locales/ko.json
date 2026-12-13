@@ -1228,6 +1228,7 @@
       "data": "데이터",
       "about": "정보",
       "enhance": "Enhancements",
+      "notifications": "알림",
       "rtk": "RTK",
       "pluginStorage": "플러그인 디렉터리 마이그레이션"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "활성 Agent 세션을 백그라운드에서 감시하고 응답 완료 또는 오류를 알립니다",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "Click to enable"
   },
   "cliMonitor": {
+    "enabledAgents": "활성 Agent",
+    "sourcesWatched": "감시 소스",
+    "eventsParsedShort": "분석된 이벤트",
+    "notificationsSent": "보낸 알림",
+    "statusStopped": "알림 모니터링이 꺼져 있습니다",
+    "agentsTitle": "완료 추적",
+    "enabledSummary": "{{enabled}} 활성 · Agent {{total}}개",
+    "agentTracking": "추적 중",
+    "agentPaused": "일시 중지",
+    "agentHint": "활성화된 Agent의 새 세션 이벤트만 감시합니다.",
+    "agentUpdated": "Agent 알림 설정을 업데이트했습니다",
+    "agentUpdateFailed": "Agent 알림 설정을 업데이트하지 못했습니다",
+    "sources": {
+      "codex": "Codex JSONL 세션 로그",
+      "claude": "Claude Code 프로젝트 세션",
+      "opencode": "OpenCode SQLite 세션 데이터베이스",
+      "pi": "Pi 세션 JSONL",
+      "omp": "Oh My Pi 세션 JSONL",
+      "agy": "Antigravity transcript JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",

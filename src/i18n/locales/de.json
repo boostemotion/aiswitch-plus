@@ -1228,6 +1228,7 @@
       "data": "Daten",
       "about": "Über",
       "enhance": "Enhancements",
+      "notifications": "Benachrichtigungen",
       "rtk": "RTK",
       "pluginStorage": "Plugin-Verzeichnis verschieben"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "Aktivierte Agent-Sitzungen im Hintergrund überwachen und bei Abschluss oder Fehlern benachrichtigen",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "Click to enable"
   },
   "cliMonitor": {
+    "enabledAgents": "Aktive Agents",
+    "sourcesWatched": "Überwachte Quellen",
+    "eventsParsedShort": "Ereignisse gelesen",
+    "notificationsSent": "Benachrichtigungen",
+    "statusStopped": "Benachrichtigungsüberwachung ist aus",
+    "agentsTitle": "Abschlussverfolgung",
+    "enabledSummary": "{{enabled}} aktiv · {{total}} Agents",
+    "agentTracking": "Aktiv",
+    "agentPaused": "Pausiert",
+    "agentHint": "Nur neue Sitzungsereignisse aktivierter Agents werden überwacht.",
+    "agentUpdated": "Agent-Benachrichtigung aktualisiert",
+    "agentUpdateFailed": "Agent-Benachrichtigung konnte nicht aktualisiert werden",
+    "sources": {
+      "codex": "Codex-JSONL-Sitzungsprotokolle",
+      "claude": "Claude-Code-Projektsitzungen",
+      "opencode": "OpenCode-SQLite-Sitzungsdatenbank",
+      "pi": "Pi-Sitzungs-JSONL",
+      "omp": "Oh-My-Pi-Sitzungs-JSONL",
+      "agy": "Antigravity-Transkript-JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",

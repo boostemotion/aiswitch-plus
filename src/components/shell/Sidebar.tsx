@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import {
   ArrowLeft,
+  Bell,
   BookOpen,
   ChartColumn,
   ChevronsLeft,
@@ -715,6 +716,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "network", icon: Globe },
   { section: "data", icon: Database },
   { section: "enhance", icon: Sparkles },
+  { section: "notifications", icon: Bell },
   { section: "rtk", icon: Terminal },
   { section: "about", icon: Info },
 ];

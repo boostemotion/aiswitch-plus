@@ -33,6 +33,7 @@ export type SettingsSection =
   | "network"
   | "data"
   | "enhance"
+  | "notifications"
   | "rtk"
   | "about";
 
@@ -43,6 +44,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "network",
   "data",
   "enhance",
+  "notifications",
   "rtk",
   "about",
 ];

@@ -15,6 +15,7 @@ import {
   type ComponentType,
 } from "react";
 import {
+  Bell,
   Database,
   Sparkles,
   Folder,
@@ -77,6 +78,7 @@ const SECTION_ICON: Record<
   ComponentType<{ className?: string; strokeWidth?: number | string }>
 > = {
   enhance: Sparkles,
+  notifications: Bell,
   rtk: Terminal,
   general: SlidersHorizontal,
   appConfig: Folder,
@@ -703,7 +705,6 @@ export function SettingsPage({
           <div className="space-y-6">
             <ManagedHomeSettings />
             <YoloModeSettings />
-            <CliMonitorSettings />
             <CodexHistorySettings />
             <PluginStorageSettings />
             <ToolDiagnosticsSettings />
@@ -717,6 +718,8 @@ export function SettingsPage({
             onAutoSave={handleAutoSave}
           />
         );
+      case "notifications":
+        return <CliMonitorSettings />;
       case "rtk":
         return <RtkSettings />;
     }

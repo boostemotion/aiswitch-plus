@@ -1228,6 +1228,7 @@
       "data": "Data",
       "about": "About",
       "enhance": "Enhancements",
+      "notifications": "Notifications",
       "rtk": "RTK",
       "pluginStorage": "Plugin directory migration"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "Monitor enabled Agent sessions in the background and notify you when a response completes or fails",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "Click to enable"
   },
   "cliMonitor": {
+    "enabledAgents": "Enabled agents",
+    "sourcesWatched": "Sources watched",
+    "eventsParsedShort": "Events parsed",
+    "notificationsSent": "Notifications sent",
+    "statusStopped": "Notification monitoring is off",
+    "agentsTitle": "Completion tracking",
+    "enabledSummary": "{{enabled}} enabled · {{total}} Agents",
+    "agentTracking": "Tracking",
+    "agentPaused": "Paused",
+    "agentHint": "Only new session events from enabled Agents are monitored. Existing sessions are not replayed at startup.",
+    "agentUpdated": "Agent notification setting updated",
+    "agentUpdateFailed": "Failed to update the Agent notification setting",
+    "sources": {
+      "codex": "Codex JSONL session logs",
+      "claude": "Claude Code project session logs",
+      "opencode": "OpenCode SQLite session database",
+      "pi": "Pi session JSONL",
+      "omp": "Oh My Pi session JSONL",
+      "agy": "Antigravity transcript JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",

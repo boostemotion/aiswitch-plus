@@ -124,6 +124,26 @@ pub(crate) fn session_files() -> Result<Vec<PathBuf>, String> {
     session_files_for(&PI)
 }
 
+/// Completion notifications only follow top-level conversations. Subagent and forked
+/// transcripts are nested artifacts; notifying for those would duplicate or preempt the
+/// main Agent's completion.
+pub(crate) fn notification_files() -> Vec<PathBuf> {
+    notification_files_for(&PI)
+}
+
+pub(crate) fn notification_files_for(d: &Dialect) -> Vec<PathBuf> {
+    match (d.resolve_root)() {
+        SessionRootResolution::Available { root, layout } => {
+            let mut files = Vec::new();
+            collect_jsonl_files(&root, layout, &mut files, false);
+            files.sort();
+            files
+        }
+        SessionRootResolution::RequiresProjectContext { .. }
+        | SessionRootResolution::Unavailable { .. } => Vec::new(),
+    }
+}
+
 /// Same discovery rules as [`session_files`], for a Pi-family dialect.
 pub(crate) fn session_files_for(d: &Dialect) -> Result<Vec<PathBuf>, String> {
     session_files_from_resolution(d, (d.resolve_root)())

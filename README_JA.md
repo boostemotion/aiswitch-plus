@@ -1,4 +1,4 @@
-# AIswitch+ v4 (4.0.52)
+# AIswitch+ v4 (4.0.53)
 
 CC Switch の新版をベースに、データ移行・履歴 ZIP 入出力・セッションごみ箱・YOLO・完了通知・プラグイン管理を追加しています。Stack と MiniMax Code は上流実装を継承します。
 

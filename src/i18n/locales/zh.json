@@ -1228,6 +1228,7 @@
       "data": "数据",
       "about": "关于",
       "enhance": "应用增强",
+      "notifications": "通知监控",
       "rtk": "RTK",
       "pluginStorage": "插件目录迁移"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "在后台监控已启用的 Agent 会话，回答完成或出错时发送系统通知",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "点击开启"
   },
   "cliMonitor": {
+    "enabledAgents": "已启用 Agent",
+    "sourcesWatched": "监听源",
+    "eventsParsedShort": "已解析事件",
+    "notificationsSent": "已发送通知",
+    "statusStopped": "通知监控已关闭",
+    "agentsTitle": "完成跟踪",
+    "enabledSummary": "{{enabled}} 已启用 · {{total}} 个 Agent",
+    "agentTracking": "正在跟踪",
+    "agentPaused": "已暂停",
+    "agentHint": "只监听已启用 Agent 的新会话事件；历史会话在启动时不会补发通知。",
+    "agentUpdated": "Agent 通知设置已更新",
+    "agentUpdateFailed": "更新 Agent 通知设置失败，请重试",
+    "sources": {
+      "codex": "Codex JSONL 会话日志",
+      "claude": "Claude Code 项目会话日志",
+      "opencode": "OpenCode SQLite 会话数据库",
+      "pi": "Pi 会话 JSONL",
+      "omp": "Oh My Pi 会话 JSONL",
+      "agy": "Antigravity transcript JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",

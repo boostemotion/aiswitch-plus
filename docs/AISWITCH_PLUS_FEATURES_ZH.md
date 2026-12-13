@@ -4,6 +4,7 @@
 
 ## 本次同步结论
 
+- 2026-12-13：完成通知升级为独立「通知监控」页面，并按 Agent 分别启用或暂停；新增 OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成与错误跟踪。
 - 2026-12-13：上游底座从 `4.0.52` 推进到 `4.0.53`，合并 35 个上游提交。新增每个官方账号独立供应商卡片、按供应商控制上游请求流式/非流式、导入本机未纳管 MCP、Grok Build 官方配置编辑、Codex 0.177 供应商 ID 兼容、Codex 自管 MCP 保留、Codex Fast/长上下文计价、会话只看章节和 Windows Scoop 工具升级。
 - 2026-12-12：RTK 设置页改为状态仪表盘，统一展示安装状态、版本、命令数、估算节省量、输出压缩率及各 Agent 接入路径；所有 RTK、版本探测、统计、接入和卸载进程在 Windows 上使用隐藏控制台，不再因刷新或切换弹出黑框。
 - 2026-12-12：OpenCode 新安装默认使用 v2 的 `@opencode/cli` 与 `https://opencode.ai/v2/install`，1.x 仅在已有 1.x 安装需要更新时继续沿用自己的 `opencode-ai` 通道；手工一键安装总表与自动安装按钮同步。
@@ -20,7 +21,7 @@
 | Codex 历史导入导出 | 设置 → 应用增强；会话页导出所选 | ZIP 导出、预览、选择性导入、冲突与哈希校验、mtime 保留、普通及压缩 rollout 兼容；导入成功后刷新会话查询；附带历史可见性修复。会话列表和阅读器可一键复制完整的“进入项目目录并恢复”命令，Windows 使用 `Set-Location -LiteralPath`，可直接粘贴到任意 PowerShell |
 | 会话废纸篓 | 会话页 → 废纸篓 | 支持的文件会话先移入产品废纸篓；批量恢复、全选/取消全选、二次确认后永久删除；展示供应商、会话 ID、删除时间及原路径。OpenCode V1/V2 SQLite 会话可在同一按钮下通过官方命令永久删除，子会话和关联记录一起清理 |
 | YOLO | 设置 → 应用增强 | Claude/Codex 独立或一键开启、状态检查、聚焦刷新、修改前备份和最近 10 份保留；跨供应商切换及路由接管已有回归覆盖 |
-| 完成通知 | 设置 → 应用增强 | Claude/Codex 完成、等待确认和错误通知、测试通知、增量扫描和去重；新配置默认开启，保留已有明确开关值；应用需继续运行 |
+| 完成通知 | 设置 → 通知监控 | 独立页面按 Agent 控制 Codex、Claude Code、OpenCode、Pi、Oh My Pi 和 Antigravity CLI 的完成跟踪；支持完成/错误通知、测试通知、增量扫描和去重。Pi/Oh My Pi 读取最终 assistant 状态，OpenCode V1/V2 使用 SQLite 增量游标并兼容旧单消息 JSON，Antigravity 读取最终 PLANNER_RESPONSE；Pi 系只跟踪主会话并排除子代理/fork；应用需继续运行 |
 | 插件目录迁移 | 设置 → 应用增强 | 仅保留 Claude Code / Codex `plugins` 目录的 Junction 迁移与改迁；插件安装、卸载、启停由各应用官方 CLI 负责，应用内不提供独立插件市场 |
 
 ### 迁移边界
@@ -77,7 +78,9 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-2026-12-11 的 `4.0.52` 源码已通过 TypeScript、格式与 Rust 静态检查；全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。NSIS 与 MSI 已构建并校验版本、大小和 SHA-256。编译与模拟测试通过仍不代表真实 CLI 升级、系统通知、整体迁移或覆盖安装已经验收。
+2026-12-13 的通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建、全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5271/5271，另含设置/导航/语言/命令注册重点测试以及 17 项监控后端测试；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。本轮未重新构建或安装 4.0.53 安装包，真实 CLI 运行中的系统通知仍需安装新包后验收。
+
+2026-12-11 的 `4.0.52` 历史验证为：全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。
 
 - [功能对照审计及待办](./maintenance/feature-parity-audit-zh.md)
 - [上游基线、移植与验证记录](./maintenance/upstream-rebuild-zh.md)

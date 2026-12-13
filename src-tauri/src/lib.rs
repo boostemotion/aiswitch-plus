@@ -1660,6 +1660,7 @@ pub fn run() {
             commands::get_yolo_status,
             commands::get_cli_monitor_status,
             commands::set_cli_monitor_enabled,
+            commands::set_cli_monitor_agent_enabled,
             commands::send_cli_monitor_test_notification,
             commands::export_codex_history,
             commands::preview_codex_history_import,

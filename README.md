@@ -1,6 +1,6 @@
 # AIswitch+ v4
 
-当前源码版本 **4.0.52**，以官方 CC Switch `v4.0.52` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
+当前源码版本 **4.0.53**，以官方 CC Switch `v4.0.53` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
 
 保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、AIswitch+ 品牌及产品发布页更新保护。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
 

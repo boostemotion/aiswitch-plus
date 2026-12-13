@@ -27,6 +27,12 @@ fn merge_settings_for_save(
     existing: &crate::settings::AppSettings,
 ) -> crate::settings::AppSettings {
     incoming.cli_monitor_enabled = existing.cli_monitor_enabled;
+    incoming.cli_monitor_codex_enabled = existing.cli_monitor_codex_enabled;
+    incoming.cli_monitor_claude_enabled = existing.cli_monitor_claude_enabled;
+    incoming.cli_monitor_opencode_enabled = existing.cli_monitor_opencode_enabled;
+    incoming.cli_monitor_pi_enabled = existing.cli_monitor_pi_enabled;
+    incoming.cli_monitor_omp_enabled = existing.cli_monitor_omp_enabled;
+    incoming.cli_monitor_agy_enabled = existing.cli_monitor_agy_enabled;
     incoming.claude_home_dir = existing.claude_home_dir.clone();
     incoming.codex_home_dir = existing.codex_home_dir.clone();
     incoming.grok_home_dir = existing.grok_home_dir.clone();

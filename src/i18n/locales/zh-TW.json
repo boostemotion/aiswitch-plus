@@ -1228,6 +1228,7 @@
       "data": "資料",
       "about": "關於",
       "enhance": "Enhancements",
+      "notifications": "通知監控",
       "rtk": "RTK",
       "pluginStorage": "外掛目錄遷移"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "在後台監控已啟用的 Agent 工作階段，回答完成或發生錯誤時傳送系統通知",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "点击开启"
   },
   "cliMonitor": {
+    "enabledAgents": "已啟用 Agent",
+    "sourcesWatched": "監聽來源",
+    "eventsParsedShort": "已解析事件",
+    "notificationsSent": "已傳送通知",
+    "statusStopped": "通知監控已關閉",
+    "agentsTitle": "完成追蹤",
+    "enabledSummary": "{{enabled}} 已啟用 · {{total}} 個 Agent",
+    "agentTracking": "正在追蹤",
+    "agentPaused": "已暫停",
+    "agentHint": "只監聽已啟用 Agent 的新工作階段事件；歷史工作階段不會補發通知。",
+    "agentUpdated": "Agent 通知設定已更新",
+    "agentUpdateFailed": "更新 Agent 通知設定失敗，請重試",
+    "sources": {
+      "codex": "Codex JSONL 工作階段日誌",
+      "claude": "Claude Code 專案工作階段日誌",
+      "opencode": "OpenCode SQLite 工作階段資料庫",
+      "pi": "Pi 工作階段 JSONL",
+      "omp": "Oh My Pi 工作階段 JSONL",
+      "agy": "Antigravity transcript JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",

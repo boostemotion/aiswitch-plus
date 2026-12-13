@@ -15,7 +15,7 @@
 
 合并官方 `v4.0.53` 主线提交至 `8f0a0e4d0`，共 35 个上游提交。上游这一轮新增官方账号逐卡管理、按供应商覆盖上游流式模式、未纳管 MCP 发现与选择导入、Grok Build 官方 `config.toml` 编辑、会话章节视图、Claude 套餐名复用、Codex 0.177 供应商 ID/恢复行为兼容、Codex 自管 MCP 保留、Codex Fast 与长上下文计价、Scoop 工具升级和多处代理兼容修复。
 
-Plus 继续保留 `AIswitch+`、`com.aiswitch.desktop` 和本仓库发布身份；目录选择与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件目录迁移、RTK、工具日志、统一供应商、可移植恢复命令、模型能力自动匹配、Pi MCP 自修复和 OpenCode v2 安装分流保持不变。官方新增功能直接采用，不再复制第二套实现。
+Plus 继续保留 `AIswitch+`、`com.aiswitch.desktop` 和本仓库发布身份；目录选择与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件目录迁移、RTK、工具日志、统一供应商、可移植恢复命令、模型能力自动匹配、Pi MCP 自修复和 OpenCode v2 安装分流保持不变。完成通知同时从应用增强中的单一总开关升级为独立通知页，并按 Codex、Claude Code、OpenCode、Pi、Oh My Pi、Antigravity CLI 分别控制；官方新增功能直接采用，不再复制第二套实现。
 
 冲突只涉及版本与产品身份以及四个语言包中的 Codex 统一历史说明；版本采用 `4.0.53`，品牌继续使用 AIswitch+，语言包采用上游新的供应商跟随语义并保留产品名。上游新增的 `node_repl`、`computer-use` MCP 保护与现有 Pi MCP 自修复并存，路径不会跨 Agent 混用。
 

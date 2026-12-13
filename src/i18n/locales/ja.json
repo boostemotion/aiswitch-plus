@@ -1228,6 +1228,7 @@
       "data": "データ",
       "about": "情報",
       "enhance": "Enhancements",
+      "notifications": "通知",
       "rtk": "RTK",
       "pluginStorage": "プラグインディレクトリの移行"
     },
@@ -5831,7 +5832,7 @@
   },
   "enhance": {
     "sectionTitle": "自动审批模式",
-    "sectionDescription": "为 Codex 和 Claude 一键开启 YOLO 自动审批，AI 可直接执行工具调用无需逐条确认",
+    "sectionDescription": "有効な Agent セッションをバックグラウンドで監視し、回答の完了またはエラーを通知します",
     "yoloEnable": "一键增强",
     "yoloEnabled": "已开启增强",
     "yoloEnabledTooltip": "Codex 和 Claude 已开启自动审批模式",
@@ -5855,6 +5856,26 @@
     "yoloClickToEnable": "Click to enable"
   },
   "cliMonitor": {
+    "enabledAgents": "有効な Agent",
+    "sourcesWatched": "監視ソース",
+    "eventsParsedShort": "解析イベント",
+    "notificationsSent": "送信通知",
+    "statusStopped": "通知監視はオフです",
+    "agentsTitle": "完了の追跡",
+    "enabledSummary": "{{enabled}} 有効 · Agent {{total}} 件",
+    "agentTracking": "追跡中",
+    "agentPaused": "一時停止",
+    "agentHint": "有効な Agent の新しいセッションイベントのみを監視します。",
+    "agentUpdated": "Agent 通知設定を更新しました",
+    "agentUpdateFailed": "Agent 通知設定を更新できませんでした",
+    "sources": {
+      "codex": "Codex JSONL セッションログ",
+      "claude": "Claude Code プロジェクトセッション",
+      "opencode": "OpenCode SQLite セッションデータベース",
+      "pi": "Pi セッション JSONL",
+      "omp": "Oh My Pi セッション JSONL",
+      "agy": "Antigravity transcript JSONL"
+    },
     "sectionTitle": "CLI 通知监控",
     "sectionDescription": "在后台监控 Codex 和 Claude 会话，回答完成、需要审核或出错时发送系统通知",
     "trayHint": "关闭窗口后若要继续监控，请在「窗口行为」中开启「关闭时最小化到托盘」。监控采用低占用轮询，空闲时自动降频。",
