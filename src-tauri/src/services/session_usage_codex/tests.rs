@@ -606,6 +606,92 @@ fn sync_test_file(
     sync_single_codex_file(db, file, &build_rollout_index(&files), &mut pass)
 }
 
+#[test]
+fn test_turn_context_effort_is_stored_on_the_session_request() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let path = rollout_path(temp.path(), PARENT_ID);
+    let mut context = turn_context();
+    context["payload"]["effort"] = serde_json::json!("max");
+    write_jsonl(
+        &path,
+        &[session_meta(PARENT_ID), context, token_count(100, 50, 10)],
+    );
+
+    let result = sync_test_file(&db, &path, &[&path])?;
+    assert_eq!(result.imported, 1);
+
+    let reasoning_effort: Option<String> = {
+        let conn = lock_conn!(db.conn);
+        conn.query_row(
+            "SELECT reasoning_effort FROM proxy_request_logs
+              WHERE data_source = 'codex_session'",
+            [],
+            |row| row.get(0),
+        )?
+    };
+    assert_eq!(reasoning_effort.as_deref(), Some("max"));
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_effort_backfill_updates_an_existing_null_row() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let temp = tempdir().unwrap();
+    let path = rollout_path(temp.path(), PARENT_ID);
+    let mut context = turn_context();
+    context["payload"]["effort"] = serde_json::json!("max");
+    write_jsonl(
+        &path,
+        &[session_meta(PARENT_ID), context, token_count(100, 50, 10)],
+    );
+    let delta = DeltaTokens {
+        input: 100,
+        cached_input: 50,
+        cache_write_input: 0,
+        output: 10,
+    };
+    let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:1");
+    insert_codex_session_entry(
+        &db,
+        &request_id,
+        &delta,
+        "gpt-5.6-sol",
+        Some(PARENT_ID),
+        Some("2026-07-10T03:00:02Z"),
+        &mut 0,
+    )?;
+    let metadata = fs::metadata(&path).unwrap();
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO session_log_sync
+                (file_path, last_modified, last_line_offset, last_byte_offset, last_synced_at)
+             VALUES (?1, ?2, 3, ?3, 0)",
+            rusqlite::params![
+                path.to_string_lossy().to_string(),
+                metadata_modified_nanos(&metadata),
+                i64::try_from(metadata.len()).unwrap()
+            ],
+        )?;
+    }
+    let files = [path.clone()];
+    let mut pass = CodexSyncPass::load(&db)?;
+    pass.needs_reasoning_effort_backfill = true;
+    sync_single_codex_file(&db, &path, &build_rollout_index(&files), &mut pass)?;
+
+    let reasoning_effort: Option<String> = {
+        let conn = lock_conn!(db.conn);
+        conn.query_row(
+            "SELECT reasoning_effort FROM proxy_request_logs WHERE request_id = ?1",
+            [request_id],
+            |row| row.get(0),
+        )?
+    };
+    assert_eq!(reasoning_effort.as_deref(), Some("max"));
+    Ok(())
+}
+
 fn assert_unchanged_codex_file_is_skipped(db: &Database, file: &Path) -> Result<(), AppError> {
     let changes_before: i64 = {
         let conn = lock_conn!(db.conn);

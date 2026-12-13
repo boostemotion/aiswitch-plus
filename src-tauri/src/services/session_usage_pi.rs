@@ -41,6 +41,9 @@ const COMPAT_REVISION_MARKER: u64 = 0b110;
 // to recover previously ignored subagent usage. The durable request ledger
 // keeps already imported history unchanged.
 const SUBAGENT_REVISION_MARKER: u64 = 0b111;
+// Bumped once when request logs started retaining each message's thinking level.
+// The request ledger makes the one-time rescan safe.
+const REASONING_EFFORT_REVISION_MARKER: u64 = 0b100;
 const REVISION_SIZE_MASK: u64 = (1 << 28) - 1;
 /// Usage import streams the file line by line, so only a single JSONL line
 /// needs to be held in memory. Long-running Pi sessions routinely grow past
@@ -148,6 +151,7 @@ struct PiUsageRecord {
     provider_id: String,
     model: String,
     request_model: String,
+    reasoning_effort: Option<String>,
     input_tokens: u32,
     output_tokens: u32,
     cache_read_tokens: u32,
@@ -175,16 +179,14 @@ struct PiFileRevision {
     complete: bool,
 }
 
-fn revision_marker(flavor: &Flavor) -> u64 {
-    if flavor.subagent_tool_results {
-        SUBAGENT_REVISION_MARKER
-    } else {
-        LEGACY_REVISION_MARKER
-    }
+fn revision_marker(_flavor: &Flavor) -> u64 {
+    REASONING_EFFORT_REVISION_MARKER
 }
 
 fn accepts_revision_marker(flavor: &Flavor, marker: u64) -> bool {
-    if flavor.subagent_tool_results {
+    if marker == REASONING_EFFORT_REVISION_MARKER {
+        true
+    } else if flavor.subagent_tool_results {
         marker == SUBAGENT_REVISION_MARKER
     } else {
         marker == LEGACY_REVISION_MARKER || marker == COMPAT_REVISION_MARKER
@@ -973,6 +975,11 @@ fn parse_usage_record(
     };
 
     let identity = pi_request_identity(flavor, entry, kind, usage_value, carrier);
+    let reasoning_effort = carrier
+        .and_then(|value| nonempty_string(value.get("thinkingLevel")))
+        .or_else(|| nonempty_string(entry.get("thinkingLevel")))
+        .filter(|effort| effort.len() <= 48)
+        .map(str::to_ascii_lowercase);
 
     // Oh My Pi writes the measured request duration (`duration`, milliseconds,
     // first-token wait included) on the call itself. Pi initializes an assistant message's timestamp
@@ -1002,6 +1009,7 @@ fn parse_usage_record(
         provider_id,
         model,
         request_model,
+        reasoning_effort,
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -1211,6 +1219,19 @@ fn insert_pi_record(
     flavor: &'static Flavor,
     record: &PiUsageRecord,
 ) -> Result<bool, AppError> {
+    if let Some(effort) = record.reasoning_effort.as_deref() {
+        conn.execute(
+            "UPDATE proxy_request_logs
+                SET reasoning_effort = ?1
+              WHERE request_id = ?2
+                AND data_source = ?3
+                AND (reasoning_effort IS NULL OR reasoning_effort = '')",
+            rusqlite::params![effort, record.request_id, flavor.data_source],
+        )
+        .map_err(|error| {
+            AppError::Database(format!("回填 {} 思考档位失败: {error}", flavor.label))
+        })?;
+    }
     let ledger_error = |action: &str, error: rusqlite::Error| {
         AppError::Database(format!(
             "{action} {} 用量去重账本失败: {error}",
@@ -1291,10 +1312,12 @@ fn insert_pi_record(
             input_cost_usd, output_cost_usd, cache_read_cost_usd,
             cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source
+            provider_type, is_streaming, cost_multiplier, created_at, data_source,
+            reasoning_effort
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-            ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26
+            ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26,
+            ?27
         )",
         rusqlite::params![
             record.request_id,
@@ -1323,6 +1346,7 @@ fn insert_pi_record(
             "1.0",
             record.created_at,
             flavor.data_source,
+            record.reasoning_effort,
         ],
     )
     .map(|changed| changed > 0)
@@ -1747,7 +1771,7 @@ mod tests {
             let cursor = &cursors[path.to_string_lossy().as_ref()];
             assert_eq!(
                 cursor.last_synced_at as u64 >> REVISION_MARKER_SHIFT,
-                LEGACY_REVISION_MARKER
+                REASONING_EFFORT_REVISION_MARKER
             );
             let revision = (cursor.last_synced_at as u64 & ((1 << REVISION_MARKER_SHIFT) - 1))
                 | (marker << REVISION_MARKER_SHIFT);
@@ -1941,6 +1965,31 @@ mod tests {
             2
         );
         Ok(())
+    }
+
+    #[test]
+    fn parse_usage_record_keeps_thinking_level() {
+        let entry = json!({
+            "type": "message",
+            "timestamp": "2026-12-12T16:47:23.238Z",
+            "message": {
+                "role": "assistant",
+                "provider": "fixture-provider",
+                "model": "fixture-model",
+                "thinkingLevel": "high",
+                "usage": {
+                    "input": 10,
+                    "output": 2,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 }
+                },
+                "stopReason": "stop",
+                "timestamp": 1797094033421_i64
+            }
+        });
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).unwrap();
+        assert_eq!(record.reasoning_effort.as_deref(), Some("high"));
     }
 
     #[test]
@@ -2142,7 +2191,7 @@ mod tests {
             assert_eq!(cursor.last_line_offset, 4);
             assert_eq!(
                 cursor.last_synced_at as u64 >> REVISION_MARKER_SHIFT,
-                SUBAGENT_REVISION_MARKER
+                REASONING_EFFORT_REVISION_MARKER
             );
 
             // A normal rewrite may revisit old requests, but deduplication must

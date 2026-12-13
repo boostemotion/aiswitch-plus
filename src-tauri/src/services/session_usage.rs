@@ -274,6 +274,7 @@ struct ParsedAssistantUsage {
     cache_read_tokens: u32,
     cache_creation_tokens: u32,
     cache_creation_1h_tokens: u32,
+    reasoning_effort: Option<String>,
     stop_reason: Option<String>,
     timestamp: Option<String>,
     session_id: Option<String>,
@@ -312,9 +313,15 @@ struct ChainNode {
 
 type ChainNodes = HashMap<uuid::Uuid, ChainNode>;
 
+#[derive(Debug, Clone)]
+struct ApiRequestRecord {
+    sent_ms: i64,
+    reasoning_effort: Option<String>,
+}
+
 /// 新版 Claude Code 每发一次 API 请求就写一行 `api-request`（不在对话链上），
-/// 回复的块用 `requestRef` 指向它。这里按 id 记下发出的时刻。
-type ApiRequests = HashMap<String, i64>;
+/// 回复的块用 `requestRef` 指向它。这里按 id 记下发出的时刻和思考档位。
+type ApiRequests = HashMap<String, ApiRequestRecord>;
 
 fn record_api_request(api_requests: &mut ApiRequests, value: &serde_json::Value) {
     if value.get("type").and_then(|t| t.as_str()) != Some("api-request") {
@@ -328,7 +335,24 @@ fn record_api_request(api_requests: &mut ApiRequests, value: &serde_json::Value)
         .and_then(|v| v.as_str())
         .and_then(parse_timestamp_millis)
     {
-        api_requests.insert(id.to_string(), sent_ms);
+        let reasoning_effort = value
+            .pointer("/params/output_config/effort")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                value
+                    .pointer("/params/reasoning_effort")
+                    .and_then(|v| v.as_str())
+            })
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty() && effort.len() <= 48)
+            .map(str::to_ascii_lowercase);
+        api_requests.insert(
+            id.to_string(),
+            ApiRequestRecord {
+                sent_ms,
+                reasoning_effort,
+            },
+        );
     }
 }
 
@@ -494,7 +518,8 @@ fn resolve_request_start_ms<'a>(
     let sent_ms = timing
         .request_ref
         .as_deref()
-        .and_then(|id| api_requests.get(id).copied());
+        .and_then(|id| api_requests.get(id))
+        .map(|request| request.sent_ms);
     match (chain_start, sent_ms) {
         (Some(chain_start), Some(sent_ms)) => Some(chain_start.max(sent_ms)),
         (chain_start, sent_ms) => chain_start.or(sent_ms),
@@ -911,6 +936,11 @@ fn sync_single_file(
         };
 
         record_block_timing(&mut timings, &value, &msg_id);
+        let reasoning_effort = timings
+            .get(&msg_id)
+            .and_then(|timing| timing.request_ref.as_deref())
+            .and_then(|request_ref| api_requests.get(request_ref))
+            .and_then(|request| request.reasoning_effort.clone());
 
         let usage = match message.get("usage") {
             Some(u) => u,
@@ -941,6 +971,7 @@ fn sync_single_file(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32,
             cache_creation_1h_tokens: claude_cache_creation_1h_tokens(usage),
+            reasoning_effort,
             stop_reason: message
                 .get("stop_reason")
                 .and_then(|v| v.as_str())
@@ -1256,6 +1287,7 @@ struct StoredSessionRow {
     output_tokens: i64,
     latency_ms: i64,
     first_token_ms: Option<i64>,
+    reasoning_effort: Option<String>,
 }
 
 fn find_stored_session_row(
@@ -1263,7 +1295,8 @@ fn find_stored_session_row(
     request_id: &str,
 ) -> Result<Option<StoredSessionRow>, AppError> {
     conn.prepare_cached(
-        "SELECT COALESCE(data_source, 'proxy'), output_tokens, latency_ms, first_token_ms
+        "SELECT COALESCE(data_source, 'proxy'), output_tokens, latency_ms, first_token_ms,
+                reasoning_effort
          FROM proxy_request_logs WHERE request_id = ?1",
     )
     .and_then(|mut stmt| {
@@ -1273,6 +1306,7 @@ fn find_stored_session_row(
                 output_tokens: row.get(1)?,
                 latency_ms: row.get(2)?,
                 first_token_ms: row.get(3)?,
+                reasoning_effort: row.get(4)?,
             })
         })
         .optional()
@@ -1382,8 +1416,21 @@ fn refresh_session_log_entry_on_conn(
     let first_token_ms = stored
         .first_token_ms
         .or(timing.and_then(|timing| timing.first_token_ms));
+    let reasoning_effort_changed = msg.reasoning_effort.is_some()
+        && stored.reasoning_effort.as_deref().is_none_or(str::is_empty);
+    if reasoning_effort_changed {
+        conn.execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = ?1 WHERE request_id = ?2",
+            rusqlite::params![msg.reasoning_effort, request_id],
+        )
+        .map_err(|e| AppError::Database(format!("更新会话日志思考档位失败: {e}")))?;
+    }
     if !output_grew && latency_ms == stored.latency_ms && first_token_ms == stored.first_token_ms {
-        return Ok(SessionRowOutcome::Skipped);
+        return Ok(if reasoning_effort_changed {
+            SessionRowOutcome::Updated
+        } else {
+            SessionRowOutcome::Skipped
+        });
     }
 
     if !output_grew {
@@ -1497,8 +1544,9 @@ fn upsert_session_log_entry_on_conn(
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            provider_type, is_streaming, cost_multiplier, created_at, data_source,
+            reasoning_effort
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             rusqlite::params![
                 request_id,
                 "_session",         // provider_id: 标记为会话来源
@@ -1524,6 +1572,7 @@ fn upsert_session_log_entry_on_conn(
                 "1.0",              // cost_multiplier
                 created_at,
                 "session_log",      // data_source
+                msg.reasoning_effort,
             ],
         )
         .map_err(|e| AppError::Database(format!("插入会话日志失败: {e}")))?;
@@ -1556,6 +1605,7 @@ mod tests {
             cache_read_tokens: 10,
             cache_creation_tokens: 5,
             cache_creation_1h_tokens: 2,
+            reasoning_effort: None,
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("2026-06-07T13:01:23Z".to_string()),
             session_id: Some("pricing-session".to_string()),
@@ -1847,6 +1897,7 @@ mod tests {
             cache_read_tokens: 5000,
             cache_creation_tokens: 10000,
             cache_creation_1h_tokens: 0,
+            reasoning_effort: None,
             stop_reason: None,
             timestamp: Some("2026-04-05T12:00:00Z".to_string()),
             session_id: None,
@@ -1862,6 +1913,7 @@ mod tests {
             cache_read_tokens: 5000,
             cache_creation_tokens: 10000,
             cache_creation_1h_tokens: 0,
+            reasoning_effort: None,
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("2026-04-05T12:00:00Z".to_string()),
             session_id: None,
@@ -1914,6 +1966,7 @@ mod tests {
             cache_read_tokens: 10,
             cache_creation_tokens: 5,
             cache_creation_1h_tokens: 0,
+            reasoning_effort: None,
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("1970-01-01T00:16:45Z".to_string()),
             session_id: Some("session-1".to_string()),
@@ -1980,6 +2033,7 @@ mod tests {
             cache_read_tokens: 10,
             cache_creation_tokens: 5,
             cache_creation_1h_tokens: 0,
+            reasoning_effort: None,
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("1970-01-01T00:16:45Z".to_string()),
             session_id: Some("session-1".to_string()),
@@ -2550,6 +2604,14 @@ mod tests {
         )
     }
 
+    fn api_request_line_with_effort(id: &str, timestamp: &str, effort: &str) -> String {
+        api_request_line(id, timestamp).replacen(
+            '{',
+            &format!(r#"{{"params":{{"output_config":{{"effort":"{effort}"}}}},"#),
+            1,
+        )
+    }
+
     /// 给回复块加上指向那次 API 请求的 `requestRef`
     fn with_request_ref(block: String, request_id: &str) -> String {
         block.replacen('{', &format!(r#"{{"requestRef":"{request_id}","#), 1)
@@ -2802,7 +2864,7 @@ mod tests {
             // 耗时和首字只算重发那次
             chain_line("user", 1, None, "2026-06-07T13:00:00.000Z"),
             api_request_line("req-1", "2026-06-07T13:00:00.010Z"),
-            api_request_line("req-2", "2026-06-07T13:15:00.000Z"),
+            api_request_line_with_effort("req-2", "2026-06-07T13:15:00.000Z", "max"),
             with_request_ref(
                 thinking_block("msg_retry", 2, 1, "2026-06-07T13:15:04.000Z", 3_000, false),
                 "req-2",
@@ -2838,6 +2900,15 @@ mod tests {
         assert_eq!(latency_of(&db, "msg_plain"), 3_980);
         assert_eq!(latency_of(&db, "msg_unknown_ref"), 3_000);
         assert_eq!(latency_of(&db, "msg_stale_ref"), 6_000);
+        let reasoning_effort: Option<String> = {
+            let conn = lock_conn!(db.conn);
+            conn.query_row(
+                "SELECT reasoning_effort FROM proxy_request_logs WHERE request_id = 'session:msg_retry'",
+                [],
+                |row| row.get(0),
+            )?
+        };
+        assert_eq!(reasoning_effort.as_deref(), Some("max"));
 
         fs::remove_dir_all(&tmp).ok();
         Ok(())
