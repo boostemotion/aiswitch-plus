@@ -1100,6 +1100,8 @@
     "updating": "Güncelleniyor...",
     "checking": "Kontrol ediliyor...",
     "upToDate": "Güncel",
+    "checkUpdateUnavailable": "Güncelleme elle kontrol edilmeli",
+    "checkUpdateUnavailableDescription": "Sürümler özel bir GitHub deposunda barındırıldığından uygulama anonim olarak kontrol edemez. Sürüm sayfasından elle indirin.",
     "aboutHint": "Sürüm bilgilerini ve güncelleme durumunu görüntüleyin.",
     "portableMode": "Taşınabilir mod: Güncellemeler manuel olarak indirilmeyi gerektirir.",
     "portableUpdateHint": "Taşınabilir modda yukarıdaki düğme yeni ZIP dosyasını indirir. ZIP'i açıp mevcut cc-switch.exe dosyasını yenisiyle değiştirin. Ayarlarınız ve verileriniz kullanıcı klasörünüzdeki .cc-switch dizininde bulunur ve etkilenmez.",

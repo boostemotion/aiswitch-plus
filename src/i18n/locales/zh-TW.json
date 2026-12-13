@@ -1100,6 +1100,8 @@
     "updating": "更新中...",
     "checking": "檢查中...",
     "upToDate": "已是最新",
+    "checkUpdateUnavailable": "需手動檢查更新",
+    "checkUpdateUnavailableDescription": "發佈倉庫為私有 GitHub 倉庫，無法在應用程式內匿名檢查；請透過發佈連結手動下載。",
     "aboutHint": "檢視版本資訊與更新狀態。",
     "portableMode": "目前為可攜版，更新需手動下載。",
     "portableUpdateHint": "可攜版：點擊上方按鈕會下載新版壓縮檔，解壓後覆蓋原本的 cc-switch.exe 即可。設定和資料保存在使用者目錄下的 .cc-switch，不會因覆蓋而遺失。",

@@ -45,9 +45,12 @@ let ctx: ReturnType<typeof useUpdate>;
 function Probe() {
   ctx = useUpdate();
   return (
-    <div data-testid="probe">
-      {String(ctx.hasUpdate)}:{ctx.updateInfo?.availableVersion ?? "-"}
-    </div>
+    <>
+      <div data-testid="probe">
+        {String(ctx.hasUpdate)}:{ctx.updateInfo?.availableVersion ?? "-"}
+      </div>
+      <div data-testid="update-error">{ctx.error ?? ""}</div>
+    </>
   );
 }
 
@@ -71,6 +74,26 @@ describe("UpdateProvider auto update", () => {
     info: { currentVersion: "4.0.0", availableVersion: version },
   });
 
+  it("keeps a private-repository update source non-fatal", async () => {
+    mocks.checkForUpdate.mockResolvedValue({
+      status: "unavailable",
+      message: "private repository",
+    });
+    render(
+      <UpdateProvider>
+        <Probe />
+      </UpdateProvider>,
+    );
+
+    await act(async () => {
+      await expect(ctx.checkUpdate()).resolves.toBe("unavailable");
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("update-error")).toHaveTextContent(
+        "private repository",
+      ),
+    );
+  });
   it("starts the background download as soon as the startup check finds a new version", async () => {
     // 开发构建不主动下载，这里按正式构建测
     vi.stubEnv("DEV", false);

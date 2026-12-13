@@ -7,7 +7,11 @@ import React, {
   useRef,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { ReadyUpdate, UpdateInfo } from "../lib/updater";
+import type {
+  ReadyUpdate,
+  UpdateCheckOutcome,
+  UpdateInfo,
+} from "../lib/updater";
 import { UPDATE_READY_EVENT, checkForUpdate } from "../lib/updater";
 import { settingsApi } from "../lib/api/settings";
 import { extractErrorMessage } from "../utils/errorUtils";
@@ -29,7 +33,7 @@ interface UpdateContextValue {
   dismissUpdate: () => void;
 
   // 操作方法
-  checkUpdate: () => Promise<boolean>;
+  checkUpdate: () => Promise<UpdateCheckOutcome>;
   resetDismiss: () => void;
   upstreamUpdate: UpstreamUpdate | null;
   upstreamChecking: boolean;
@@ -169,13 +173,16 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
           localStorage.getItem(DISMISSED_VERSION_KEY) ===
             result.info.availableVersion,
         );
-        return true; // 有更新
-      } else {
-        setHasUpdate(false);
-        setUpdateInfo(null);
-        setIsDismissed(false);
-        return false; // 已是最新
+        return "available";
       }
+      setHasUpdate(false);
+      setUpdateInfo(null);
+      setIsDismissed(false);
+      if (result.status === "unavailable") {
+        setError(result.message);
+        return "unavailable";
+      }
+      return "up-to-date";
     } catch (err) {
       console.error("检查更新失败:", err);
       setError(extractErrorMessage(err) || "检查更新失败");

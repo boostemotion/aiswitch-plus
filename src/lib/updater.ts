@@ -37,6 +37,8 @@ export interface CheckOptions {
   channel?: UpdateChannel;
 }
 
+export type UpdateCheckOutcome = "available" | "up-to-date" | "unavailable";
+
 export async function getCurrentVersion(): Promise<string> {
   try {
     return await getVersion();
@@ -48,7 +50,9 @@ export async function getCurrentVersion(): Promise<string> {
 export async function checkForUpdate(
   opts: CheckOptions = {},
 ): Promise<
-  { status: "up-to-date" } | { status: "available"; info: UpdateInfo }
+  | { status: "up-to-date" }
+  | { status: "available"; info: UpdateInfo }
+  | { status: "unavailable"; message: string }
 > {
   // 动态引入，避免在未安装插件时导致打包期问题
   const currentVersion = await getCurrentVersion();
@@ -71,6 +75,13 @@ export async function checkForUpdate(
         headers: { Accept: "application/vnd.github+json" },
       },
     );
+    if (response.status === 404 || response.status === 403) {
+      return {
+        status: "unavailable",
+        message:
+          "AIswitch+ 发布仓库为私有 GitHub 仓库，应用无法匿名检查更新；请使用设置页中的发布链接手动下载。",
+      };
+    }
     if (!response.ok) {
       throw new Error(`GitHub Releases request failed: ${response.status}`);
     }

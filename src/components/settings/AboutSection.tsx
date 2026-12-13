@@ -178,8 +178,13 @@ export function AboutSection({
     }
 
     try {
-      const available = await checkUpdate();
-      if (!available) {
+      const outcome = await checkUpdate();
+      if (outcome === "unavailable") {
+        toast.warning(t("settings.checkUpdateUnavailable"), {
+          description: t("settings.checkUpdateUnavailableDescription"),
+          closeButton: true,
+        });
+      } else if (outcome === "up-to-date") {
         toast.success(t("settings.upToDate"), { closeButton: true });
       }
     } catch (error) {

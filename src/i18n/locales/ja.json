@@ -1100,6 +1100,8 @@
     "updating": "更新中...",
     "checking": "確認中...",
     "upToDate": "最新バージョンです",
+    "checkUpdateUnavailable": "手動での更新確認が必要です",
+    "checkUpdateUnavailableDescription": "リリースは非公開の GitHub リポジトリにあるため、アプリ内で匿名確認できません。リリースページから手動でダウンロードしてください。",
     "aboutHint": "バージョン情報と更新状況を表示します。",
     "portableMode": "ポータブルモード: 更新は手動ダウンロードが必要です。",
     "portableUpdateHint": "ポータブル版：上のボタンで新しい zip をダウンロードし、展開して既存の cc-switch.exe を上書きしてください。設定とデータはユーザーフォルダの .cc-switch に保存されており、上書きしても失われません。",

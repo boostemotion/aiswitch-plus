@@ -1100,6 +1100,8 @@
     "updating": "更新中...",
     "checking": "检查中...",
     "upToDate": "已是最新",
+    "checkUpdateUnavailable": "需手动检查更新",
+    "checkUpdateUnavailableDescription": "发布仓库为私有 GitHub 仓库，无法在应用内匿名检查；请通过发布链接手动下载。",
     "aboutHint": "查看版本信息与更新状态。",
     "portableMode": "当前为便携版，更新需手动下载。",
     "portableUpdateHint": "便携版：点击上方按钮会下载新版压缩包，解压后覆盖原来的 cc-switch.exe 即可。配置和数据保存在用户目录下的 .cc-switch，不会因覆盖而丢失。",

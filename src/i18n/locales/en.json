@@ -1100,6 +1100,8 @@
     "updating": "Updating...",
     "checking": "Checking...",
     "upToDate": "Up to Date",
+    "checkUpdateUnavailable": "Manual update check required",
+    "checkUpdateUnavailableDescription": "Releases are hosted in a private GitHub repository, so the app cannot check anonymously. Download them from the release page.",
     "aboutHint": "View version information and update status.",
     "portableMode": "Portable mode: updates require manual download.",
     "portableUpdateHint": "Portable mode: the button above downloads the new zip. Extract it and replace your existing cc-switch.exe. Your settings and data live in .cc-switch under your user folder and are not affected.",
