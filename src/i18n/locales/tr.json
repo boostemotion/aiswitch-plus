@@ -2969,7 +2969,8 @@
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev üzerinden eşitleyin.",
       "managePricing": "Fiyatlandırmayı yönet…"
-    }
+    },
+    "reasoningEffort": "Düşünme düzeyi"
   },
   "usageScript": {
     "title": "Kullanım Sorgusunu Yapılandır",

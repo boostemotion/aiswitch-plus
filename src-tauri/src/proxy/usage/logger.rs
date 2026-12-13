@@ -81,6 +81,8 @@ pub struct RequestLog {
     pub app_type: String,
     pub model: String,
     pub request_model: String,
+    /// 客户端请求的思考档位、budget 或开关状态。
+    pub reasoning_effort: Option<String>,
     /// 写入时实际用于计价的模型名（pricing_model_source 解析后的结果）。
     /// 落库供回填使用：缺价行补价后必须按写入时的基准重算，而不是
     /// 用 model/request_model 猜——路由接管下三者可能各不相同。
@@ -185,13 +187,13 @@ impl<'a> UsageLogger<'a> {
         let error_message = log.error_message.as_deref().map(bound_error_message);
         let sql = format!(
             "{insert_verb} INTO proxy_request_logs (
-                request_id, provider_id, app_type, model, request_model, pricing_model,
+                request_id, provider_id, app_type, model, request_model, reasoning_effort, pricing_model,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
         );
         let affected_rows = conn
             .execute(
@@ -202,6 +204,7 @@ impl<'a> UsageLogger<'a> {
                     log.app_type,
                     log.model,
                     log.request_model,
+                    log.reasoning_effort,
                     log.pricing_model,
                     log.usage.input_tokens,
                     log.usage.output_tokens,
@@ -281,6 +284,7 @@ impl<'a> UsageLogger<'a> {
         app_type: String,
         model: String,
         request_model: String,
+        reasoning_effort: Option<String>,
         status_code: u16,
         error_message: String,
         latency_ms: u64,
@@ -294,6 +298,7 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
+            reasoning_effort,
             // 错误行未经过计价，留空（回填的 has_usage 闸门也不会碰全 0 行）
             pricing_model: String::new(),
             usage: TokenUsage::default(),
@@ -342,6 +347,9 @@ impl<'a> UsageLogger<'a> {
     }
 
     /// 计算并记录请求
+    /// Backwards-compatible entry point for session importers that do not expose
+    /// a reasoning level. It stores NULL and lets the request log projection infer
+    /// an effort suffix from the model name when one is present.
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
@@ -351,6 +359,48 @@ impl<'a> UsageLogger<'a> {
         app_type: String,
         model: String,
         request_model: String,
+        pricing_model: String,
+        usage: TokenUsage,
+        latency_ms: u64,
+        first_token_ms: Option<u64>,
+        status_code: u16,
+        session_id: Option<String>,
+        provider_type: Option<String>,
+        is_streaming: bool,
+    ) -> Result<(), AppError> {
+        let reasoning_effort = request_model
+            .rsplit_once("@effort-")
+            .or_else(|| model.rsplit_once("@effort-"))
+            .map(|(_, effort)| effort.to_string());
+        self.log_with_calculation_with_effort(
+            request_id,
+            provider_id,
+            multiplier,
+            app_type,
+            model,
+            request_model,
+            reasoning_effort,
+            pricing_model,
+            usage,
+            latency_ms,
+            first_token_ms,
+            status_code,
+            session_id,
+            provider_type,
+            is_streaming,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_with_calculation_with_effort(
+        &self,
+        request_id: String,
+        provider_id: String,
+        multiplier: Decimal,
+        app_type: String,
+        model: String,
+        request_model: String,
+        reasoning_effort: Option<String>,
         pricing_model: String,
         usage: TokenUsage,
         latency_ms: u64,
@@ -388,6 +438,7 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
+            reasoning_effort,
             pricing_model,
             usage,
             cost,
@@ -536,6 +587,7 @@ mod tests {
             app_type: "codex".to_string(),
             model: "gpt-5.6".to_string(),
             request_model: "gpt-5.6".to_string(),
+            reasoning_effort: Some("high".to_string()),
             pricing_model: "gpt-5.6".to_string(),
             usage: TokenUsage {
                 input_tokens,
@@ -627,12 +679,17 @@ mod tests {
         logger.log_request(&log)?;
 
         let conn = crate::database::lock_conn!(db.conn);
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM proxy_request_logs WHERE request_id = 'stable-id'",
+        let (count, reasoning_effort): (i64, Option<String>) = conn.query_row(
+            "SELECT COUNT(*), reasoning_effort FROM proxy_request_logs WHERE request_id = 'stable-id'",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         assert_eq!(count, 1);
+        assert_eq!(reasoning_effort.as_deref(), Some("high"));
+        drop(conn);
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        assert_eq!(logs.data[0].reasoning_effort.as_deref(), Some("high"));
         assert_eq!(crate::usage_events::take_test_notify_count(), 1);
         Ok(())
     }
@@ -776,6 +833,7 @@ mod tests {
             "claude".to_string(),
             "unknown-model".to_string(),
             "unknown-model".to_string(),
+            None,
             500,
             "Internal Server Error".to_string(),
             50,
@@ -829,6 +887,7 @@ mod tests {
             "claude".to_string(),
             "claude-sonnet-4-5".to_string(),
             "claude-sonnet-4-5".to_string(),
+            None,
             502,
             body,
             50,
@@ -858,6 +917,7 @@ mod tests {
             app_type: "grokbuild".to_string(),
             model: "grok-4.5".to_string(),
             request_model: "grok-4.5".to_string(),
+            reasoning_effort: None,
             pricing_model: String::new(),
             usage: TokenUsage::default(),
             cost: None,

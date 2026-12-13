@@ -7,6 +7,8 @@ export interface RequestLog {
   appType: string;
   model: string;
   requestModel?: string;
+  /** 客户端请求的思考档位、budget 或开关状态 */
+  reasoningEffort?: string;
   /** 写入时实际用于计价的模型名；路由接管 + request 计价模式下可能与 model 不同 */
   pricingModel?: string;
   costMultiplier: string;

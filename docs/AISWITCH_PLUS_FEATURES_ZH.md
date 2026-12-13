@@ -4,6 +4,7 @@
 
 ## 本次同步结论
 
+- 2026-12-13：请求日志在模型名后显示思考程度。新代理请求从 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level 或 Antigravity `@effort-*` 提取并持久化；历史记录可从模型名档位后缀回显，未知则不显示。
 - 2026-12-13：完成通知升级为独立「通知监控」页面，并按 Agent 分别启用或暂停；新增 OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成与错误跟踪。
 - 2026-12-13：上游底座从 `4.0.52` 推进到 `4.0.53`，合并 35 个上游提交。新增每个官方账号独立供应商卡片、按供应商控制上游请求流式/非流式、导入本机未纳管 MCP、Grok Build 官方配置编辑、Codex 0.177 供应商 ID 兼容、Codex 自管 MCP 保留、Codex Fast/长上下文计价、会话只看章节和 Windows Scoop 工具升级。
 - 2026-12-12：RTK 设置页改为状态仪表盘，统一展示安装状态、版本、命令数、估算节省量、输出压缩率及各 Agent 接入路径；所有 RTK、版本探测、统计、接入和卸载进程在 Windows 上使用隐藏控制台，不再因刷新或切换弹出黑框。
@@ -63,6 +64,8 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 - RTK：设置 → RTK 采用状态仪表盘展示安装版本、本机命令输出节省统计和各 Agent 接入状态，并可管理 Claude Code、Codex、OpenCode、Antigravity、Pi 和 Oh My Pi 的 RTK 接入；Windows 后台调用统一隐藏控制台。Windows 可通过 WinGet 安装 RTK，要求 RTK 1.1.0 或更新版本；接入配置后不需要 AIswitch+ 在后台运行，修改后应重启对应 Agent。统计是 RTK 对命令输出的估算，不代表总 token 或费用节省。
 - OpenCode 和 Antigravity 使用 RTK 官方插件；关闭时重命名其插件入口以保留内容，重新开启时恢复。已存在不明文件或 OpenCode 配置位置与 RTK 安装位置不一致时拒绝覆盖。Codex Hook 还取决于所用 Codex 版本及其 Hook 功能配置。DeepSeek Harness、Kimi Code 和 Grok Build 暂无自动接入开关。
 
+- 请求日志思考程度：新增 `proxy_request_logs.reasoning_effort` 字段和数据库 v31→v32 迁移；总 token、费用和模型聚合口径不变。
+
 ## 直接继承官方
 
 新版侧栏、供应商配置与预设、推广信息、MiniMax Code 完整入口、官方账号中心、模型目录、结构化会话阅读器、MCP、Skills、Prompts、用量、备份及 WebDAV/S3 等继续沿用官方。旧版布局、中文单语言限制和额外供应商过滤不再移植。
@@ -78,7 +81,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-2026-12-13 的通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建、全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5271/5271，另含设置/导航/语言/命令注册重点测试以及 17 项监控后端测试；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。本轮未重新构建或安装 4.0.53 安装包，真实 CLI 运行中的系统通知仍需安装新包后验收。
+2026-12-13 的通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建、全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5271/5271，另含设置/导航/语言/命令注册重点测试以及 17 项监控后端测试；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度改动另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试。本轮未重新构建或安装 4.0.53 安装包，真实 CLI 运行中的系统通知仍需安装新包后验收。
 
 2026-12-11 的 `4.0.52` 历史验证为：全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。
 

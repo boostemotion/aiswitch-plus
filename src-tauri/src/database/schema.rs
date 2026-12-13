@@ -259,6 +259,7 @@ impl Database {
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_request_logs (
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
+            reasoning_effort TEXT,
             pricing_model TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
@@ -787,6 +788,18 @@ impl Database {
                             }
                         }
                         Self::set_user_version(conn, 31)?;
+                    }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（请求日志记录思考程度）");
+                        if Self::table_exists(conn, "proxy_request_logs")? {
+                            Self::add_column_if_missing(
+                                conn,
+                                "proxy_request_logs",
+                                "reasoning_effort",
+                                "TEXT",
+                            )?;
+                        }
+                        Self::set_user_version(conn, 32)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(

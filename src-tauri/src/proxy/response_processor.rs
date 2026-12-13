@@ -774,6 +774,7 @@ pub(crate) fn create_usage_collector(
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
 
     Some(SseUsageCollector::new(
         start_time,
@@ -790,6 +791,7 @@ pub(crate) fn create_usage_collector(
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
                 let usage_request_id = usage_request_id.clone();
+                let reasoning_effort = reasoning_effort.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -801,6 +803,7 @@ pub(crate) fn create_usage_collector(
                         &model,
                         &request_model,
                         &outbound_model,
+                        reasoning_effort.clone(),
                         usage,
                         latency_ms,
                         first_token_ms,
@@ -820,6 +823,7 @@ pub(crate) fn create_usage_collector(
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
                 let usage_request_id = usage_request_id.clone();
+                let reasoning_effort = reasoning_effort.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -831,6 +835,7 @@ pub(crate) fn create_usage_collector(
                         &model,
                         &request_model,
                         &outbound_model,
+                        reasoning_effort,
                         TokenUsage::default(),
                         latency_ms,
                         first_token_ms,
@@ -880,6 +885,7 @@ fn spawn_log_usage(
     let latency_ms = ctx.latency_ms();
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
 
     tokio::spawn(async move {
         log_usage_internal(
@@ -891,6 +897,7 @@ fn spawn_log_usage(
             &model,
             &request_model,
             &outbound_model,
+            reasoning_effort,
             usage,
             latency_ms,
             None,
@@ -927,6 +934,7 @@ async fn log_usage_internal(
     model: &str,
     request_model: &str,
     outbound_model: &str,
+    reasoning_effort: Option<String>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -983,13 +991,14 @@ async fn log_usage_internal(
             fast,
             multiplier,
         );
-        logger.log_with_calculation(
+        logger.log_with_calculation_with_effort(
             request_id,
             provider_id,
             multiplier,
             app_type,
             model,
             request_model,
+            reasoning_effort,
             pricing_model,
             usage,
             latency_ms,
@@ -1660,6 +1669,7 @@ mod tests {
                 "resp-model",
                 "resp-model",
                 "resp-model",
+                None,
                 TokenUsage {
                     input_tokens: 1000000,
                     message_id: Some(format!("snapshot-{index}")),
@@ -2362,6 +2372,7 @@ mod tests {
             "resp-model",
             "req-model",
             "req-model",
+            None,
             usage,
             10,
             None,
@@ -2416,6 +2427,7 @@ mod tests {
                 "gemini-4-argon",
                 "gemini-4-argon",
                 "gemini-4-argon",
+                None,
                 usage,
                 10,
                 None,
@@ -2480,6 +2492,7 @@ mod tests {
             "resp-model",
             "req-model",
             "outbound-model",
+            None,
             usage,
             10,
             None,
@@ -2579,6 +2592,7 @@ mod tests {
                 "resp-model",
                 "req-model",
                 "req-model",
+                None,
                 usage,
                 10,
                 None,

@@ -561,6 +561,7 @@ struct ClaudeUsageLog {
     model: String,
     request_model: String,
     outbound_model: String,
+    reasoning_effort: Option<String>,
     app_type: &'static str,
     provider_id: String,
     session_id: String,
@@ -590,6 +591,7 @@ fn prepare_claude_usage_log(
     Some(ClaudeUsageLog {
         model,
         request_model: ctx.request_model.clone(),
+        reasoning_effort: ctx.reasoning_effort.clone(),
         outbound_model: ctx
             .outbound_model
             .clone()
@@ -615,6 +617,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         &log.model,
         &log.request_model,
         &log.outbound_model,
+        log.reasoning_effort.clone(),
         log.usage,
         log.latency_ms,
         None,
@@ -746,6 +749,7 @@ async fn handle_claude_transform(
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let request_model = ctx.request_model.clone();
+            let reasoning_effort = ctx.reasoning_effort.clone();
             // 上游/转换层未回显模型时，优先用映射后的出站模型兜底（路由接管真值），
             // 其次才是客户端请求别名。空字符串视为缺失（转换器对无回显上游会合成 ""）。
             let fallback_model = ctx
@@ -782,6 +786,7 @@ async fn handle_claude_transform(
                         let session_id = session_id.clone();
                         let request_model = request_model.clone();
                         let outbound_model = fallback_model.clone();
+                        let reasoning_effort_for_log = reasoning_effort.clone();
 
                         tokio::spawn(async move {
                             log_usage(
@@ -793,6 +798,7 @@ async fn handle_claude_transform(
                                 &model,
                                 &request_model,
                                 &outbound_model,
+                                reasoning_effort_for_log,
                                 usage,
                                 latency_ms,
                                 first_token_ms,
@@ -1833,6 +1839,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                     .or_else(|| ctx.outbound_model.clone())
                     .unwrap_or_else(|| ctx.request_model.clone());
                 let request_model = ctx.request_model.clone();
+                let reasoning_effort = ctx.reasoning_effort.clone();
                 let outbound_model = ctx
                     .outbound_model
                     .clone()
@@ -1856,6 +1863,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             &model,
                             &request_model,
                             &outbound_model,
+                            reasoning_effort.clone(),
                             usage,
                             latency_ms,
                             None,
@@ -1936,6 +1944,7 @@ async fn handle_codex_chat_to_responses_transform(
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let request_model = ctx.request_model.clone();
+            let reasoning_effort = ctx.reasoning_effort.clone();
             // 接管/模型覆写场景的归因兜底：出站真值优先于客户端请求别名
             let fallback_model = ctx
                 .outbound_model
@@ -1972,6 +1981,7 @@ async fn handle_codex_chat_to_responses_transform(
                     let provider_id = provider_id.clone();
                     let request_model = request_model.clone();
                     let outbound_model = fallback_model.clone();
+                    let reasoning_effort_for_log = reasoning_effort.clone();
                     let session_id = session_id.clone();
 
                     tokio::spawn(async move {
@@ -1984,6 +1994,7 @@ async fn handle_codex_chat_to_responses_transform(
                             &model,
                             &request_model,
                             &outbound_model,
+                            reasoning_effort_for_log,
                             usage,
                             latency_ms,
                             first_token_ms,
@@ -2087,6 +2098,7 @@ async fn handle_codex_chat_to_responses_transform(
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let outbound_model = ctx
             .outbound_model
             .clone()
@@ -2108,6 +2120,7 @@ async fn handle_codex_chat_to_responses_transform(
                     &model,
                     &request_model,
                     &outbound_model,
+                    reasoning_effort.clone(),
                     usage,
                     latency_ms,
                     None,
@@ -2289,6 +2302,7 @@ async fn handle_codex_anthropic_to_responses_transform(
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let outbound_model = ctx
             .outbound_model
             .clone()
@@ -2310,6 +2324,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     &model,
                     &request_model,
                     &outbound_model,
+                    reasoning_effort.clone(),
                     usage,
                     latency_ms,
                     None,
@@ -2361,6 +2376,7 @@ fn build_codex_anthropic_sse_response(
         let provider_id = ctx.provider.id.clone();
         let multiplier = crate::provider::billing_multiplier(&ctx.provider);
         let request_model = ctx.request_model.clone();
+        let reasoning_effort = ctx.reasoning_effort.clone();
         let fallback_model = ctx
             .outbound_model
             .clone()
@@ -2389,6 +2405,7 @@ fn build_codex_anthropic_sse_response(
                 let provider_id = provider_id.clone();
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
+                let reasoning_effort_for_log = reasoning_effort.clone();
                 let session_id = session_id.clone();
 
                 tokio::spawn(async move {
@@ -2401,6 +2418,7 @@ fn build_codex_anthropic_sse_response(
                         &model,
                         &request_model,
                         &outbound_model,
+                        reasoning_effort_for_log,
                         usage,
                         latency_ms,
                         first_token_ms,
@@ -3805,6 +3823,7 @@ async fn log_forward_error(
         .clone()
         .unwrap_or_else(|| request_model.clone());
     let session_id = ctx.session_id.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     let latency_ms = ctx.latency_ms();
     let write = tokio::task::spawn_blocking(move || {
         UsageLogger::new(&db).log_error_with_context(
@@ -3813,6 +3832,7 @@ async fn log_forward_error(
             app_type,
             model,
             request_model,
+            reasoning_effort,
             status_code,
             error_message,
             latency_ms,
@@ -3844,6 +3864,7 @@ async fn log_usage(
     model: &str,
     request_model: &str,
     outbound_model: &str,
+    reasoning_effort: Option<String>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -3883,13 +3904,14 @@ async fn log_usage(
             fast,
             multiplier,
         );
-        logger.log_with_calculation(
+        logger.log_with_calculation_with_effort(
             request_id,
             provider_id,
             multiplier,
             app_type,
             model,
             request_model,
+            reasoning_effort,
             pricing_model,
             usage,
             latency_ms,

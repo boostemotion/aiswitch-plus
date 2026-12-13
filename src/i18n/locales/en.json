@@ -3056,7 +3056,8 @@
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev",
       "managePricing": "Manage pricing…"
-    }
+    },
+    "reasoningEffort": "Reasoning effort"
   },
   "usageScript": {
     "title": "Configure Usage Query",

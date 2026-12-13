@@ -713,6 +713,53 @@ describe("RequestLogTable optional columns", () => {
     expect(formatHitPercent(0.5)).toBe("50.0%");
     expect(formatHitPercent(0)).toBe("0.0%");
   });
+
+  it("shows reasoning effort immediately after the model name", () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            requestId: "effort-row",
+            providerId: "p1",
+            providerName: "DeepSeek",
+            appType: "codex",
+            model: "deepseek-v4-pro",
+            reasoningEffort: "high",
+            costMultiplier: "1",
+            inputTokens: 100,
+            freshInputTokens: 100,
+            outputTokens: 20,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
+            inputCostUsd: "0",
+            outputCostUsd: "0",
+            cacheReadCostUsd: "0",
+            cacheCreationCostUsd: "0",
+            totalCostUsd: "0",
+            isStreaming: false,
+            latencyMs: 100,
+            statusCode: 200,
+            createdAt: 1_759_212_000,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+
+    render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        appType="all"
+        refreshIntervalMs={0}
+      />,
+    );
+
+    expect(screen.getByText("deepseek-v4-pro")).toBeInTheDocument();
+    expect(screen.getByText("high")).toBeInTheDocument();
+  });
 });
 
 describe("formatLogTime", () => {

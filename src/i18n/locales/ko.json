@@ -3056,7 +3056,8 @@
       "short": "DeepSeek 계정",
       "label": "{{app}} · DeepSeek 계정(OAuth)",
       "hint": "DeepSeek 계정으로 로그인하여 보낸 요청의 사용량을 세션 로그에서 읽습니다. Web과 Desktop이 로그인 정보를 공유하므로 사용량을 합산합니다"
-    }
+    },
+    "reasoningEffort": "추론 수준"
   },
   "usageScript": {
     "title": "사용량 조회 설정",

@@ -3056,7 +3056,8 @@
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev synchronisieren",
       "managePricing": "Preise verwalten …"
-    }
+    },
+    "reasoningEffort": "Denkaufwand"
   },
   "usageScript": {
     "title": "Nutzungsabfrage konfigurieren",

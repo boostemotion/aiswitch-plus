@@ -156,6 +156,14 @@ function useDetailSections(request: RequestLog) {
       mono: true,
     });
   }
+  if (request.reasoningEffort) {
+    basic.push({
+      key: "reasoningEffort",
+      label: t("usage.reasoningEffort"),
+      value: request.reasoningEffort.replace("budget:", "budget "),
+      mono: true,
+    });
+  }
   if (request.requestModel && request.requestModel !== request.model) {
     basic.push({
       key: "requestModel",

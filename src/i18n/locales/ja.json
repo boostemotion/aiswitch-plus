@@ -3056,7 +3056,8 @@
       "title": "使用量の設定",
       "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev から同期することもできます",
       "managePricing": "料金を管理…"
-    }
+    },
+    "reasoningEffort": "思考レベル"
   },
   "usageScript": {
     "title": "利用状況を設定",

@@ -53,6 +53,8 @@ pub struct RequestContext {
     pub(crate) route_revision: u64,
     /// 请求中的模型名称
     pub request_model: String,
+    /// 客户端请求里的思考档位、budget 或开关状态，写入请求日志供审计。
+    pub reasoning_effort: Option<String>,
     /// 实际发往上游的模型名（路由接管/模型映射后的真值，forward 成功后回填）。
     ///
     /// usage 归因的兜底顺序：上游响应回显 → outbound_model → request_model。
@@ -242,6 +244,7 @@ impl RequestContext {
             }
         };
 
+        let reasoning_effort = extract_reasoning_effort(body, &request_model);
         Ok(Self {
             start_time,
             app_config,
@@ -250,6 +253,7 @@ impl RequestContext {
             current_provider_id,
             route_revision,
             request_model,
+            reasoning_effort,
             outbound_model: None,
             requested_fast: app_type_str == "codex"
                 && super::usage::codex_pricing::fast_tier(body).unwrap_or(false),
@@ -394,9 +398,90 @@ pub(crate) fn extract_gemini_model_from_path(endpoint: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+fn compact_reasoning_value(value: &str) -> Option<String> {
+    let compact = value.trim().to_ascii_lowercase();
+    (!compact.is_empty() && compact.len() <= 48).then_some(compact)
+}
+
+/// 提取客户端明确选择的思考程度。不同协议字段不同；budget 保留为
+/// `budget:<tokens>`，便于在请求日志里区分枚举档位和 token 预算。
+pub(crate) fn extract_reasoning_effort(
+    body: &serde_json::Value,
+    request_model: &str,
+) -> Option<String> {
+    for pointer in [
+        "/reasoning/effort",
+        "/reasoning_effort",
+        "/output_config/effort",
+        "/thinkingConfig/thinkingLevel",
+        "/generationConfig/thinkingConfig/thinkingLevel",
+        "/generation_config/thinking_config/thinking_level",
+        "/extra_body/reasoning_effort",
+    ] {
+        if let Some(value) = body.pointer(pointer).and_then(|value| value.as_str()) {
+            if let Some(value) = compact_reasoning_value(value) {
+                return Some(value);
+            }
+        }
+    }
+
+    for pointer in [
+        "/thinking/budget_tokens",
+        "/thinkingConfig/thinkingBudget",
+        "/generationConfig/thinkingConfig/thinkingBudget",
+        "/generation_config/thinking_config/thinking_budget",
+    ] {
+        if let Some(value) = body.pointer(pointer).and_then(|value| value.as_i64()) {
+            return Some(if value <= 0 {
+                "off".to_string()
+            } else {
+                format!("budget:{value}")
+            });
+        }
+    }
+
+    if body
+        .pointer("/thinking/type")
+        .and_then(|value| value.as_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("disabled"))
+        || body
+            .pointer("/thinking/disabled")
+            .and_then(|value| value.as_bool())
+            == Some(true)
+    {
+        return Some("off".to_string());
+    }
+    if body
+        .pointer("/thinking/type")
+        .and_then(|value| value.as_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("adaptive"))
+    {
+        return Some("adaptive".to_string());
+    }
+
+    request_model
+        .rsplit_once("@effort-")
+        .and_then(|(_, value)| compact_reasoning_value(value))
+        .or_else(|| {
+            [
+                "-tiered-minimal",
+                "-tiered-low",
+                "-tiered-medium",
+                "-tiered-high",
+                "-tiered-xhigh",
+            ]
+            .iter()
+            .find_map(|suffix| {
+                request_model
+                    .strip_suffix(suffix)
+                    .map(|_| suffix[8..].to_string())
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::extract_gemini_model_from_path;
+    use super::{extract_gemini_model_from_path, extract_reasoning_effort};
 
     #[test]
     fn extract_model_from_gemini_paths() {
@@ -456,5 +541,52 @@ mod tests {
     fn extract_model_trailing_models_segment() {
         // `/v1beta/models` (list endpoint) has no following segment → None.
         assert_eq!(extract_gemini_model_from_path("/v1beta/models"), None);
+    }
+    #[test]
+    fn extracts_reasoning_effort_from_all_supported_request_shapes() {
+        for (body, model, expected) in [
+            (
+                serde_json::json!({"reasoning":{"effort":"high"}}),
+                "gpt-6",
+                "high",
+            ),
+            (
+                serde_json::json!({"reasoning_effort":"low"}),
+                "gpt-6",
+                "low",
+            ),
+            (
+                serde_json::json!({"output_config":{"effort":"max"}}),
+                "claude-opus",
+                "max",
+            ),
+            (
+                serde_json::json!({"thinking":{"budget_tokens":8192}}),
+                "claude-opus",
+                "budget:8192",
+            ),
+            (
+                serde_json::json!({"thinking":{"type":"disabled"}}),
+                "claude-opus",
+                "off",
+            ),
+            (
+                serde_json::json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"MEDIUM"}}}),
+                "gemini",
+                "medium",
+            ),
+            (serde_json::json!({}), "gemini-4@effort-xhigh", "xhigh"),
+            (serde_json::json!({}), "gemini-4-tiered-low", "low"),
+        ] {
+            assert_eq!(
+                extract_reasoning_effort(&body, model).as_deref(),
+                Some(expected),
+                "{body}"
+            );
+        }
+        assert_eq!(
+            extract_reasoning_effort(&serde_json::json!({}), "gpt-6"),
+            None
+        );
     }
 }

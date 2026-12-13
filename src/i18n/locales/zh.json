@@ -3056,7 +3056,8 @@
       "title": "用量设置",
       "pricingSummary": "按模型设置每百万 Tokens 的价格，可从 models.dev 同步",
       "managePricing": "管理定价…"
-    }
+    },
+    "reasoningEffort": "思考程度"
   },
   "usageScript": {
     "title": "配置用量查询",

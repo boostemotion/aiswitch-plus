@@ -412,6 +412,7 @@ export function RequestLogTable({
       log.requestModel && log.requestModel !== log.model
         ? `${log.requestModel} → ${log.model}`
         : log.model;
+    const reasoningEffort = log.reasoningEffort?.replace("budget:", "budget ");
     const hasCache = log.cacheReadTokens > 0;
     // Gemini 和 Grok Build 不单报缓存写入，它们的 0 是「不知道」，不是「没写」
     const cacheWriteUnknown = omitsCacheWrites(log.appType);
@@ -475,7 +476,17 @@ export function RequestLogTable({
       ),
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
-          <span title={modelTitle}>{log.model}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span title={modelTitle}>{log.model}</span>
+            {log.reasoningEffort ? (
+              <span
+                className="inline-flex h-5 items-center rounded-full bg-subtle px-1.5 text-badge font-medium text-fg-2"
+                title={`${t("usage.reasoningEffort")}: ${reasoningEffort}`}
+              >
+                {reasoningEffort}
+              </span>
+            ) : null}
+          </span>
         </td>
       ),
       freshInput: (
