@@ -33,7 +33,7 @@ interface UpdateContextValue {
   dismissUpdate: () => void;
 
   // 操作方法
-  checkUpdate: () => Promise<UpdateCheckOutcome>;
+  checkUpdate: () => Promise<UpdateCheckOutcome | false>;
   resetDismiss: () => void;
   upstreamUpdate: UpstreamUpdate | null;
   upstreamChecking: boolean;

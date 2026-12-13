@@ -24,6 +24,7 @@ import {
 } from "./appsPageTestHelpers";
 
 const mocks = vi.hoisted(() => ({
+  platform: { mac: false, windows: false },
   getToolVersions: vi.fn(),
   pickDirectory: vi.fn(),
   getConfigStatus: vi.fn(async (_app?: string) => ({
@@ -77,6 +78,14 @@ vi.mock("@/hooks/useSettings", () => ({
     autoSaveSettings: mocks.autoSaveSettings,
   }),
 }));
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/platform")>();
+  return {
+    ...actual,
+    isMac: () => mocks.platform.mac,
+    isWindows: () => mocks.platform.windows,
+  };
+});
 vi.mock("@dnd-kit/core", async () => {
   const actual =
     await vi.importActual<typeof import("@dnd-kit/core")>("@dnd-kit/core");
@@ -107,6 +116,8 @@ function rowApps(region: string) {
 registerScrollIntoViewStub();
 
 beforeEach(() => {
+  mocks.platform.mac = false;
+  mocks.platform.windows = true;
   resetAppsPageMocks(mocks, state);
   mocks.pickDirectory.mockReset().mockResolvedValue("D:\\AI");
 });
