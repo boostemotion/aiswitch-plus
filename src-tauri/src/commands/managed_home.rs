@@ -624,10 +624,16 @@ mod tests {
         let target = root.path().join("actual-data");
         fs::create_dir(&target).unwrap();
         junction::create(&target, &source).unwrap();
-        assert_eq!(
-            detect_current_dirs(&[source]).unwrap(),
-            vec![target.display().to_string()]
-        );
+        let expected = fs::canonicalize(&target).unwrap();
+        let expected = expected.display().to_string();
+        let expected = if let Some(rest) = expected.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = expected.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            expected
+        };
+        assert_eq!(detect_current_dirs(&[source]).unwrap(), vec![expected]);
     }
 
     struct IsolatedHome {
@@ -808,6 +814,16 @@ mod tests {
     fn additional_tools_keep_data_and_junctions_across_migration_and_relocation() {
         let _home = IsolatedHome::new();
         let home = crate::config::get_home_dir();
+        let display = |path: &std::path::Path| {
+            let text = fs::canonicalize(path)
+                .unwrap_or_else(|_| path.to_path_buf())
+                .display()
+                .to_string();
+            text.strip_prefix(r"\\?\UNC\")
+                .map(|rest| format!(r"\\{rest}"))
+                .or_else(|| text.strip_prefix(r"\\?\").map(str::to_owned))
+                .unwrap_or(text)
+        };
         for (tool, relative) in [
             (AdditionalHomeTool::Pi, ".pi/agent"),
             (AdditionalHomeTool::Omp, ".omp/agent"),
@@ -825,7 +841,7 @@ mod tests {
             assert!(!get_additional_home_status(tool).unwrap().managed);
             assert_eq!(
                 get_additional_home_status(tool).unwrap().current_dirs,
-                vec![source.display().to_string()]
+                vec![display(&source)]
             );
             assert!(prepare_additional_home(tool, target.display().to_string(), false).is_err());
             assert!(!junction::exists(&source).unwrap_or(false));
@@ -838,7 +854,7 @@ mod tests {
             assert!(get_additional_home_status(tool).unwrap().managed);
             assert_eq!(
                 get_additional_home_status(tool).unwrap().current_dirs,
-                vec![target.display().to_string()]
+                vec![display(&target)]
             );
             fs::write(source.join("sessions/new"), "written through original path").unwrap();
             crate::settings::reload_settings().unwrap();
@@ -861,7 +877,7 @@ mod tests {
             assert!(get_additional_home_status(tool).unwrap().managed);
             assert_eq!(
                 get_additional_home_status(tool).unwrap().current_dirs,
-                vec![next.display().to_string()]
+                vec![display(&next)]
             );
         }
     }
