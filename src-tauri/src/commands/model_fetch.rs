@@ -13,6 +13,13 @@ pub struct OpenCodeModelRef {
     pub model_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCodeHistoryModelMetadata {
+    pub model_id: String,
+    pub reasoning_efforts: Vec<String>,
+}
+
 /// Read the current runtime's model list. No shell and no credential values in errors.
 ///
 /// Without a key this asks the signed-in agy. With a key it runs agy in API-key mode from a
@@ -152,6 +159,38 @@ pub async fn get_opencode_models() -> Result<Vec<OpenCodeModelRef>, String> {
     })
     .await
     .map_err(|e| format!("OpenCode model discovery task failed: {e}"))?
+}
+
+/// Thinking variants already used by one OpenCode provider.
+///
+/// Reading the local database fills gaps in relay model catalogs. Only model IDs
+/// and variant names are returned; message content and credentials stay in the
+/// database.
+#[tauri::command]
+pub async fn get_opencode_history_model_metadata(
+    provider_id: String,
+) -> Result<Vec<OpenCodeHistoryModelMetadata>, String> {
+    let provider_id = provider_id.trim().to_string();
+    if provider_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        crate::services::session_usage_opencode::used_reasoning_efforts_by_model(&provider_id)
+            .map(|found| {
+                found
+                    .into_iter()
+                    .map(
+                        |(model_id, reasoning_efforts)| OpenCodeHistoryModelMetadata {
+                            model_id,
+                            reasoning_efforts,
+                        },
+                    )
+                    .collect()
+            })
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("OpenCode history metadata task failed: {error}"))?
 }
 
 fn parse_opencode_models(output: &str) -> Vec<OpenCodeModelRef> {

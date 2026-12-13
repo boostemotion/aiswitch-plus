@@ -135,7 +135,7 @@ describe("native OpenCode provider form", () => {
     },
   );
 
-  it("edits native JSON without applying the V1 structured editor", async () => {
+  it("keeps native JSON and exposes structured model fields", async () => {
     const config = {
       package: "aisdk:@ai-sdk/anthropic",
       settings: { baseURL: "https://native.example", apiKey: "test" },
@@ -146,7 +146,8 @@ describe("native OpenCode provider form", () => {
       },
     };
     const { container, client, onSubmit } = renderNativeForm(config, false);
-    expect(container.querySelector("#opencode-npm")).toBeNull();
+    expect(container.querySelector("#opencode-npm")).toBeInTheDocument();
+    expect(screen.getByText("opencode.nativeConfigHint")).toBeInTheDocument();
     const edited = {
       ...config,
       settings: { ...config.settings, baseURL: "https://edited.example" },

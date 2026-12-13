@@ -2505,6 +2505,7 @@
   "opencode": {
     "npmPackage": "API 형식",
     "nativeConfigHint": "아래에서 OpenCode V2 네이티브 설정을 JSON으로 편집하세요. 저장 시 공급자 및 모델 필드가 유지됩니다.",
+    "reasoningEffortsHint": "선택한 수준은 capabilities.reasoning.effort에 저장되며 모델을 선택하면 자동으로 감지됩니다.",
     "selectPackage": "API 형식 선택",
     "builtinDefaults": "OpenCode 내장 공급자 기본값 사용",
     "customProviderRequired": "새 공급자 ID에는 npm 패키지와 하나 이상의 모델이 필요합니다. 라이브 설정의 기존 ID만 기본값을 상속할 수 있습니다.",

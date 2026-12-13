@@ -25,6 +25,12 @@ import {
   PI_THINKING_LEVELS,
   type PiThinkingLevelMap,
 } from "@/config/piThinkingProfiles";
+import {
+  openCodeReasoningCapability,
+  openCodeReasoningEfforts,
+  withModelReasoning,
+  withOpenCodeReasoningEfforts,
+} from "./helpers/opencodeFormUtils";
 
 /** 补全前后是否不同：没补上任何字段时不提示用户。 */
 export const metadataFilledAnything = (before: unknown, after: unknown) =>
@@ -171,7 +177,7 @@ export function fillOpenCodeModel(
   model: OpenCodeModel,
   metadata: KnownModelMetadata,
 ): OpenCodeModel {
-  const next = { ...model };
+  let next = { ...model };
   const limit = { ...(model.limit ?? {}) };
   if (isBlank(limit.context) && metadata.contextWindow) {
     limit.context = metadata.contextWindow;
@@ -186,10 +192,23 @@ export function fillOpenCodeModel(
       output: metadata.outputModalities ?? ["text"],
     };
   }
-  // OpenCode 只给 reasoning 为真的模型生成思考档位（ctrl+t）。只补 true：
-  // 写 false 会盖住 models.dev 同名条目，用户明确写的 false 也不动。
-  if (model.reasoning === undefined && metadata.reasoning === true) {
-    next.reasoning = true;
+  // OpenCode V2 declares thinking support and its levels together under
+  // capabilities.reasoning. Preserve an explicit user "off" value, otherwise
+  // fill the provider/models.dev levels without requiring raw JSON editing.
+  const capability = openCodeReasoningCapability(next);
+  const explicitlyDisabled =
+    model.reasoning === false || capability?.supported === false;
+  if (
+    !explicitlyDisabled &&
+    (metadata.reasoning === true || metadata.reasoningEfforts?.length)
+  ) {
+    next = withModelReasoning(next, true, "opencode");
+    if (
+      metadata.reasoningEfforts?.length &&
+      openCodeReasoningEfforts(next).length === 0
+    ) {
+      next = withOpenCodeReasoningEfforts(next, metadata.reasoningEfforts);
+    }
   }
   return next;
 }

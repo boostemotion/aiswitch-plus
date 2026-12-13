@@ -42,12 +42,14 @@ export interface KnownModelMetadata {
 }
 
 /**
- * 参数来自哪里：供应商模型列表、同地址预设、models.dev 或 OpenRouter。
+ * 参数来自哪里：供应商模型列表、同地址预设或 Pi、models.dev、OpenRouter。
  * 补全提示里告诉用户。
  */
 export type ModelMetadataSource =
   | "provider"
   | "preset"
+  | "pi"
+  | "opencode-history"
   | "builtin"
   | "models-dev"
   | "openrouter";
@@ -419,8 +421,26 @@ function mergeMissing(
   return merged;
 }
 
-function fieldCount(metadata: KnownModelMetadata): number {
-  return Object.values(metadata).filter((value) => value !== undefined).length;
+function mergeOpenCodeHistory(
+  primary: KnownModelMetadata,
+  history: KnownModelMetadata,
+): KnownModelMetadata {
+  const merged = mergeMissing(primary, history);
+  if (primary.reasoningEfforts?.length && history.reasoningEfforts?.length) {
+    const order = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    merged.reasoningEfforts = [
+      ...new Set([...primary.reasoningEfforts, ...history.reasoningEfforts]),
+    ].sort(
+      (left, right) =>
+        (order.indexOf(left.toLowerCase()) < 0
+          ? order.length
+          : order.indexOf(left.toLowerCase())) -
+        (order.indexOf(right.toLowerCase()) < 0
+          ? order.length
+          : order.indexOf(right.toLowerCase())),
+    );
+  }
+  return merged;
 }
 
 /**
@@ -467,13 +487,14 @@ function metadataFromOpenRouter(model: OpenRouterModel): KnownModelMetadata {
 /**
  * 查一个模型的已知参数。逐字段按优先级取值：
  * 1. 供应商 `/models` 直接返回的模型参数（同一地址最可靠的实时值）；
- * 2. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
+ * 2. 同地址预设或本机 Pi 里已经核实过的那一行（同一个模型各家部署的窗口差很多，
  *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
  * 3. models.dev 里按地址认出的同一家供应商；
  * 4. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
  *    中转站绝大多数与原厂一致）；认出了供应商也照样用它补供应商条目里没写的字段；
  * 5. 本地精确模型目录；
- * 6. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
+ * 6. OpenCode 本地历史里已经实际使用过的思考档位；
+ * 7. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -485,6 +506,10 @@ export function resolveModelMetadata(
     openRouterModels?: OpenRouterModelsResponse;
     /** 供应商的 `/models` 响应中直接报告的参数。 */
     reportedMetadata?: KnownModelMetadata;
+    /** 同一地址、同一模型在本机 Pi 配置里已经核对过的参数。 */
+    fallbackMetadata?: KnownModelMetadata;
+    /** OpenCode 已经实际使用过的思考档位。 */
+    historyMetadata?: KnownModelMetadata;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -493,9 +518,12 @@ export function resolveModelMetadata(
   let metadata: KnownModelMetadata = {};
   const sources: ModelMetadataSource[] = [];
   const add = (source: ModelMetadataSource, found: KnownModelMetadata) => {
-    const before = fieldCount(metadata);
-    metadata = mergeMissing(metadata, found);
-    if (fieldCount(metadata) > before && !sources.includes(source)) {
+    const before = JSON.stringify(metadata);
+    metadata =
+      source === "opencode-history"
+        ? mergeOpenCodeHistory(metadata, found)
+        : mergeMissing(metadata, found);
+    if (JSON.stringify(metadata) !== before && !sources.includes(source)) {
       sources.push(source);
     }
   };
@@ -516,6 +544,10 @@ export function resolveModelMetadata(
     }
   }
 
+  if (options.fallbackMetadata) {
+    add("pi", options.fallbackMetadata);
+  }
+
   if (options.modelsDev) {
     const index = indexModelsDev(options.modelsDev);
     const providerModel = findByProvider(index, options.baseUrl, id);
@@ -531,6 +563,10 @@ export function resolveModelMetadata(
   const builtinModel = findBuiltinModel(id);
   if (builtinModel) {
     add("builtin", builtinModel);
+  }
+
+  if (options.historyMetadata) {
+    add("opencode-history", options.historyMetadata);
   }
 
   if (options.openRouterModels) {

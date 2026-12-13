@@ -2418,6 +2418,7 @@
   "opencode": {
     "npmPackage": "API Biçimi",
     "nativeConfigHint": "Yerel OpenCode V2 yapılandırmasını aşağıdaki JSON olarak düzenleyin. Kaydederken sağlayıcı ve model alanları korunur.",
+    "reasoningEffortsHint": "Seçilen düzeyler capabilities.reasoning.effort alanına yazılır ve model seçildiğinde otomatik algılanır.",
     "selectPackage": "API biçimini seçin",
     "builtinDefaults": "OpenCode yerleşik sağlayıcı varsayılanlarını kullanın",
     "customProviderRequired": "Yeni bir sağlayıcı kimliği, bir npm paketi ve en az bir model gerektirir. Yalnızca canlı yapılandırmadaki mevcut bir kimlik varsayılanları devralabilir.",

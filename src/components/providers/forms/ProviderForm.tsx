@@ -194,6 +194,7 @@ import {
   OPENCLAW_DEFAULT_CONFIG,
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
+  isStructuredNativeOpencodeConfig,
 } from "./helpers/opencodeFormUtils";
 import { normalizeProviderKey } from "./helpers/providerKey";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
@@ -1335,6 +1336,9 @@ function ProviderFormFull({
       form.watch("settingsConfig"),
       initialData?.meta?.opencodeConfigFormat,
     );
+  const isStructuredNativeOpencode =
+    appId === "opencode" &&
+    isStructuredNativeOpencodeConfig(form.watch("settingsConfig"));
   const isExistingNativeOpencodeKey =
     isNativeOpencode && providerId === opencodeForm.opencodeProviderKey;
   // Keep existing IDs, including legacy V1 deep-link IDs, without renaming live references.
@@ -3366,30 +3370,35 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "opencode" && !isAnyOmoCategory && !isNativeOpencode && (
-            <OpenCodeFormFields
-              allowBuiltinDefaults={canKeepExistingOpencodeOverride}
-              npm={opencodeForm.opencodeNpm}
-              onNpmChange={opencodeForm.handleOpencodeNpmChange}
-              apiKey={opencodeForm.opencodeApiKey}
-              onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
-              category={category}
-              shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
-              websiteUrl={opencodeWebsiteUrl}
-              isPartner={isOpencodePartner}
-              partnerPromotionKey={opencodePartnerPromotionKey}
-              baseUrl={opencodeForm.opencodeBaseUrl}
-              onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
-              headers={opencodeForm.opencodeHeaders}
-              onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
-              models={opencodeForm.opencodeModels}
-              onModelsChange={opencodeForm.handleOpencodeModelsChange}
-              extraOptions={opencodeForm.opencodeExtraOptions}
-              onExtraOptionsChange={
-                opencodeForm.handleOpencodeExtraOptionsChange
-              }
-            />
-          )}
+          {appId === "opencode" &&
+            !isAnyOmoCategory &&
+            (!isNativeOpencode || isStructuredNativeOpencode) && (
+              <OpenCodeFormFields
+                providerId={opencodeForm.opencodeProviderKey}
+                allowBuiltinDefaults={
+                  canKeepExistingOpencodeOverride || isStructuredNativeOpencode
+                }
+                npm={opencodeForm.opencodeNpm}
+                onNpmChange={opencodeForm.handleOpencodeNpmChange}
+                apiKey={opencodeForm.opencodeApiKey}
+                onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
+                category={category}
+                shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
+                websiteUrl={opencodeWebsiteUrl}
+                isPartner={isOpencodePartner}
+                partnerPromotionKey={opencodePartnerPromotionKey}
+                baseUrl={opencodeForm.opencodeBaseUrl}
+                onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
+                headers={opencodeForm.opencodeHeaders}
+                onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
+                models={opencodeForm.opencodeModels}
+                onModelsChange={opencodeForm.handleOpencodeModelsChange}
+                extraOptions={opencodeForm.opencodeExtraOptions}
+                onExtraOptionsChange={
+                  opencodeForm.handleOpencodeExtraOptionsChange
+                }
+              />
+            )}
 
           {appId === "opencode" &&
             (category === "omo" || category === "omo-slim") && (

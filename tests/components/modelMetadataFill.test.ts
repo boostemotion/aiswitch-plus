@@ -156,7 +156,12 @@ describe("fillOpenCodeModel", () => {
     expect(fillOpenCodeModel({ name: "m" }, metadata)).toEqual({
       name: "m",
       limit: { context: 262144, output: 32768 },
-      reasoning: true,
+      capabilities: {
+        reasoning: {
+          supported: true,
+          effort: ["max", "low", "turbo", "high"],
+        },
+      },
       modalities: { input: ["text", "image", "video"], output: ["text"] },
     });
   });
@@ -184,7 +189,12 @@ describe("fillOpenCodeModel", () => {
       name: "m",
       limit: { context: 1000, output: 32768 },
       modalities: { input: ["text"] },
-      reasoning: true,
+      capabilities: {
+        reasoning: {
+          supported: true,
+          effort: ["max", "low", "turbo", "high"],
+        },
+      },
     });
   });
 

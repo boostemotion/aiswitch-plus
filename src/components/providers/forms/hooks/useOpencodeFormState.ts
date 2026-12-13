@@ -4,9 +4,11 @@ import {
   OPENCODE_DEFAULT_NPM,
   OPENCODE_DEFAULT_CONFIG,
   OPENCODE_HEADER_DRAFT_PREFIX,
+  hasOpenCodeReasoningCapabilities,
   mergeOpencodeExtraOptionRows,
   parseOpencodeConfig,
   toOpencodeExtraOptions,
+  upgradeOpencodeFragmentToNative,
 } from "../helpers/opencodeFormUtils";
 
 interface UseOpencodeFormStateParams {
@@ -17,6 +19,16 @@ interface UseOpencodeFormStateParams {
   providerId?: string;
   onSettingsConfigChange: (config: string) => void;
   getSettingsConfig: () => string;
+}
+
+function isNativeFragment(config: Record<string, any>): boolean {
+  return "package" in config || "settings" in config;
+}
+
+function settingsTarget(config: Record<string, any>): Record<string, any> {
+  const key = isNativeFragment(config) ? "settings" : "options";
+  if (!config[key] || typeof config[key] !== "object") config[key] = {};
+  return config[key];
 }
 
 export interface OpencodeFormState {
@@ -113,7 +125,8 @@ export function useOpencodeFormState({
     (npm: string) => {
       setOpencodeNpm(npm);
       updateOpencodeSettings((config) => {
-        config.npm = npm;
+        if (isNativeFragment(config)) config.package = npm;
+        else config.npm = npm;
       });
     },
     [updateOpencodeSettings],
@@ -123,8 +136,7 @@ export function useOpencodeFormState({
     (apiKey: string) => {
       setOpencodeApiKey(apiKey);
       updateOpencodeSettings((config) => {
-        if (!config.options) config.options = {};
-        config.options.apiKey = apiKey;
+        settingsTarget(config).apiKey = apiKey;
       });
     },
     [updateOpencodeSettings],
@@ -134,8 +146,7 @@ export function useOpencodeFormState({
     (baseUrl: string) => {
       setOpencodeBaseUrl(baseUrl);
       updateOpencodeSettings((config) => {
-        if (!config.options) config.options = {};
-        config.options.baseURL = baseUrl.trim().replace(/\/+$/, "");
+        settingsTarget(config).baseURL = baseUrl.trim().replace(/\/+$/, "");
       });
     },
     [updateOpencodeSettings],
@@ -145,7 +156,9 @@ export function useOpencodeFormState({
     (headers: Record<string, string>) => {
       setOpencodeHeaders(headers);
       updateOpencodeSettings((config) => {
-        if (!config.options) config.options = {};
+        const target = isNativeFragment(config)
+          ? config
+          : settingsTarget(config);
 
         const nextHeaders: Record<string, string> = {};
         for (const [key, value] of Object.entries(headers)) {
@@ -156,9 +169,9 @@ export function useOpencodeFormState({
         }
 
         if (Object.keys(nextHeaders).length > 0) {
-          config.options.headers = nextHeaders;
+          target.headers = nextHeaders;
         } else {
-          delete config.options.headers;
+          delete target.headers;
         }
       });
     },
@@ -169,7 +182,14 @@ export function useOpencodeFormState({
     (models: Record<string, OpenCodeModel>) => {
       setOpencodeModels(models);
       updateOpencodeSettings((config) => {
-        config.models = models;
+        const next = hasOpenCodeReasoningCapabilities(models)
+          ? upgradeOpencodeFragmentToNative(config)
+          : config;
+        next.models = models;
+        if (next !== config) {
+          for (const key of Object.keys(config)) delete config[key];
+          Object.assign(config, next);
+        }
       });
     },
     [updateOpencodeSettings],
@@ -179,8 +199,7 @@ export function useOpencodeFormState({
     (options: Record<string, string>) => {
       setOpencodeExtraOptions(options);
       updateOpencodeSettings((config) => {
-        if (!config.options) config.options = {};
-        mergeOpencodeExtraOptionRows(config.options, options);
+        mergeOpencodeExtraOptionRows(settingsTarget(config), options);
       });
     },
     [updateOpencodeSettings],

@@ -1780,6 +1780,7 @@ pub fn run() {
             commands::delete_pi_prompt_template,
             // Pi native provider and session views
             commands::get_pi_current_state,
+            commands::get_pi_model_metadata,
             commands::set_qoder_default_model,
             commands::get_qoder_auth_status,
             commands::start_qoder_login,
@@ -1804,6 +1805,7 @@ pub fn run() {
             commands::fetch_models_for_config,
             commands::get_agy_models,
             commands::get_opencode_models,
+            commands::get_opencode_history_model_metadata,
             // ours: endpoint speed test + custom endpoint management
             commands::test_api_endpoints,
             commands::get_custom_endpoints,

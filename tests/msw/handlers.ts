@@ -53,6 +53,10 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/fetch_openrouter_models`, () =>
     success(JSON.stringify({ data: [] })),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_pi_model_metadata`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_opencode_history_model_metadata`, () =>
+    success([]),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),

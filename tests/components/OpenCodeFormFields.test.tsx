@@ -9,7 +9,7 @@ import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { useForm } from "react-hook-form";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenCodeFormFields } from "@/components/providers/forms/OpenCodeFormFields";
 import { Form } from "@/components/ui/form";
 import { fetchModelsForConfig } from "@/lib/api/model-fetch";
@@ -18,9 +18,19 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { server } from "../msw/server";
 
+const piModelMetadata = vi.hoisted(() => vi.fn());
+const openCodeHistoryModelMetadata = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/api/pi", () => ({
+  piApi: {
+    getModelMetadata: piModelMetadata,
+  },
+}));
+
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
   fetchModelsForConfig: vi.fn(),
+  getOpenCodeHistoryModelMetadata: openCodeHistoryModelMetadata,
 }));
 
 type OpenCodeFormFieldsProps = ComponentProps<typeof OpenCodeFormFields>;
@@ -80,6 +90,13 @@ const expandFirstModel = () => {
 };
 
 describe("OpenCodeFormFields", () => {
+  beforeEach(() => {
+    piModelMetadata.mockReset();
+    piModelMetadata.mockResolvedValue([]);
+    openCodeHistoryModelMetadata.mockReset();
+    openCodeHistoryModelMetadata.mockResolvedValue([]);
+  });
+
   it("opens the picker after fetching and adds the checked models", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "vendor/model-a", ownedBy: "vendor" },
@@ -126,6 +143,7 @@ describe("OpenCodeFormFields", () => {
             {
               contextWindow: 262144,
               reasoning: true,
+              reasoningEfforts: ["low", "high", "xhigh"],
               inputModalities: ["text", "image"],
             },
           ],
@@ -151,7 +169,66 @@ describe("OpenCodeFormFields", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(toastInfo).not.toHaveBeenCalled();
+    expect(props.onModelsChange).toHaveBeenLastCalledWith({
+      "model-a": expect.objectContaining({
+        capabilities: {
+          reasoning: {
+            supported: true,
+            effort: ["low", "high", "xhigh"],
+          },
+        },
+      }),
+    });
     toastInfo.mockRestore();
+  });
+
+  it("auto-detects thinking levels from Pi and OpenCode history", async () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    piModelMetadata.mockResolvedValue([
+      {
+        id: "relay/pi-only-model",
+        reasoning: true,
+        reasoningEfforts: ["low", "high", "max"],
+      },
+    ]);
+    openCodeHistoryModelMetadata.mockResolvedValue([
+      {
+        modelId: "relay/pi-only-model",
+        reasoningEfforts: ["xhigh"],
+      },
+    ]);
+    const { props } = renderOpenCodeForm({
+      providerId: "command",
+      baseUrl: "https://api.commandcode.ai/provider/v1",
+      models: {
+        "relay/pi-only-model": {
+          name: "Relay Pi Only Model",
+          reasoning: true,
+        },
+      },
+    });
+
+    await waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenCalledWith({
+        "relay/pi-only-model": {
+          name: "Relay Pi Only Model",
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ["low", "high", "xhigh", "max"],
+            },
+          },
+        },
+      }),
+    );
+    expect(piModelMetadata).toHaveBeenCalledWith(
+      "https://api.commandcode.ai/provider/v1",
+    );
+    expect(openCodeHistoryModelMetadata).toHaveBeenCalledWith("command");
   });
 
   it("checks configured models and removes the ones unchecked on apply", async () => {
@@ -885,12 +962,50 @@ describe("OpenCodeFormFields", () => {
       },
     });
 
-    // OpenCode 关掉思考是去掉字段，不写 false 盖住 models.dev
+    // OpenCode V2 stores the switch in capabilities.reasoning.
     fireEvent.click(screen.getByLabelText("pi.form.reasoning"));
     expect(onModelsChange).toHaveBeenLastCalledWith({
       "kimi-k2": {
         name: "Kimi K2",
+        capabilities: { reasoning: { supported: false } },
         modalities: { input: ["text"], output: ["text"] },
+      },
+    });
+  });
+
+  it("edits official OpenCode reasoning efforts with graphical switches", () => {
+    const onModelsChange = vi.fn();
+    renderOpenCodeForm({
+      onModelsChange,
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          capabilities: {
+            reasoning: { supported: true, effort: ["low", "high"] },
+          },
+        },
+      },
+    });
+
+    expandFirstModel();
+    expect(screen.queryByDisplayValue("capabilities")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
+    fireEvent.click(
+      screen.getByRole("button", { name: "pi.form.thinkingLevelsLabel" }),
+    );
+    expect(screen.getByLabelText("pi.form.thinkingLevels.low")).toBeChecked();
+    expect(screen.getByLabelText("pi.form.thinkingLevels.high")).toBeChecked();
+    expect(
+      screen.getByLabelText("pi.form.thinkingLevels.medium"),
+    ).not.toBeChecked();
+
+    fireEvent.click(screen.getByLabelText("pi.form.thinkingLevels.medium"));
+    expect(onModelsChange).toHaveBeenLastCalledWith({
+      "deepseek-v4.1-flash": {
+        name: "DeepSeek V4.1 Flash",
+        capabilities: {
+          reasoning: { supported: true, effort: ["low", "medium", "high"] },
+        },
       },
     });
   });

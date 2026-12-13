@@ -25,7 +25,7 @@ use crate::services::session_usage::{
 };
 use crate::services::usage_stats::{find_model_pricing, should_skip_session_insert, DedupKey};
 use rust_decimal::Decimal;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::time::SystemTime;
 
@@ -40,6 +40,7 @@ struct OpenCodeMessageData {
     cache_write_tokens: u32,
     cost: f64,
     model_id: String,
+    provider_id: Option<String>,
     reasoning_effort: Option<String>,
     timestamp_ms: i64,
     /// 耗时终点优先取 time.streamed（流式结束，不含工具执行），缺失或异常时
@@ -92,6 +93,43 @@ pub(crate) fn sync_opencode_usage(
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
     sync_opencode_usage_from_path_with_cursors(db, &get_opencode_db_path(), cursors)
+}
+
+/// Thinking variants that OpenCode has already used successfully for one
+/// provider. This supplements model catalogs when a relay reports only IDs.
+pub(crate) fn used_reasoning_efforts_by_model(
+    provider_id: &str,
+) -> Result<BTreeMap<String, Vec<String>>, AppError> {
+    used_reasoning_efforts_by_model_from_path(&get_opencode_db_path(), provider_id)
+}
+
+fn used_reasoning_efforts_by_model_from_path(
+    path: &std::path::Path,
+    provider_id: &str,
+) -> Result<BTreeMap<String, Vec<String>>, AppError> {
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| AppError::Database(format!("Unable to open opencode.db: {error}")))?;
+    let schema = detect_schema(&conn)?;
+    let sessions = query_sessions(&conn, schema)?;
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+    for (session_id, _) in sessions {
+        for (_, message) in query_assistant_messages(&conn, schema, &session_id, 0)?.messages {
+            if message.provider_id.as_deref() != Some(provider_id) {
+                continue;
+            }
+            if let Some(effort) = message.reasoning_effort {
+                found.entry(message.model_id).or_default().insert(effort);
+            }
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|(model_id, efforts)| (model_id, efforts.into_iter().collect()))
+        .collect())
 }
 
 #[cfg(test)]
@@ -476,6 +514,18 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         })
         .unwrap_or("unknown")
         .to_string();
+    let provider_id = value
+        .get("providerID")
+        .and_then(|value| value.as_str())
+        .or_else(|| {
+            value
+                .get("model")
+                .and_then(|model| model.get("providerID"))
+                .and_then(|value| value.as_str())
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
 
     let reasoning_effort = [
         "/model/variant",
@@ -523,6 +573,7 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         cache_write_tokens,
         cost,
         model_id,
+        provider_id,
         reasoning_effort,
         timestamp_ms,
         latency_ms,
@@ -1096,6 +1147,7 @@ mod tests {
         assert_eq!(data.cache_write_tokens, 0);
         assert!((data.cost - 0.0023113).abs() < 1e-10);
         assert_eq!(data.model_id, "deepseek-v4-pro");
+        assert_eq!(data.provider_id.as_deref(), Some("deepseek"));
         assert_eq!(data.timestamp_ms, 1779755333700);
         assert_eq!(data.latency_ms, 1779755350639 - 1779755333700);
     }
@@ -1116,7 +1168,64 @@ mod tests {
         });
         let data = parse_message_data(&json).unwrap();
         assert_eq!(data.model_id, "meta/muse-ember-1.1");
+        assert_eq!(data.provider_id.as_deref(), Some("command"));
         assert_eq!(data.reasoning_effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn test_used_reasoning_efforts_reads_only_the_matching_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);
+             CREATE TABLE session_message (
+                 id TEXT PRIMARY KEY,
+                 session_id TEXT,
+                 type TEXT,
+                 time_created INTEGER,
+                 time_updated INTEGER,
+                 data TEXT
+             );",
+        )
+        .unwrap();
+        let command_message = serde_json::json!({
+            "tokens": { "input": 10, "output": 2 },
+            "model": {
+                "id": "deepseek/deepseek-v4.1-flash",
+                "providerID": "command",
+                "variant": "xhigh"
+            },
+            "time": { "created": 1, "completed": 2 }
+        })
+        .to_string();
+        let other_message = serde_json::json!({
+            "tokens": { "input": 10, "output": 2 },
+            "model": {
+                "id": "deepseek/deepseek-v4.1-flash",
+                "providerID": "other",
+                "variant": "max"
+            },
+            "time": { "created": 3, "completed": 4 }
+        })
+        .to_string();
+        conn.execute("INSERT INTO session_v2 VALUES ('s1', 4)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO session_message VALUES
+                 ('m1', 's1', 'assistant', 1, 2, ?1),
+                 ('m2', 's1', 'assistant', 3, 4, ?2);",
+            rusqlite::params![command_message, other_message],
+        )
+        .unwrap();
+        drop(conn);
+
+        let found = used_reasoning_efforts_by_model_from_path(&path, "command").unwrap();
+        assert_eq!(
+            found.get("deepseek/deepseek-v4.1-flash"),
+            Some(&vec!["xhigh".to_string()])
+        );
+        assert!(!found.contains_key("other"));
     }
 
     #[test]
@@ -1159,6 +1268,7 @@ mod tests {
             cache_write_tokens: 0,
             cost: 0.0,
             model_id: "meta/muse-ember-1.1".to_string(),
+            provider_id: None,
             reasoning_effort: None,
             timestamp_ms: 1797142218259,
             latency_ms: 18573,

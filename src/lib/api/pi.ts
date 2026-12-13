@@ -7,6 +7,15 @@ export interface PiCurrentState {
   defaultProviderId: string | null;
 }
 
+export interface PiModelMetadata {
+  id: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  reasoning?: boolean;
+  reasoningEfforts?: string[];
+  inputModalities?: string[];
+}
+
 export type PiSessionDiscovery =
   | {
       status: "available";
@@ -41,5 +50,10 @@ export const piApi = {
 
   async getSessionDiscovery(): Promise<PiSessionDiscovery> {
     return await invoke("get_pi_session_discovery");
+  },
+
+  /** Reuse model capabilities already checked in Pi for the same endpoint. */
+  async getModelMetadata(baseUrl: string): Promise<PiModelMetadata[]> {
+    return await invoke("get_pi_model_metadata", { baseUrl });
   },
 };

@@ -2505,6 +2505,7 @@
   "opencode": {
     "npmPackage": "API-Format",
     "nativeConfigHint": "Bearbeiten Sie die native OpenCode-V2-Konfiguration unten als JSON. Anbieter- und Modellfelder bleiben beim Speichern erhalten.",
+    "reasoningEffortsHint": "Ausgewählte Stufen werden in capabilities.reasoning.effort gespeichert und beim Auswählen eines Modells automatisch erkannt.",
     "selectPackage": "API-Format auswählen",
     "builtinDefaults": "Standardwerte der in OpenCode integrierten Anbieter verwenden",
     "customProviderRequired": "Eine neue Anbieter-ID erfordert ein npm-Paket und mindestens ein Modell. Nur eine bereits in der Live-Konfiguration vorhandene ID darf Standardwerte erben.",

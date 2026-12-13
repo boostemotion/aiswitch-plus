@@ -23,6 +23,24 @@ export interface OpenCodeProviderPreset extends PresetFamilyFields {
 export const opencodeNpmPackages = [
   { value: "@ai-sdk/openai", label: "OpenAI Responses" },
   { value: "@ai-sdk/openai-compatible", label: "OpenAI Compatible" },
+  { value: "aisdk:@ai-sdk/openai", label: "OpenAI Responses (AI SDK)" },
+  {
+    value: "aisdk:@ai-sdk/openai-compatible",
+    label: "OpenAI Compatible (AI SDK)",
+  },
+  { value: "@opencode/ai/providers/openai", label: "OpenAI (OpenCode)" },
+  {
+    value: "@opencode/ai/providers/openai/responses",
+    label: "OpenAI Responses (OpenCode)",
+  },
+  {
+    value: "@opencode/ai/providers/openai-compatible",
+    label: "OpenAI Compatible (OpenCode)",
+  },
+  {
+    value: "@opencode/ai/providers/openai-compatible/responses",
+    label: "OpenAI Compatible Responses (OpenCode)",
+  },
   { value: "@ai-sdk/anthropic", label: "Anthropic" },
   { value: "@ai-sdk/amazon-bedrock", label: "Amazon Bedrock" },
   { value: "@ai-sdk/google", label: "Google (Gemini)" },

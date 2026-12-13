@@ -19,9 +19,11 @@ import { Plus, Trash2, ChevronDown, ChevronRight } from "lucide-react";
 import { ApiKeySection, GptContextWindowHint, ModelDropdown } from "./shared";
 import {
   fetchModelsForConfig,
+  getOpenCodeHistoryModelMetadata,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
+import { piApi } from "@/lib/api/pi";
 import { opencodeNpmPackages } from "@/config/opencodeProviderPresets";
 import { cn } from "@/lib/utils";
 import { isPlainObject } from "@/lib/requestOverrides";
@@ -32,8 +34,10 @@ import {
   modelSupportsImageInput,
   modelSupportsReasoning,
   OPENCODE_EXTRA_OPTION_DRAFT_PREFIX,
+  openCodeReasoningEfforts,
   withModelImageInput,
   withModelReasoning,
+  withOpenCodeReasoningEfforts,
   type OpenCodeModelDialect,
 } from "./helpers/opencodeFormUtils";
 import { StructuredOptionsEditor } from "./StructuredOptionsEditor";
@@ -50,7 +54,10 @@ import {
 import type { ProviderCategory, OpenCodeModel } from "@/types";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
-import type { PresetModelSource } from "@/lib/modelMetadata";
+import type {
+  KnownModelMetadata,
+  PresetModelSource,
+} from "@/lib/modelMetadata";
 import { opencodePresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenCodeModel, metadataFilledAnything } from "./modelMetadataFill";
 
@@ -271,7 +278,97 @@ function ReasoningEffortsField({
   );
 }
 
+/** OpenCode V2 capabilities.reasoning.effort shown as switches. */
+function OpenCodeReasoningEffortsField({
+  modelKey,
+  efforts,
+  onChange,
+}: {
+  modelKey: string;
+  efforts: readonly string[];
+  onChange: (efforts: string[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const visibleLevels = [
+    ...PI_THINKING_LEVELS,
+    ...efforts.filter(
+      (effort) =>
+        effort !== "none" &&
+        !(PI_THINKING_LEVELS as readonly string[]).includes(effort),
+    ),
+  ];
+  const selected = new Set(
+    efforts.map((effort) => (effort === "none" ? "off" : effort)),
+  );
+  const toggle = (level: string, enabled: boolean) => {
+    const value = level === "off" ? "none" : level;
+    const next = new Set(efforts);
+    if (enabled) next.add(value);
+    else next.delete(value);
+    onChange(
+      visibleLevels
+        .map((item) => (item === "off" ? "none" : item))
+        .filter((item) => next.has(item)),
+    );
+  };
+
+  return (
+    <div className="w-full space-y-2 sm:col-span-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => setExpanded((current) => !current)}
+        aria-expanded={expanded}
+        className="-ml-2 h-8 gap-1.5 px-2 text-fg-1"
+      >
+        <span>{t("pi.form.thinkingLevelsLabel")}</span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 transition-transform motion-reduce:transition-none",
+            expanded && "rotate-180",
+          )}
+        />
+      </Button>
+      <p className="m-0 text-caption text-fg-2">
+        {t("opencode.reasoningEffortsHint", {
+          defaultValue:
+            "勾选后写入官方 capabilities.reasoning.effort；选择模型时会自动检测可用档位。",
+        })}
+      </p>
+      {expanded && (
+        <div className="overflow-hidden rounded-lg border border-border/70 bg-surface">
+          {visibleLevels.map((level) => {
+            const id = `opencode-${modelKey}-effort-${level}`;
+            const offered = selected.has(level);
+            return (
+              <div
+                key={level}
+                className="flex h-[42px] items-center gap-3 border-b border-border/40 px-4 text-sm last:border-b-0"
+              >
+                <Label htmlFor={id} className="flex-1 cursor-pointer">
+                  {(PI_THINKING_LEVELS as readonly string[]).includes(level)
+                    ? t(`pi.form.thinkingLevels.${level}`)
+                    : level}
+                </Label>
+                <Switch
+                  id={id}
+                  checked={offered}
+                  onCheckedChange={(checked) => toggle(level, checked)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface OpenCodeFormFieldsProps {
+  /** OpenCode provider key used by the local history database. */
+  providerId?: string;
   allowBuiltinDefaults?: boolean;
   /** 模型字段方言：DeepSeek Harness 多出思考档位和接口兼容性。 */
   modelDialect?: OpenCodeModelDialect;
@@ -309,6 +406,7 @@ interface OpenCodeFormFieldsProps {
 }
 
 export function OpenCodeFormFields({
+  providerId,
   allowBuiltinDefaults = false,
   modelDialect = "opencode",
   presetModelSources = opencodePresetModelSources,
@@ -430,6 +528,12 @@ export function OpenCodeFormFields({
     prefetch: fetchedModels.length > 0,
     fetchedModels,
   });
+  const companionMetadataRef = useRef<Record<string, KnownModelMetadata>>({});
+  const historyMetadataRef = useRef<Record<string, KnownModelMetadata>>({});
+  const companionMetadataGeneration = useRef(0);
+  const fillModelMetadataForRef = useRef<
+    (id: string, silent?: boolean) => void
+  >(() => {});
   const fillModelMetadataFor = (id: string, silent?: boolean) =>
     fillModelMetadata(
       id,
@@ -441,8 +545,65 @@ export function OpenCodeFormFields({
         commitModels({ ...current, [id]: filled });
         return true;
       },
-      { silent },
+      {
+        silent,
+        fallbackMetadata:
+          modelDialect === "opencode"
+            ? companionMetadataRef.current[id]
+            : undefined,
+        historyMetadata:
+          modelDialect === "opencode"
+            ? historyMetadataRef.current[id]
+            : undefined,
+      },
     );
+  fillModelMetadataForRef.current = fillModelMetadataFor;
+
+  // Pi often has an exact thinkingLevelMap for relay models whose own /models
+  // response contains only an ID. Reuse that local, already-reviewed metadata
+  // so OpenCode's graphical effort switches fill themselves.
+  useEffect(() => {
+    const generation = ++companionMetadataGeneration.current;
+    companionMetadataRef.current = {};
+    historyMetadataRef.current = {};
+    if (modelDialect !== "opencode" || !baseUrl.trim()) return;
+    const timer = setTimeout(() => {
+      Promise.all([
+        piApi.getModelMetadata(baseUrl),
+        providerId?.trim()
+          ? getOpenCodeHistoryModelMetadata(providerId)
+          : Promise.resolve([]),
+      ])
+        .then(([piRows, historyRows]) => {
+          if (generation !== companionMetadataGeneration.current) return;
+          const piMetadata = Object.fromEntries(
+            piRows.map(({ id, ...row }) => [id, row]),
+          );
+          const historyMetadata = Object.fromEntries(
+            historyRows.map(({ modelId, reasoningEfforts }) => [
+              modelId,
+              { reasoning: true, reasoningEfforts },
+            ]),
+          );
+          companionMetadataRef.current = piMetadata;
+          historyMetadataRef.current = historyMetadata;
+          for (const id of Object.keys(modelsRef.current)) {
+            if (piMetadata[id] || historyMetadata[id]) {
+              fillModelMetadataForRef.current(id, true);
+            }
+          }
+        })
+        .catch(() => {
+          // Pi is optional; provider and public catalogs remain available.
+        });
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      if (generation === companionMetadataGeneration.current) {
+        companionMetadataGeneration.current += 1;
+      }
+    };
+  }, [baseUrl, modelDialect, providerId]);
 
   const handleApplyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
     const next = { ...models };
@@ -1042,6 +1203,20 @@ export function OpenCodeFormFields({
                         placeholder="131072"
                       />
                     </div>
+
+                    {modelDialect === "opencode" &&
+                      modelSupportsReasoning(model, modelDialect) && (
+                        <OpenCodeReasoningEffortsField
+                          modelKey={key}
+                          efforts={openCodeReasoningEfforts(model)}
+                          onChange={(effort) =>
+                            updateModel(
+                              key,
+                              withOpenCodeReasoningEfforts(model, effort),
+                            )
+                          }
+                        />
+                      )}
 
                     {modelDialect === "dsh" &&
                       isReasoningEffortMap(model.reasoningEfforts) && (

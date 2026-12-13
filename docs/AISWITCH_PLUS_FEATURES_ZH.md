@@ -5,6 +5,7 @@
 ## 本次同步结论
 
 - 2026-12-13：请求日志在模型名后显示思考程度。代理请求从 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level 或 Antigravity `@effort-*` 提取；本地会话同步补齐 Codex `turn_context.effort`、OpenCode `model.variant`、Pi/Oh My Pi `thinkingLevel`，Claude Code 通过 `api-request.params.output_config.effort` 与回复关联。升级后会一次性回填可确认的历史记录，未知档位保持为空。
+- 2026-12-13：OpenCode 模型详情新增图形化「思考档位」开关，直接编辑官方 V2 `capabilities.reasoning.effort`。选择模型或打开已有供应商时，会依次采用供应商 `/models`、同地址预设/Pi `thinkingLevelMap`、models.dev 和 OpenCode 历史中实际用过的 variant 自动识别支持档位，不再要求手写 JSON；原有的显式关闭值保持不变。
 - 2026-12-13：OpenCode V2 原生配置校验按官方 schema 接受可选的 `capabilities.tools/input/output/temperature`，并支持只声明 `capabilities.reasoning.effort` 的模型；不会再因缺少其他 capabilities 子字段而误判整份配置无效。
 - 2026-12-13：完成通知升级为独立「通知监控」页面，并按 Agent 分别启用或暂停；新增 OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成与错误跟踪。
 - 2026-12-13：上游底座从 `4.0.52` 推进到 `4.0.53`，合并 35 个上游提交。新增每个官方账号独立供应商卡片、按供应商控制上游请求流式/非流式、导入本机未纳管 MCP、Grok Build 官方配置编辑、Codex 0.177 供应商 ID 兼容、Codex 自管 MCP 保留、Codex Fast/长上下文计价、会话只看章节和 Windows Scoop 工具升级。
@@ -60,7 +61,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 - 统一供应商复用：Claude、Codex、Gemini、Pi 和 Hermes 可共享同一组 API 地址与 Key，并分别保存模型和协议。自定义供应商卡片的“复制到其他应用”会预先填入现有卡片中的公共配置，选择目标应用后生成各自供应商。
 - 产品更新保护：检查 `boostemotion/aiswitch-plus` 发布页并打开本产品下载页。当前没有本仓库签名的 Tauri 更新清单，因此禁用应用内自动下载/安装，避免误装上游 CC Switch。
 - 上游跟进提醒：启动后检查官方 CC Switch 最新正式版，与本项目记录的上游底座版本比较；设置和关于页提示，并在关于页展示该版本的官方发布说明（最多 20,000 字符），可手动刷新或打开官方发布页。它独立于 AIswitch+ 自身更新，不下载或安装上游软件；合并新版底座后需同步更新 `src/lib/upstreamUpdate.ts` 的基线。仅显示最新正式版，不汇总中间版本。
-- 模型能力自动匹配：从供应商 `/models` 读取上下文窗口、最大输入和输出、扩展思考、图片输入和思考档位；直报值优先，再用同地址预设、models.dev 的供应商/原厂资料、本地精确模型目录及 OpenRouter 公开目录补缺。`codex-auto-review` 使用 Codex 内置目录的 272K 窗口与推理档位，DeepSeek V4.1 Flash、Qoder、WorkBuddy 等已核对模型可从本地目录补齐，并兼容上游新增的 Gemini 协议无前缀模型 ID。打开表单或重新拉取列表时，已有模型行会静默补全一次。OpenRouter 只读取 `context_length`，要求完整 ID 或去掉命名空间后的 ID 唯一匹配；`max_completion_tokens` 等输出上限不会被当成上下文。写回只补空白能力、把支持项从关闭改为开启，并仅修复旧版 GPT 自动写入的精确 `272000` 标记；手填值和已有明确开关保持不动。
+- 模型能力自动匹配：从供应商 `/models` 读取上下文窗口、最大输入和输出、扩展思考、图片输入和思考档位；直报值优先，再用同地址预设、同地址 Pi 模型、OpenCode 历史 variant、models.dev 的供应商/原厂资料、本地精确模型目录及 OpenRouter 公开目录补缺。`codex-auto-review` 使用 Codex 内置目录的 272K 窗口与推理档位，DeepSeek V4.1 Flash、Qoder、WorkBuddy 等已核对模型可从本地目录补齐，并兼容上游新增的 Gemini 协议无前缀模型 ID。打开表单或重新拉取列表时，已有模型行会静默补全一次。OpenCode 的自定义聚合模型可复用 Pi 已核对的 `thinkingLevelMap` 和该供应商历史中已经跑通的 variant，即使中转站 `/models` 只返回模型 ID 也能显示思考开关。OpenRouter 只读取 `context_length`，要求完整 ID 或去掉命名空间后的 ID 唯一匹配；`max_completion_tokens` 等输出上限不会被当成上下文。写回只补空白能力、把支持项从关闭改为开启，并仅修复旧版 GPT 自动写入的精确 `272000` 标记；手填值和已有明确开关保持不动。
 - Oh My Pi 检测：Windows 下除 PATH 和默认原生安装目录外，还检查已配置数据根目录的 `program` 子目录及已记录的受管程序目录；安装记录已识别但独立版本探测缺失时，应用页可使用安装记录显示版本。
 - RTK：设置 → RTK 采用状态仪表盘展示安装版本、本机命令输出节省统计和各 Agent 接入状态，并可管理 Claude Code、Codex、OpenCode、Antigravity、Pi 和 Oh My Pi 的 RTK 接入；Windows 后台调用统一隐藏控制台。Windows 可通过 WinGet 安装 RTK，要求 RTK 1.1.0 或更新版本；接入配置后不需要 AIswitch+ 在后台运行，修改后应重启对应 Agent。统计是 RTK 对命令输出的估算，不代表总 token 或费用节省。
 - OpenCode 和 Antigravity 使用 RTK 官方插件；关闭时重命名其插件入口以保留内容，重新开启时恢复。已存在不明文件或 OpenCode 配置位置与 RTK 安装位置不一致时拒绝覆盖。Codex Hook 还取决于所用 Codex 版本及其 Hook 功能配置。DeepSeek Harness、Kimi Code 和 Grok Build 暂无自动接入开关。
@@ -82,7 +83,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-2026-12-13 的通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建、全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5271/5271，另含设置/导航/语言/命令注册重点测试以及 17 项监控后端测试；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
+2026-12-13 的 OpenCode 思考档位与通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建和全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5282/5282；OpenCode 图形化档位、Pi 映射、历史 variant 合并及 V1/V2 原生配置写入均有定向前端与 Rust 测试。设置/导航/语言/命令注册重点测试以及 17 项监控后端测试继续通过；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
 
 2026-12-11 的 `4.0.52` 历史验证为：全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。
 

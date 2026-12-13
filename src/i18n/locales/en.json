@@ -2505,6 +2505,7 @@
   "opencode": {
     "npmPackage": "API Format",
     "nativeConfigHint": "Edit native OpenCode V2 configuration as JSON below. Provider and model fields are preserved when saving.",
+    "reasoningEffortsHint": "Selected levels are stored in capabilities.reasoning.effort and auto-detected when you pick a model.",
     "selectPackage": "Select API format",
     "builtinDefaults": "Use OpenCode built-in provider defaults",
     "customProviderRequired": "A new provider ID requires an npm package and at least one model. Only an existing ID in the live config may inherit defaults.",

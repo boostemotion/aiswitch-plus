@@ -141,9 +141,21 @@ export interface OpenCodeModelRef {
   modelId: string;
 }
 
+export interface OpenCodeHistoryModelMetadata {
+  modelId: string;
+  reasoningEfforts: string[];
+}
+
 /** 获取 OpenCode 当前运行时可用模型（包含 OAuth 与 Zen 免费模型）。 */
 export async function getOpenCodeModels(): Promise<OpenCodeModelRef[]> {
   return invoke("get_opencode_models");
+}
+
+/** Thinking variants already used by one OpenCode provider. */
+export async function getOpenCodeHistoryModelMetadata(
+  providerId: string,
+): Promise<OpenCodeHistoryModelMetadata[]> {
+  return invoke("get_opencode_history_model_metadata", { providerId });
 }
 
 /**

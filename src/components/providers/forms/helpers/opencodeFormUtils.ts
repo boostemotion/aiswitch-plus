@@ -96,6 +96,57 @@ export function isNativeOpencodeConfig(
   );
 }
 
+/** Native fragment shown by the structured editor (not a full config paste). */
+export function isStructuredNativeOpencodeConfig(json: string): boolean {
+  const value = parseJson(json);
+  return (
+    isPlainObject(value) &&
+    !("providers" in value) &&
+    !("provider" in value) &&
+    ("package" in value || "settings" in value)
+  );
+}
+
+/** Upgrade one provider fragment from the editable V1 shape to native V2. */
+export function upgradeOpencodeFragmentToNative(
+  config: Record<string, any>,
+): Record<string, any> {
+  if (
+    "package" in config ||
+    "settings" in config ||
+    "providers" in config ||
+    "provider" in config
+  ) {
+    return config;
+  }
+  const options = isPlainObject(config.options) ? { ...config.options } : {};
+  const headers = isPlainObject(options.headers)
+    ? { ...options.headers }
+    : undefined;
+  delete options.headers;
+  const native: Record<string, any> = {
+    ...config,
+    package:
+      typeof config.npm === "string" && config.npm.trim()
+        ? config.npm
+        : OPENCODE_DEFAULT_NPM,
+    models: isPlainObject(config.models) ? config.models : {},
+  };
+  delete native.npm;
+  delete native.options;
+  if (Object.keys(options).length > 0) native.settings = options;
+  if (headers && Object.keys(headers).length > 0) native.headers = headers;
+  return native;
+}
+
+export function hasOpenCodeReasoningCapabilities(
+  models: Record<string, OpenCodeModel>,
+): boolean {
+  return Object.values(models).some(
+    (model) => openCodeReasoningCapability(model) !== undefined,
+  );
+}
+
 /** A declaration that does not rely on a built-in definition: it names a
  * package (`npm` for V1, `package` for native) and at least one model.
  */
@@ -176,24 +227,36 @@ export function isKnownOpencodeOptionKey(key: string): boolean {
 export function parseOpencodeConfig(
   settingsConfig?: Record<string, unknown>,
 ): OpenCodeProviderConfig {
-  const normalize = (
-    parsed: Partial<OpenCodeProviderConfig>,
-  ): OpenCodeProviderConfig => ({
-    npm: parsed.npm ?? (settingsConfig ? "" : OPENCODE_DEFAULT_NPM),
-    options:
-      parsed.options && typeof parsed.options === "object"
-        ? (parsed.options as OpenCodeProviderConfig["options"])
+  const normalize = (raw: unknown): OpenCodeProviderConfig => {
+    const parsed = isPlainObject(raw) ? raw : {};
+    const native = "package" in parsed || "settings" in parsed;
+    const options = native ? parsed.settings : parsed.options;
+    const headers = native
+      ? parsed.headers
+      : isPlainObject(options)
+        ? options.headers
+        : undefined;
+    return {
+      npm:
+        (native && typeof parsed.package === "string" && parsed.package) ||
+        (typeof parsed.npm === "string" && parsed.npm) ||
+        (settingsConfig ? "" : OPENCODE_DEFAULT_NPM),
+      options: isPlainObject(options)
+        ? ({
+            ...options,
+            ...(isPlainObject(headers) ? { headers } : {}),
+          } as OpenCodeProviderConfig["options"])
         : {},
-    models:
-      parsed.models && typeof parsed.models === "object"
+      models: isPlainObject(parsed.models)
         ? (parsed.models as Record<string, OpenCodeModel>)
         : {},
-  });
+    };
+  };
 
   try {
     const parsed = JSON.parse(
       settingsConfig ? JSON.stringify(settingsConfig) : OPENCODE_DEFAULT_CONFIG,
-    ) as Partial<OpenCodeProviderConfig>;
+    ) as unknown;
     return normalize(parsed);
   } catch {
     return {
@@ -270,6 +333,62 @@ export function isReasoningEffortMap(
   );
 }
 
+export interface OpenCodeReasoningCapability {
+  supported?: boolean;
+  toggle?: boolean;
+  effort?: string[];
+  budget?: { min?: number; max?: number };
+  [key: string]: unknown;
+}
+
+export function openCodeReasoningCapability(
+  model: OpenCodeModel,
+): OpenCodeReasoningCapability | undefined {
+  if (!isPlainObject(model.capabilities)) return undefined;
+  const reasoning = model.capabilities.reasoning;
+  return isPlainObject(reasoning)
+    ? (reasoning as OpenCodeReasoningCapability)
+    : undefined;
+}
+
+export function openCodeReasoningEfforts(model: OpenCodeModel): string[] {
+  const effort = openCodeReasoningCapability(model)?.effort;
+  return Array.isArray(effort)
+    ? effort.filter((value): value is string => typeof value === "string")
+    : [];
+}
+
+function withOpenCodeReasoningCapability(
+  model: OpenCodeModel,
+  update: (reasoning: OpenCodeReasoningCapability) => void,
+): OpenCodeModel {
+  const next = { ...model };
+  const capabilities = isPlainObject(model.capabilities)
+    ? { ...model.capabilities }
+    : {};
+  const reasoning = openCodeReasoningCapability(model) ?? {};
+  update(reasoning);
+  if (Object.keys(reasoning).length > 0) capabilities.reasoning = reasoning;
+  else delete capabilities.reasoning;
+  if (Object.keys(capabilities).length > 0) next.capabilities = capabilities;
+  else delete next.capabilities;
+  return next;
+}
+
+export function withOpenCodeReasoningEfforts(
+  model: OpenCodeModel,
+  efforts: readonly string[],
+): OpenCodeModel {
+  const normalized = [
+    ...new Set(efforts.map((value) => value.trim()).filter(Boolean)),
+  ];
+  return withOpenCodeReasoningCapability(model, (reasoning) => {
+    reasoning.supported = true;
+    if (normalized.length > 0) reasoning.effort = normalized;
+    else delete reasoning.effort;
+  });
+}
+
 /** 展开区有专门控件的字段不在「模型属性」里重复；形状认不出的照旧留在那里，免得藏起来改不了。 */
 function hasDedicatedControl(
   key: string,
@@ -287,6 +406,21 @@ function hasDedicatedControl(
       );
     case "compat":
       return dialect === "dsh" && isPlainObject(value);
+    case "capabilities":
+      return (
+        dialect === "opencode" &&
+        isPlainObject(value) &&
+        Object.keys(value).every((name) =>
+          [
+            "tools",
+            "freeform",
+            "input",
+            "output",
+            "temperature",
+            "reasoning",
+          ].includes(name),
+        )
+      );
     default:
       return false;
   }
@@ -296,8 +430,15 @@ export function modelSupportsReasoning(
   model: OpenCodeModel,
   dialect: OpenCodeModelDialect,
 ): boolean {
-  if (typeof model.reasoning === "boolean") return model.reasoning;
-  return dialect === "dsh" && isReasoningEffortMap(model.reasoningEfforts);
+  if (dialect === "dsh") {
+    return typeof model.reasoning === "boolean"
+      ? model.reasoning
+      : isReasoningEffortMap(model.reasoningEfforts);
+  }
+  const reasoning = openCodeReasoningCapability(model);
+  if (reasoning?.supported === true) return true;
+  if (reasoning?.supported === false) return false;
+  return typeof model.reasoning === "boolean" ? model.reasoning : false;
 }
 
 // 与后端给「开了思考、没写档位」的模型补的默认档位一致（dsh_config.rs）
@@ -322,11 +463,19 @@ export function withModelReasoning(
         ? model.reasoningEfforts
         : { ...DSH_DEFAULT_REASONING_EFFORTS }
       : false;
-  } else if (enabled) {
-    next.reasoning = true;
   } else {
-    // 不写 false：OpenCode 里 false 会盖住 models.dev 同名条目
-    delete next.reasoning;
+    // OpenCode V2 uses only capabilities.reasoning; remove the legacy
+    // top-level switch so two declarations never disagree.
+    const updated = withOpenCodeReasoningCapability(next, (reasoning) => {
+      reasoning.supported = enabled;
+      if (!enabled) {
+        delete reasoning.effort;
+        delete reasoning.toggle;
+        delete reasoning.budget;
+      }
+    });
+    delete updated.reasoning;
+    return updated;
   }
   return next;
 }

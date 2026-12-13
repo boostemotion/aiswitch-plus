@@ -73,6 +73,8 @@ export function useModelMetadataFill({
         const models = [...batch.models];
         const fromProvider = batch.sources.has("provider");
         const fromPreset = batch.sources.has("preset");
+        const fromPi = batch.sources.has("pi");
+        const fromOpenCodeHistory = batch.sources.has("opencode-history");
         const fromBuiltin = batch.sources.has("builtin");
         const fromModelsDev = batch.sources.has("models-dev");
         const fromOpenRouter = batch.sources.has("openrouter");
@@ -93,6 +95,8 @@ export function useModelMetadataFill({
                 }),
               ]
             : []),
+          ...(fromPi ? ["Pi"] : []),
+          ...(fromOpenCodeHistory ? ["OpenCode 历史"] : []),
           ...(fromBuiltin
             ? [
                 t("providerForm.modelMetadataSourceBuiltin", {
@@ -135,6 +139,10 @@ export function useModelMetadataFill({
         silent?: boolean;
         /** 供应商 `/models` 直接返回的窗口和输出上限。 */
         reportedMetadata?: KnownModelMetadata;
+        /** 同一地址、同一模型在本机 Pi 配置里已经核对过的参数。 */
+        fallbackMetadata?: KnownModelMetadata;
+        /** OpenCode 已经实际使用过的思考档位。 */
+        historyMetadata?: KnownModelMetadata;
       },
     ): void => {
       const fetchedMetadata = metadataFromFetchedModel(
@@ -153,6 +161,8 @@ export function useModelMetadataFill({
           modelsDev,
           openRouterModels,
           reportedMetadata,
+          fallbackMetadata: options?.fallbackMetadata,
+          historyMetadata: options?.historyMetadata,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
         if (metadata && apply(metadata) && !options?.silent) {

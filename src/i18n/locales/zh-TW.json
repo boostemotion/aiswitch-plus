@@ -2505,6 +2505,7 @@
   "opencode": {
     "npmPackage": "API 格式",
     "nativeConfigHint": "請在下方以 JSON 編輯 OpenCode V2 原生設定。儲存時保留供應商和模型欄位。",
+    "reasoningEffortsHint": "勾選後寫入官方 capabilities.reasoning.effort；選擇模型時會自動偵測可用檔位。",
     "selectPackage": "選擇 API 格式",
     "builtinDefaults": "使用 OpenCode 內建供應商預設值",
     "customProviderRequired": "新的供應商識別碼需要填寫 npm 套件和至少一個模型；只有設定中已有的同名供應商可以沿用預設定義",

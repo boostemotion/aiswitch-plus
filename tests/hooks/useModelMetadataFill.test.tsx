@@ -145,6 +145,33 @@ describe("useModelMetadataFill", () => {
     });
   });
 
+  it("merges matching Pi and OpenCode history levels", () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { result } = renderFill();
+    const apply = vi.fn(() => true);
+
+    result.current("relay/pi-only-model", apply, {
+      fallbackMetadata: {
+        reasoning: true,
+        reasoningEfforts: ["low", "high", "max"],
+      },
+      historyMetadata: {
+        reasoning: true,
+        reasoningEfforts: ["xhigh"],
+      },
+    });
+
+    expect(apply).toHaveBeenCalledWith({
+      reasoning: true,
+      reasoningEfforts: ["low", "high", "xhigh", "max"],
+      sources: ["pi", "opencode-history"],
+    });
+  });
+
   it("fills a missing context window from OpenRouter", async () => {
     toastInfo.mockClear();
     server.use(

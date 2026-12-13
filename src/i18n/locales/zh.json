@@ -2505,6 +2505,7 @@
   "opencode": {
     "npmPackage": "接口格式",
     "nativeConfigHint": "请在下方以 JSON 编辑 OpenCode V2 原生配置。保存时保留供应商和模型字段。",
+    "reasoningEffortsHint": "勾选后写入官方 capabilities.reasoning.effort；选择模型时会自动检测可用档位。",
     "selectPackage": "选择接口格式",
     "builtinDefaults": "使用 OpenCode 内置供应商默认值",
     "customProviderRequired": "新的供应商标识需要填写 npm 包和至少一个模型；只有配置中已有的同名供应商可以沿用默认定义",
