@@ -5,6 +5,7 @@
 ## 本次同步结论
 
 - 2026-12-13：请求日志在模型名后显示思考程度。代理请求从 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level 或 Antigravity `@effort-*` 提取；本地会话同步补齐 Codex `turn_context.effort`、OpenCode `model.variant`、Pi/Oh My Pi `thinkingLevel`，Claude Code 通过 `api-request.params.output_config.effort` 与回复关联。升级后会一次性回填可确认的历史记录，未知档位保持为空。
+- 2026-12-13：OpenCode V2 原生配置校验按官方 schema 接受可选的 `capabilities.tools/input/output/temperature`，并支持只声明 `capabilities.reasoning.effort` 的模型；不会再因缺少其他 capabilities 子字段而误判整份配置无效。
 - 2026-12-13：完成通知升级为独立「通知监控」页面，并按 Agent 分别启用或暂停；新增 OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成与错误跟踪。
 - 2026-12-13：上游底座从 `4.0.52` 推进到 `4.0.53`，合并 35 个上游提交。新增每个官方账号独立供应商卡片、按供应商控制上游请求流式/非流式、导入本机未纳管 MCP、Grok Build 官方配置编辑、Codex 0.177 供应商 ID 兼容、Codex 自管 MCP 保留、Codex Fast/长上下文计价、会话只看章节和 Windows Scoop 工具升级。
 - 2026-12-12：RTK 设置页改为状态仪表盘，统一展示安装状态、版本、命令数、估算节省量、输出压缩率及各 Agent 接入路径；所有 RTK、版本探测、统计、接入和卸载进程在 Windows 上使用隐藏控制台，不再因刷新或切换弹出黑框。

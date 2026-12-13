@@ -328,6 +328,38 @@ fn native_headers(value: &Value) -> bool {
 }
 
 // Model/variant settings only constrain compaction; timeout and transport here
+fn native_reasoning(value: &Value) -> bool {
+    value.as_object().is_some_and(|obj| {
+        obj.get("supported").is_some_and(Value::is_boolean)
+            && first_invalid_field(
+                obj,
+                &[
+                    ("supported", Value::is_boolean),
+                    ("toggle", Value::is_boolean),
+                    ("effort", native_string_array),
+                    ("budget", |v| {
+                        native_fields_valid(v, &[("min", native_integer), ("max", native_integer)])
+                    }),
+                ],
+            )
+            .is_none()
+    })
+}
+
+fn native_capabilities(value: &Value) -> bool {
+    native_fields_valid(
+        value,
+        &[
+            ("tools", Value::is_boolean),
+            ("freeform", Value::is_array),
+            ("input", native_string_array),
+            ("output", native_string_array),
+            ("temperature", Value::is_boolean),
+            ("reasoning", native_reasoning),
+        ],
+    )
+}
+
 // are package-specific extensions, unlike provider settings.
 fn native_model_settings(value: &Value) -> bool {
     native_fields_valid(value, &[("compaction", native_compaction)])
@@ -361,13 +393,7 @@ fn native_model_problem(value: &Value) -> Option<&'static str> {
             ("headers", native_headers),
             ("body", Value::is_object),
             ("compatibility", native_compatibility),
-            ("capabilities", |v| {
-                v.as_object().is_some_and(|obj| {
-                    obj.get("tools").is_some_and(Value::is_boolean)
-                        && obj.get("input").is_some_and(native_string_array)
-                        && obj.get("output").is_some_and(native_string_array)
-                })
-            }),
+            ("capabilities", native_capabilities),
             ("variants", |v| {
                 v.as_array().is_some_and(|variants| {
                     variants.iter().all(|variant| {
@@ -975,7 +1001,13 @@ mod tests {
             json!({"limit": {"input": 1.5}}),
             json!({"limit": {"output": null}}),
             json!({"limit": {"context": 9007199254740992_u64}}),
-            json!({"capabilities": {"tools": true}}),
+            json!({"capabilities": {"reasoning": null}}),
+            json!({"capabilities": {"reasoning": {}}}),
+            json!({"capabilities": {"reasoning": {"supported": "true"}}}),
+            json!({"capabilities": {"reasoning": {"supported": true, "effort": "xhigh"}}}),
+            json!({"capabilities": {"reasoning": {"supported": true, "effort": [1]}}}),
+            json!({"capabilities": {"reasoning": {"supported": true, "budget": []}}}),
+            json!({"capabilities": {"reasoning": {"supported": true, "budget": {"min": "1"}}}}),
             json!({"capabilities": {"tools": "true", "input": [], "output": []}}),
             json!({"capabilities": {"tools": true, "input": "text", "output": []}}),
             json!({"capabilities": {"tools": true, "input": [], "output": [false]}}),
@@ -1067,6 +1099,12 @@ mod tests {
             json!({}),
             json!({"settings": {"timeout": 1000.5, "transport": "http"}}),
             json!({"models": {"m": {"cost": {"input": 0, "output": 0, "cache": {}}, "variants": []}}}),
+            json!({"models": {"m": {"capabilities": {"reasoning": {
+                "supported": true,
+                "effort": ["low", "medium", "high", "xhigh"],
+                "budget": {"min": 1, "max": 32000}
+            }}}}}),
+            json!({"models": {"m": {"capabilities": {"tools": true}}}}),
             json!({"models": {"m": {"cost": [], "limit": {}, "compatibility": {"maxTokensField": "max_completion_tokens"}}}}),
         ] {
             let mut expected = json!({"provider": {"shared": {"npm": "@ai-sdk/openai"}}});
