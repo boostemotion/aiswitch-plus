@@ -1071,15 +1071,10 @@ pub struct ToolInstallationReport {
 
 fn resolved_install_path_for_display(path: &Path) -> String {
     let text = path.to_string_lossy();
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{unc}");
-        }
-        return text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
     }
-    #[cfg(not(target_os = "windows"))]
-    text.into_owned()
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
 }
 
 fn managed_program_dir_for_launcher(tool: &str, launcher: Option<&str>) -> Option<String> {

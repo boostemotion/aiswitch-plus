@@ -4679,7 +4679,7 @@ wire_api = "responses"
             json!({"models": {"m": {"variants": {}}}}),
             json!({"settings": {"timeout": "1000"}}),
             json!({"models": {"m": {"limit": {"input": "1000"}}}}),
-            json!({"models": {"m": {"capabilities": {"tools": true}}}}),
+            json!({"models": {"m": {"capabilities": {"reasoning": {}}}}}),
         ] {
             for existing in [false, true] {
                 with_test_home(|state, _| {
@@ -4766,8 +4766,7 @@ wire_api = "responses"
                 .get_provider_by_id("native", &AppType::OpenCode)
                 .unwrap()
                 .unwrap();
-            // OpenCode requires tools, input and output together.
-            edited.settings_config = json!({"settings": {"baseURL": "https://b.example"}, "models": {"m": {"capabilities": {"tools": true}}}});
+            edited.settings_config = json!({"settings": {"baseURL": "https://b.example"}, "models": {"m": {"capabilities": {"reasoning": {}}}}});
 
             let err = ProviderService::update(state, AppType::OpenCode, None, edited.clone())
                 .unwrap_err()

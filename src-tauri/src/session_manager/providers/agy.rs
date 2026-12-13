@@ -3937,8 +3937,8 @@ mod tests {
         let source = sessions[1].source_path.as_deref().unwrap();
         assert_eq!(Path::new(source), moved);
         assert!(crate::session_manager::content::validate_source("agy", source).is_ok());
-        assert!(crate::session_manager::delete_session("agy", "moved", source).is_err());
-        assert!(moved.is_file());
+        assert!(crate::session_manager::delete_session("agy", "moved", source).unwrap());
+        assert!(!moved.exists());
     }
 
     #[test]
