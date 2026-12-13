@@ -236,43 +236,47 @@ pub async fn launch_session_terminal(
 
     #[cfg(not(target_os = "windows"))]
     {
-    // Antigravity 第三方 Key 的会话：命令里只有私有目录、没有 Key，按「打开终端」的方式补上
-    // 那张卡的 Key 再恢复。
-    if let Some((provider, conversation)) =
-        crate::services::provider::agy_direct::key_resume_target(&state.db, &command)?
-    {
-        crate::commands::terminal_launch::open_agy_resume_terminal(&provider, &conversation, cwd)?;
-        return Ok(true);
-    }
-    let command = with_resume_proxy(
-        &command,
-        crate::proxy::http_client::get_current_proxy_url().as_deref(),
-    );
-    let cwd = cwd.clone();
-    let custom_config = custom_config.clone();
-
-    // Read preferred terminal from global settings
-    let preferred = crate::settings::get_preferred_terminal();
-    // Map global setting terminal names to session terminal names
-    // Global uses "iterm2", session terminal uses "iterm"
-    let target = match preferred.as_deref() {
-        Some("iterm2") => "iterm".to_string(),
-        Some(t) => t.to_string(),
-        None => "terminal".to_string(), // Default to Terminal.app on macOS
-    };
-
-    tauri::async_runtime::spawn_blocking(move || {
-        session_manager::terminal::launch_terminal(
-            &target,
+        // Antigravity 第三方 Key 的会话：命令里只有私有目录、没有 Key，按「打开终端」的方式补上
+        // 那张卡的 Key 再恢复。
+        if let Some((provider, conversation)) =
+            crate::services::provider::agy_direct::key_resume_target(&state.db, &command)?
+        {
+            crate::commands::terminal_launch::open_agy_resume_terminal(
+                &provider,
+                &conversation,
+                cwd,
+            )?;
+            return Ok(true);
+        }
+        let command = with_resume_proxy(
             &command,
-            cwd.as_deref(),
-            custom_config.as_deref(),
-        )
-    })
-    .await
-    .map_err(|e| format!("Failed to launch terminal: {e}"))??;
+            crate::proxy::http_client::get_current_proxy_url().as_deref(),
+        );
+        let cwd = cwd.clone();
+        let custom_config = custom_config.clone();
 
-    Ok(true)
+        // Read preferred terminal from global settings
+        let preferred = crate::settings::get_preferred_terminal();
+        // Map global setting terminal names to session terminal names
+        // Global uses "iterm2", session terminal uses "iterm"
+        let target = match preferred.as_deref() {
+            Some("iterm2") => "iterm".to_string(),
+            Some(t) => t.to_string(),
+            None => "terminal".to_string(), // Default to Terminal.app on macOS
+        };
+
+        tauri::async_runtime::spawn_blocking(move || {
+            session_manager::terminal::launch_terminal(
+                &target,
+                &command,
+                cwd.as_deref(),
+                custom_config.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| format!("Failed to launch terminal: {e}"))??;
+
+        Ok(true)
     }
 }
 

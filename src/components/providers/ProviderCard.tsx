@@ -325,6 +325,7 @@ export function ProviderCard({
         t,
         claudeDefaultPlan?.subscriptionType,
         claudeDefaultPlan?.rateLimitTier,
+        claudeDefaultPlan?.displayName,
       )
     : null;
 
