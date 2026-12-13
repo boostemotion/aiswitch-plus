@@ -25,8 +25,6 @@ export type {
 
 export * from "./enhance";
 export * from "./cliMonitor";
-export { pluginStorageApi } from "./plugins";
-export type { PluginStorageApp, PluginStorageEntry } from "./plugins";
 export type {
   CodexHistoryImportPreview,
   CodexHistoryImportPreviewSession,

@@ -102,7 +102,7 @@ import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { codexPresetModelSources } from "@/config/presetModelMetadata";
 import {
-  LEGACY_GPT_CONTEXT_WINDOW_CAP,
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
   isGptModelId,
   metadataFromFetchedModel,
   positiveInteger,
@@ -972,7 +972,8 @@ export function CodexFormFields({
     for (const row of catalogRows) {
       if (
         !isGptModelId(row.model) ||
-        positiveInteger(row.contextWindow) !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+        positiveInteger(row.contextWindow) !==
+          CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW
       ) {
         continue;
       }
@@ -983,7 +984,7 @@ export function CodexFormFields({
       const configuredContextWindow = positiveInteger(modelContextWindow);
       const contextWindow =
         configuredContextWindow !== undefined &&
-        configuredContextWindow !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+        configuredContextWindow !== CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW
           ? configuredContextWindow
           : reportedMetadata?.contextWindow;
       if (contextWindow === undefined) continue;

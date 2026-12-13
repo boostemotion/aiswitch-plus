@@ -348,7 +348,8 @@ mod tests {
             .pop()
             .expect("entry");
 
-        let outcomes = delete_trashed_sessions_in_root(trash_root.path(), &[entry.id.clone()]);
+        let outcomes =
+            delete_trashed_sessions_in_root(trash_root.path(), std::slice::from_ref(&entry.id));
         assert!(outcomes[0].success, "delete must succeed");
         assert!(list_trashed_sessions_in_root(trash_root.path())
             .expect("list after delete")

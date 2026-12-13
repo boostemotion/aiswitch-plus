@@ -871,20 +871,19 @@ mod tests {
     fn additional_tools_migrate_the_native_environment_override() {
         let _home = IsolatedHome::new();
         let home = crate::config::get_home_dir();
-        for (tool, key) in [(AdditionalHomeTool::Pi, "PI_CODING_AGENT_DIR")] {
-            let source = home.join(key);
-            env::set_var(key, &source);
-            assert_eq!(tool.source().unwrap(), source);
-            fs::create_dir_all(&source).unwrap();
-            fs::write(source.join("credentials"), "isolated test credential").unwrap();
-            let target = source.with_extension("managed");
-            prepare_additional_home(tool, target.display().to_string(), true).unwrap();
-            assert!(junction::exists(&source).unwrap());
-            assert_eq!(
-                fs::read_to_string(target.join("credentials")).unwrap(),
-                "isolated test credential"
-            );
-            env::remove_var(key);
-        }
+        let (tool, key) = (AdditionalHomeTool::Pi, "PI_CODING_AGENT_DIR");
+        let source = home.join(key);
+        env::set_var(key, &source);
+        assert_eq!(tool.source().unwrap(), source);
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("credentials"), "isolated test credential").unwrap();
+        let target = source.with_extension("managed");
+        prepare_additional_home(tool, target.display().to_string(), true).unwrap();
+        assert!(junction::exists(&source).unwrap());
+        assert_eq!(
+            fs::read_to_string(target.join("credentials")).unwrap(),
+            "isolated test credential"
+        );
+        env::remove_var(key);
     }
 }

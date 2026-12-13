@@ -35,7 +35,8 @@ pub fn session_roots() -> Vec<PathBuf> {
 }
 
 const NOTIFICATION_FILES_TTL: Duration = Duration::from_secs(20);
-static NOTIFICATION_FILES_CACHE: LazyLock<Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>> =
+type NotificationFilesCache = Mutex<Option<(std::time::Instant, Vec<PathBuf>)>>;
+static NOTIFICATION_FILES_CACHE: LazyLock<NotificationFilesCache> =
     LazyLock::new(|| Mutex::new(None));
 
 pub(crate) fn notification_files() -> Vec<PathBuf> {

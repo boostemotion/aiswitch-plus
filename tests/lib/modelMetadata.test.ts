@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  LEGACY_GPT_CONTEXT_WINDOW_CAP,
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
   resolveModelMetadata,
   type KnownModelMetadata,
   type PresetModelSource,
@@ -578,7 +578,7 @@ describe("resolveModelMetadata", () => {
     // 本来就小的 GPT 不往上抬，其他模型不受影响。
     expect(resolve("gpt-4o", "https://api.openai.com/v1")).toBe(128000);
     expect(resolve("o9-big", "https://api.openai.com/v1")).toBe(1050000);
-    expect(LEGACY_GPT_CONTEXT_WINDOW_CAP).toBe(272000);
+    expect(CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW).toBe(272000);
   });
 
   it("prefers provider-reported metadata over presets and models.dev", () => {

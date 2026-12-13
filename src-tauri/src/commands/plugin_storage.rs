@@ -64,12 +64,12 @@ fn plugin_dir(app: PluginStorageApp) -> PathBuf {
 
 fn storage_entry(app: PluginStorageApp) -> PluginStorageEntry {
     let source = plugin_dir(app);
-    let clean = |path: &std::path::Path| {
-        let text = path.display().to_string();
-        text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string()
-    };
     #[cfg(target_os = "windows")]
     {
+        let clean = |path: &std::path::Path| {
+            let text = path.display().to_string();
+            text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string()
+        };
         let managed = junction::exists(&source).unwrap_or(false);
         let target = if managed {
             junction::get_target(&source).ok().map(|path| clean(&path))

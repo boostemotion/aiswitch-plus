@@ -120,31 +120,6 @@ export function storeView(view: View) {
   }
 }
 
-/**
- * 旧的设置页签名 → 新的设置分组。用量统计、认证已经搬成全局页，由调用方改走全局页。
- */
-export function normalizeSettingsSection(
-  tab: string | null | undefined,
-): SettingsSection {
-  switch (tab) {
-    case "proxy":
-    case "routing":
-      return "routing";
-    case "advanced":
-    case "data":
-      return "data";
-    case "enhance":
-    case "rtk":
-    case "appConfig":
-    case "network":
-    case "about":
-    case "general":
-      return tab;
-    default:
-      return "general";
-  }
-}
-
 /** 提示词、会话页在 Claude Desktop 上看的是 Claude Code 的内容（两者共用）。 */
 export function sharedFeatureAppOf(app: AppId): AppId {
   return app === "claude-desktop" ? "claude" : app;

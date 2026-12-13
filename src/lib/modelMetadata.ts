@@ -69,8 +69,6 @@ export interface PresetModelSource {
  * 旧自动补全值，新的解析不再使用它。
  */
 export const CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW = 272_000;
-export const LEGACY_GPT_CONTEXT_WINDOW_CAP =
-  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW;
 
 /**
  * 本地已经核对过、且不依赖某一家中转地址的精确模型元数据。

@@ -1307,8 +1307,9 @@ mod tests {
             .append(true)
             .open(&path)
             .expect("open");
-        let half = &second[..second.len() / 2];
-        file.write_all(half.as_bytes()).expect("write half");
+        let midpoint = second.len() / 2;
+        file.write_all(&second.as_bytes()[..midpoint])
+            .expect("write half");
         let snapshot = std::fs::metadata(&path).expect("meta").len();
 
         let (events, next_offset) = read_events_from(&path, first_len, snapshot).expect("read");
@@ -1317,7 +1318,7 @@ mod tests {
         assert_eq!(next_offset, first_len);
 
         // 补写完剩余部分后，下一轮能完整读到该事件
-        file.write_all(second[second.len() / 2..].as_bytes())
+        file.write_all(&second.as_bytes()[midpoint..])
             .expect("write rest");
         writeln!(file).expect("newline");
         let final_size = std::fs::metadata(&path).expect("meta").len();

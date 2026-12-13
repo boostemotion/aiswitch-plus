@@ -1131,7 +1131,7 @@ mod tests {
         selective_migrate_local_home(&source, &target, &target).expect("selective migration");
 
         assert!(!junction::exists(&source).unwrap_or(false));
-        assert!(junction::exists(&source.join("sessions")).expect("sessions should be a Junction"));
+        assert!(junction::exists(source.join("sessions")).expect("sessions should be a Junction"));
         assert_eq!(
             fs::read_to_string(source.join("config.toml")).unwrap(),
             "config"
@@ -1141,7 +1141,7 @@ mod tests {
             "history"
         );
         assert!(source.join("plugins").is_dir());
-        assert!(!junction::exists(&source.join("plugins")).unwrap_or(false));
+        assert!(!junction::exists(source.join("plugins")).unwrap_or(false));
     }
 
     #[test]
@@ -1157,7 +1157,7 @@ mod tests {
         restore_legacy_root_junction(&source, &target).expect("restore local root");
 
         assert!(!junction::exists(&source).unwrap_or(false));
-        assert!(junction::exists(&source.join("sessions")).expect("sessions should remain linked"));
+        assert!(junction::exists(source.join("sessions")).expect("sessions should remain linked"));
         assert_eq!(
             fs::read_to_string(source.join("config.toml")).unwrap(),
             "config"

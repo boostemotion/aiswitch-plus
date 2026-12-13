@@ -2615,7 +2615,6 @@ pub(crate) fn launch_session_resume_terminal(
 ///
 /// 设置里配了全局代理时，代理变量写在脚本里交给命令（脚本只给本人读写）。agy 登录自己
 /// 把代理拼进命令（含 SOCKS5），走 [`launch_terminal_running_with_exit_file`]，不经这里。
-
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
     let proxy_env = crate::proxy::http_client::get_current_proxy_url()
         .map(|url| crate::services::claude_account::login::global_proxy_env(&url, false, |_| false))

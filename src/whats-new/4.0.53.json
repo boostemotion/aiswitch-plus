@@ -24,17 +24,10 @@
     },
     {
       "type": "fix",
-      "zh": "Codex 保留你自己起的供应商 id，以前的会话可以接着用",
-      "zh-TW": "Codex 保留你自己取的供應商 id，以前的工作階段可以接著用",
-      "en": "Codex keeps your own provider ids, so older sessions can resume",
-      "ja": "Codex で独自のプロバイダー ID を保持し、以前のセッションを再開可能に"
-    },
-    {
-      "type": "fix",
-      "zh": "本地会话日志会记录并回填实际的思考档位，覆盖 Codex、OpenCode、Pi、Oh My Pi 和 Claude Code",
-      "zh-TW": "本機會話紀錄會記錄並回填實際的思考檔位，涵蓋 Codex、OpenCode、Pi、Oh My Pi 和 Claude Code",
-      "en": "Local session logs now record and backfill actual reasoning effort across Codex, OpenCode, Pi, Oh My Pi, and Claude Code",
-      "ja": "Codex、OpenCode、Pi、Oh My Pi、Claude Code のローカルセッション履歴で実際の推論強度を記録・補完"
+      "zh": "Codex 保留供应商 id，并记录本地会话的思考档位",
+      "zh-TW": "Codex 保留供應商 id，並記錄本機會話的思考檔位",
+      "en": "Codex keeps custom provider ids and records reasoning effort from local sessions",
+      "ja": "Codex で独自 ID を保持し、ローカル履歴の推論強度を記録"
     }
   ]
 }

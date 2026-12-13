@@ -390,8 +390,9 @@ pub async fn set_rtk_agent(agent: String, enabled: bool) -> Result<(), String> {
         if matches!(agent.as_str(), "opencode" | "agy") {
             let path = agent_paths()?.into_iter().find(|(id, _, _, _)| *id == agent).ok_or("Unknown agent")?.1;
             let bin = rtk_binary();
-            if enabled && bin.is_some() {
-                let version = hidden_command(bin.as_ref().unwrap()).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+            if enabled {
+                let installed = bin.as_deref().ok_or("RTK is not installed")?;
+                let version = hidden_command(installed).arg("--version").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
                 if !version.status.success() || !supported_version(&String::from_utf8_lossy(&version.stdout)) { return Err("RTK 1.1.0 or newer is required".into()); }
             }
             return set_native_plugin(bin.as_deref(), &agent, &path, enabled);

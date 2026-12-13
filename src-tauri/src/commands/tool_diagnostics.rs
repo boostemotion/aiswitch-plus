@@ -52,7 +52,7 @@ impl ToolUpdateLogEntry {
             exit_code,
             stdout,
             stderr,
-            error: launch_error.map(|error| limit_tool_log_text(error)),
+            error: launch_error.map(limit_tool_log_text),
         }
     }
 }

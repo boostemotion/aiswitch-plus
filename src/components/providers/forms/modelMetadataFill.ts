@@ -3,7 +3,7 @@
 
 import {
   isGptModelId,
-  LEGACY_GPT_CONTEXT_WINDOW_CAP,
+  CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW,
   positiveInteger,
   type KnownModelMetadata,
 } from "@/lib/modelMetadata";
@@ -56,9 +56,10 @@ export function fillCodexCatalogModel<T extends CodexCatalogModel>(
   } else if (
     options?.replaceLegacyGptContextWindow &&
     isGptModelId(row.model) &&
-    positiveInteger(row.contextWindow) === LEGACY_GPT_CONTEXT_WINDOW_CAP &&
+    positiveInteger(row.contextWindow) ===
+      CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW &&
     metadata.contextWindow !== undefined &&
-    metadata.contextWindow !== LEGACY_GPT_CONTEXT_WINDOW_CAP
+    metadata.contextWindow !== CHATGPT_SUBSCRIPTION_CONTEXT_WINDOW
   ) {
     next.contextWindow = String(metadata.contextWindow);
   }
