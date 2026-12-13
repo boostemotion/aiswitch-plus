@@ -454,6 +454,57 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
   });
 });
 
+describe("UsageScriptModal OpenCode V2 credentials", () => {
+  const testApiKey = ["sk", "test", "command", "v2"].join("-");
+  const openCodeProvider: Provider = {
+    id: "command",
+    name: "command",
+    settingsConfig: {
+      package: "@ai-sdk/openai",
+      models: {},
+      settings: {
+        baseURL: "https://api.commandcode.ai/provider/v1/",
+        apiKey: testApiKey,
+      },
+    },
+    meta: {
+      usage_script: {
+        enabled: true,
+        language: "javascript",
+        code: "",
+        templateType: "token_plan",
+        codingPlanProvider: "command_code",
+      },
+    },
+  };
+
+  it("reads credentials from native V2 settings", async () => {
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <UsageScriptModal
+          provider={openCodeProvider}
+          appId="opencode"
+          isOpen
+          onClose={() => {}}
+          onSave={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.templateCustom" }),
+    );
+    expect(
+      screen.getByText("https://api.commandcode.ai/provider/v1"),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "apiKeyInput.show" }),
+    );
+    expect(screen.getByText(testApiKey)).toBeInTheDocument();
+  });
+});
+
 describe("UsageScriptModal WorkBuddy credentials", () => {
   const workbuddyProvider: Provider = {
     id: "workbuddy-deepseek",

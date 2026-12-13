@@ -75,6 +75,7 @@ export function useModelMetadataFill({
         const fromPreset = batch.sources.has("preset");
         const fromPi = batch.sources.has("pi");
         const fromOpenCodeHistory = batch.sources.has("opencode-history");
+        const fromOpenCodeDefault = batch.sources.has("opencode-default");
         const fromBuiltin = batch.sources.has("builtin");
         const fromModelsDev = batch.sources.has("models-dev");
         const fromOpenRouter = batch.sources.has("openrouter");
@@ -97,6 +98,7 @@ export function useModelMetadataFill({
             : []),
           ...(fromPi ? ["Pi"] : []),
           ...(fromOpenCodeHistory ? ["OpenCode 历史"] : []),
+          ...(fromOpenCodeDefault ? ["OpenCode"] : []),
           ...(fromBuiltin
             ? [
                 t("providerForm.modelMetadataSourceBuiltin", {
@@ -143,6 +145,8 @@ export function useModelMetadataFill({
         fallbackMetadata?: KnownModelMetadata;
         /** OpenCode 已经实际使用过的思考档位。 */
         historyMetadata?: KnownModelMetadata;
+        /** OpenCode 对当前 SDK 格式生成的默认思考档位。 */
+        defaultMetadata?: KnownModelMetadata;
       },
     ): void => {
       const fetchedMetadata = metadataFromFetchedModel(
@@ -163,6 +167,7 @@ export function useModelMetadataFill({
           reportedMetadata,
           fallbackMetadata: options?.fallbackMetadata,
           historyMetadata: options?.historyMetadata,
+          defaultMetadata: options?.defaultMetadata,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
         if (metadata && apply(metadata) && !options?.silent) {

@@ -34,6 +34,7 @@ import {
   modelSupportsImageInput,
   modelSupportsReasoning,
   OPENCODE_EXTRA_OPTION_DRAFT_PREFIX,
+  defaultOpenCodeReasoningEfforts,
   openCodeReasoningEfforts,
   withModelImageInput,
   withModelReasoning,
@@ -534,13 +535,36 @@ export function OpenCodeFormFields({
   const fillModelMetadataForRef = useRef<
     (id: string, silent?: boolean) => void
   >(() => {});
-  const fillModelMetadataFor = (id: string, silent?: boolean) =>
-    fillModelMetadata(
+  const fillModelMetadataFor = (id: string, silent?: boolean) => {
+    const currentModel = modelsRef.current[id];
+    const packageEfforts =
+      currentModel && modelDialect === "opencode"
+        ? defaultOpenCodeReasoningEfforts(npm)
+        : [];
+    const defaultMetadata =
+      currentModel &&
+      modelSupportsReasoning(currentModel, "opencode") &&
+      openCodeReasoningEfforts(currentModel).length === 0 &&
+      packageEfforts.length > 0
+        ? { reasoning: true, reasoningEfforts: packageEfforts }
+        : undefined;
+    return fillModelMetadata(
       id,
       (metadata) => {
         const current = modelsRef.current;
         if (!Object.prototype.hasOwnProperty.call(current, id)) return false;
-        const filled = fillOpenCodeModel(current[id], metadata);
+        const effectiveMetadata =
+          modelDialect === "opencode" &&
+          modelSupportsReasoning(current[id], "opencode") &&
+          !metadata.reasoningEfforts?.length &&
+          packageEfforts.length > 0
+            ? {
+                ...metadata,
+                reasoning: true,
+                reasoningEfforts: packageEfforts,
+              }
+            : metadata;
+        const filled = fillOpenCodeModel(current[id], effectiveMetadata);
         if (!metadataFilledAnything(current[id], filled)) return false;
         commitModels({ ...current, [id]: filled });
         return true;
@@ -555,8 +579,10 @@ export function OpenCodeFormFields({
           modelDialect === "opencode"
             ? historyMetadataRef.current[id]
             : undefined,
+        defaultMetadata,
       },
     );
+  };
   fillModelMetadataForRef.current = fillModelMetadataFor;
 
   // Pi often has an exact thinkingLevelMap for relay models whose own /models
@@ -569,9 +595,9 @@ export function OpenCodeFormFields({
     if (modelDialect !== "opencode" || !baseUrl.trim()) return;
     const timer = setTimeout(() => {
       Promise.all([
-        piApi.getModelMetadata(baseUrl),
+        piApi.getModelMetadata(baseUrl).catch(() => []),
         providerId?.trim()
-          ? getOpenCodeHistoryModelMetadata(providerId)
+          ? getOpenCodeHistoryModelMetadata(providerId).catch(() => [])
           : Promise.resolve([]),
       ])
         .then(([piRows, historyRows]) => {
@@ -588,9 +614,7 @@ export function OpenCodeFormFields({
           companionMetadataRef.current = piMetadata;
           historyMetadataRef.current = historyMetadata;
           for (const id of Object.keys(modelsRef.current)) {
-            if (piMetadata[id] || historyMetadata[id]) {
-              fillModelMetadataForRef.current(id, true);
-            }
+            fillModelMetadataForRef.current(id, true);
           }
         })
         .catch(() => {
@@ -603,7 +627,7 @@ export function OpenCodeFormFields({
         companionMetadataGeneration.current += 1;
       }
     };
-  }, [baseUrl, modelDialect, providerId]);
+  }, [baseUrl, modelDialect, npm, providerId]);
 
   const handleApplyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
     const next = { ...models };

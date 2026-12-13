@@ -175,6 +175,32 @@ describe("fillOpenCodeModel", () => {
     ).toEqual({ name: "m", reasoning: false });
   });
 
+  it("keeps legacy reasoning until OpenCode levels are known", () => {
+    expect(
+      fillOpenCodeModel({ name: "m", reasoning: true }, { reasoning: true }),
+    ).toEqual({ name: "m", reasoning: true });
+  });
+
+  it("fills inferred OpenCode defaults without suppressing its variants", () => {
+    expect(
+      fillOpenCodeModel(
+        { name: "m", capabilities: { reasoning: { supported: true } } },
+        {
+          reasoning: true,
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+      ),
+    ).toEqual({
+      name: "m",
+      capabilities: {
+        reasoning: {
+          supported: true,
+          effort: ["low", "medium", "high"],
+        },
+      },
+    });
+  });
+
   it("only fills the missing half of limit", () => {
     expect(
       fillOpenCodeModel(

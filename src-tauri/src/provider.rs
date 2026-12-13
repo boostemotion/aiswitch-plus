@@ -312,8 +312,22 @@ impl Provider {
                     .unwrap_or(url);
                 (base_url, pick("apiKey"))
             }
-            // OpenCode (OMO) nests credentials under `options` (the SDK options object).
-            AppType::OpenCode | AppType::Mcode => {
+            // OpenCode V2 uses `settings`; keep `options` as the V1 and live-import fallback.
+            AppType::OpenCode => {
+                let settings_node = settings.get("settings");
+                let options = settings.get("options");
+                let pick = |key: &str| {
+                    let current = str_at(settings_node.and_then(|node| node.get(key)));
+                    if current.is_empty() {
+                        str_at(options.and_then(|node| node.get(key)))
+                    } else {
+                        current
+                    }
+                };
+                (pick("baseURL"), pick("apiKey"))
+            }
+            // MiniMax Code still nests credentials under the SDK `options` object.
+            AppType::Mcode => {
                 let options = settings.get("options");
                 (
                     str_at(options.and_then(|o| o.get("baseURL"))),
@@ -2199,6 +2213,25 @@ mod tests {
             (
                 "https://api.deepseek.com/v1".to_string(),
                 "sk-opencode".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn resolve_credentials_opencode_v2_settings() {
+        let p = provider_with(json!({
+            "package": "@ai-sdk/openai",
+            "models": {},
+            "settings": {
+                "baseURL": "https://api.commandcode.ai/provider/v1",
+                "apiKey": "sk-command"
+            }
+        }));
+        assert_eq!(
+            p.resolve_usage_credentials(&AppType::OpenCode),
+            (
+                "https://api.commandcode.ai/provider/v1".to_string(),
+                "sk-command".to_string()
             )
         );
     }

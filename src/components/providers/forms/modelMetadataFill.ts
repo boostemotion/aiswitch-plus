@@ -28,6 +28,7 @@ import {
 import {
   openCodeReasoningCapability,
   openCodeReasoningEfforts,
+  modelSupportsReasoning,
   withModelReasoning,
   withOpenCodeReasoningEfforts,
 } from "./helpers/opencodeFormUtils";
@@ -198,16 +199,13 @@ export function fillOpenCodeModel(
   const capability = openCodeReasoningCapability(next);
   const explicitlyDisabled =
     model.reasoning === false || capability?.supported === false;
-  if (
-    !explicitlyDisabled &&
-    (metadata.reasoning === true || metadata.reasoningEfforts?.length)
-  ) {
+  const supportsReasoning =
+    metadata.reasoning === true || modelSupportsReasoning(model, "opencode");
+  const efforts = metadata.reasoningEfforts;
+  if (!explicitlyDisabled && supportsReasoning && efforts?.length) {
     next = withModelReasoning(next, true, "opencode");
-    if (
-      metadata.reasoningEfforts?.length &&
-      openCodeReasoningEfforts(next).length === 0
-    ) {
-      next = withOpenCodeReasoningEfforts(next, metadata.reasoningEfforts);
+    if (openCodeReasoningEfforts(next).length === 0) {
+      next = withOpenCodeReasoningEfforts(next, efforts);
     }
   }
   return next;

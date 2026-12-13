@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  defaultOpenCodeReasoningEfforts,
   isStructuredNativeOpencodeConfig,
   openCodeReasoningEfforts,
   parseOpencodeConfig,
@@ -9,6 +10,21 @@ import {
 } from "@/components/providers/forms/helpers/opencodeFormUtils";
 
 describe("OpenCode native structured editor support", () => {
+  it("matches OpenCode's built-in OpenAI variant sets", () => {
+    expect(
+      defaultOpenCodeReasoningEfforts("@ai-sdk/openai-compatible"),
+    ).toEqual(["low", "medium", "high"]);
+    expect(defaultOpenCodeReasoningEfforts("@ai-sdk/openai")).toEqual([
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(defaultOpenCodeReasoningEfforts("vendor/custom")).toEqual([]);
+  });
+
   it("upgrades a V1 provider fragment without leaving duplicate root fields", () => {
     const upgraded = upgradeOpencodeFragmentToNative({
       npm: "@ai-sdk/openai-compatible",

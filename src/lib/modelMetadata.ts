@@ -50,6 +50,7 @@ export type ModelMetadataSource =
   | "preset"
   | "pi"
   | "opencode-history"
+  | "opencode-default"
   | "builtin"
   | "models-dev"
   | "openrouter";
@@ -510,6 +511,8 @@ export function resolveModelMetadata(
     fallbackMetadata?: KnownModelMetadata;
     /** OpenCode 已经实际使用过的思考档位。 */
     historyMetadata?: KnownModelMetadata;
+    /** OpenCode 对当前 SDK 格式生成的默认思考档位。 */
+    defaultMetadata?: KnownModelMetadata;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -567,6 +570,10 @@ export function resolveModelMetadata(
 
   if (options.historyMetadata) {
     add("opencode-history", options.historyMetadata);
+  }
+
+  if (options.defaultMetadata) {
+    add("opencode-default", options.defaultMetadata);
   }
 
   if (options.openRouterModels) {

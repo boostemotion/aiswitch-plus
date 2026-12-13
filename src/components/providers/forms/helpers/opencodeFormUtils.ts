@@ -358,6 +358,27 @@ export function openCodeReasoningEfforts(model: OpenCodeModel): string[] {
     : [];
 }
 
+/**
+ * Variants OpenCode generates when an OpenAI-compatible provider omits an
+ * explicit effort list. Keeping this in sync with OpenCode prevents AIswitch+
+ * from writing an empty capabilities block that suppresses those defaults.
+ */
+export function defaultOpenCodeReasoningEfforts(
+  apiFormat: string | undefined,
+): string[] {
+  const value = apiFormat?.trim().toLowerCase() ?? "";
+  if (
+    value.endsWith("openai-compatible") ||
+    value.includes("openai-compatible/")
+  ) {
+    return ["low", "medium", "high"];
+  }
+  if (value.endsWith("/openai") || value.endsWith("/openai/responses")) {
+    return ["none", "minimal", "low", "medium", "high", "xhigh"];
+  }
+  return [];
+}
+
 function withOpenCodeReasoningCapability(
   model: OpenCodeModel,
   update: (reasoning: OpenCodeReasoningCapability) => void,

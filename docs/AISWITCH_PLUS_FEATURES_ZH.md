@@ -5,7 +5,7 @@
 ## 本次同步结论
 
 - 2026-12-13：请求日志在模型名后显示思考程度。代理请求从 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level 或 Antigravity `@effort-*` 提取；本地会话同步补齐 Codex `turn_context.effort`、OpenCode `model.variant`、Pi/Oh My Pi `thinkingLevel`，Claude Code 通过 `api-request.params.output_config.effort` 与回复关联。升级后会一次性回填可确认的历史记录，未知档位保持为空。
-- 2026-12-13：OpenCode 模型详情新增图形化「思考档位」开关，直接编辑官方 V2 `capabilities.reasoning.effort`。选择模型或打开已有供应商时，会依次采用供应商 `/models`、同地址预设/Pi `thinkingLevelMap`、models.dev 和 OpenCode 历史中实际用过的 variant 自动识别支持档位，不再要求手写 JSON；原有的显式关闭值保持不变。
+- 2026-12-13：OpenCode 模型详情新增图形化「思考档位」开关，直接编辑官方 V2 `capabilities.reasoning.effort`。打开已有供应商时会扫描全部模型，依次采用供应商 `/models`、同地址预设/Pi `thinkingLevelMap`、models.dev、历史实际 variant 和 OpenCode SDK 默认档位自动填充，不再要求手写 JSON。额度查询同时兼容 V2 `settings.baseURL/apiKey` 与旧版 `options`，Command Code 等套餐额度可正常读取。
 - 2026-12-13：OpenCode V2 原生配置校验按官方 schema 接受可选的 `capabilities.tools/input/output/temperature`，并支持只声明 `capabilities.reasoning.effort` 的模型；不会再因缺少其他 capabilities 子字段而误判整份配置无效。
 - 2026-12-13：完成通知升级为独立「通知监控」页面，并按 Agent 分别启用或暂停；新增 OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成与错误跟踪。
 - 2026-12-13：上游底座从 `4.0.52` 推进到 `4.0.53`，合并 35 个上游提交。新增每个官方账号独立供应商卡片、按供应商控制上游请求流式/非流式、导入本机未纳管 MCP、Grok Build 官方配置编辑、Codex 0.177 供应商 ID 兼容、Codex 自管 MCP 保留、Codex Fast/长上下文计价、会话只看章节和 Windows Scoop 工具升级。
@@ -83,7 +83,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-2026-12-13 的 OpenCode 思考档位与通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建和全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5282/5282；OpenCode 图形化档位、Pi 映射、历史 variant 合并及 V1/V2 原生配置写入均有定向前端与 Rust 测试。设置/导航/语言/命令注册重点测试以及 17 项监控后端测试继续通过；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
+2026-12-13 的 OpenCode 思考档位、V2 凭据与通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建和全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5288/5288；OpenCode 图形化档位、全模型自动补全、SDK 默认 variant、Pi 映射、历史 variant 合并、V1/V2 原生配置写入及 Command Code V2 凭据均有定向前端与 Rust 测试。设置/导航/语言/命令注册重点测试以及 17 项监控后端测试继续通过；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
 
 2026-12-11 的 `4.0.52` 历史验证为：全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。
 

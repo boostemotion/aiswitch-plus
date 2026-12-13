@@ -231,6 +231,80 @@ describe("OpenCodeFormFields", () => {
     expect(openCodeHistoryModelMetadata).toHaveBeenCalledWith("command");
   });
 
+  it("uses OpenCode's package variants when a relay reports no levels", async () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { props } = renderOpenCodeForm({
+      npm: "@ai-sdk/openai-compatible",
+      baseUrl: "https://api.relay.example/v1",
+      models: {
+        "relay/model": { name: "Relay Model", reasoning: true },
+      },
+    });
+
+    await waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenCalledWith({
+        "relay/model": {
+          name: "Relay Model",
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ["low", "medium", "high"],
+            },
+          },
+        },
+      }),
+    );
+  });
+
+  it("fills every existing model from models.dev even without Pi metadata", async () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.json(
+          JSON.stringify({
+            example: {
+              api: "https://api.example.com/v1",
+              models: {
+                "relay/qwen": {
+                  reasoning: true,
+                  reasoning_options: [
+                    {
+                      type: "effort",
+                      values: ["none", "low", "high", "xhigh"],
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    const { props } = renderOpenCodeForm({
+      npm: "vendor/custom",
+      models: {
+        "relay/qwen": { name: "Relay Qwen", reasoning: true },
+      },
+    });
+
+    await waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenCalledWith({
+        "relay/qwen": {
+          name: "Relay Qwen",
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ["none", "low", "high", "xhigh"],
+            },
+          },
+        },
+      }),
+    );
+  });
+
   it("checks configured models and removes the ones unchecked on apply", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "kimi-k2", ownedBy: "moonshot" },

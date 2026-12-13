@@ -360,13 +360,16 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
           };
-        } else if (
-          appId === "opencode" ||
-          appId === "dsh" ||
-          appId === "mcode" ||
-          appId === "zcode"
-        ) {
-          // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
+        } else if (appId === "opencode") {
+          // OpenCode V2 写进 settings；旧的 V1 / 导入配置仍可能在 options。
+          const settings = (config as any).settings || {};
+          const options = (config as any).options || {};
+          return {
+            apiKey: settings.apiKey || options.apiKey,
+            baseUrl: settings.baseURL || options.baseURL,
+          };
+        } else if (appId === "dsh" || appId === "mcode" || appId === "zcode") {
+          // DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
