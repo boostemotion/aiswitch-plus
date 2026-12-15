@@ -1096,7 +1096,15 @@
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
-    "updateTo": "v{{version}} 버전으로 업데이트",
+    "updateTo": "Download and install v{{version}}",
+    "downloadUpdate": "Download v{{version}}",
+    "selfUpdate": {
+      "title": "AIswitch+ self update",
+      "source": "GitHub Release · boostemotion/aiswitch-plus · builds-latest",
+      "current": "Current version",
+      "check": "Check AIswitch+ updates",
+      "checking": "Checking AIswitch+..."
+    },
     "updating": "업데이트 중...",
     "checking": "확인 중...",
     "upToDate": "이미 최신 버전입니다.",
@@ -1298,15 +1306,18 @@
     "piConfigDir": "Pi Configuration Directory",
     "ompConfigDir": "Oh My Pi Configuration Directory",
     "upstream": {
-      "title": "Upstream AIswitch+",
+      "title": "Upstream CC Switch",
+      "source": "farion1231/cc-switch · manual follow-up only",
       "baseline": "Baseline v{{version}}",
       "latest": "Latest v{{version}}",
+      "notChecked": "Not checked yet",
       "available": "New upstream release",
       "error": "Check failed",
+      "note": "Reminder only: never installs upstream CC Switch and does not affect AIswitch+ updates.",
       "notes": "Upstream release notes",
       "noNotes": "No release notes available",
-      "check": "Check upstream",
-      "releases": "Upstream releases"
+      "check": "Check upstream release",
+      "releases": "Open upstream releases"
     },
     "repairCodexSessionVisibilityCompleted": "已恢复 {{files}} 个会话文件和 {{rows}} 条索引记录到 {{provider}} 历史",
     "codexHistory": {

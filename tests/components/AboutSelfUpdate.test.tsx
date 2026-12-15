@@ -1,45 +1,48 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   installUpdateAndRestart: vi.fn(async () => true),
   checkUpdates: vi.fn(),
   openPortableUpdateDownload: vi.fn(),
+  openExternal: vi.fn(),
   refreshAutoUpdate: vi.fn(async () => {}),
   checkUpdate: vi.fn(),
   resetDismiss: vi.fn(),
+  refreshUpstream: vi.fn(async () => {}),
+  updateState: {
+    hasUpdate: true,
+    updateInfo: {
+      availableVersion: "4.0.53.4",
+      notes: "修复说明",
+    },
+    checkUpdate: vi.fn(),
+    resetDismiss: vi.fn(),
+    isChecking: false,
+    autoUpdateSupported: true,
+    autoUpdateDownloading: false,
+    readyUpdate: null as { version: string } | null,
+    refreshAutoUpdate: vi.fn(async () => {}),
+    startAutoDownload: vi.fn(),
+    upstreamUpdate: null as any,
+    upstreamChecking: false,
+    upstreamError: false,
+    refreshUpstream: vi.fn(),
+  },
 }));
 
-vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "4.0.53+2" }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "4.0.53+3" }));
 vi.mock("@/lib/api", () => ({
   settingsApi: {
     installUpdateAndRestart: mocks.installUpdateAndRestart,
     checkUpdates: mocks.checkUpdates,
     openPortableUpdateDownload: mocks.openPortableUpdateDownload,
-    openExternal: vi.fn(),
+    openExternal: mocks.openExternal,
   },
   providersApi: { updateTrayMenu: vi.fn() },
 }));
 vi.mock("@/contexts/UpdateContext", () => ({
-  useUpdate: () => ({
-    hasUpdate: true,
-    updateInfo: {
-      availableVersion: "4.0.53.3",
-      notes: "修复说明",
-    },
-    checkUpdate: mocks.checkUpdate,
-    resetDismiss: mocks.resetDismiss,
-    isChecking: false,
-    autoUpdateSupported: true,
-    autoUpdateDownloading: false,
-    readyUpdate: null,
-    refreshAutoUpdate: mocks.refreshAutoUpdate,
-    startAutoDownload: vi.fn(),
-    upstreamUpdate: null,
-    upstreamChecking: false,
-    upstreamError: false,
-    refreshUpstream: vi.fn(),
-  }),
+  useUpdate: () => mocks.updateState,
 }));
 vi.mock("@/components/WhatsNewDialog", () => ({ WhatsNewDialog: () => null }));
 vi.mock("@/components/sessions/reader/SessionMarkdown", () => ({
@@ -52,12 +55,32 @@ vi.mock("@/lib/toast", () => ({
 import { AboutSection } from "@/components/settings/AboutSection";
 
 describe("AIswitch+ self update", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.updateState.hasUpdate = true;
+    mocks.updateState.updateInfo = {
+      availableVersion: "4.0.53.4",
+      notes: "修复说明",
+    };
+    mocks.updateState.autoUpdateSupported = true;
+    mocks.updateState.checkUpdate = mocks.checkUpdate;
+    mocks.updateState.resetDismiss = mocks.resetDismiss;
+    mocks.updateState.refreshAutoUpdate = mocks.refreshAutoUpdate;
+    mocks.updateState.refreshUpstream = mocks.refreshUpstream;
+  });
+
   it("downloads and installs the available AIswitch+ update in place", async () => {
     render(<AboutSection isPortable={false} autoUpdateEnabled={false} />);
-    expect(await screen.findByText(/4\.0\.53\.2/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/4\.0\.53\.3/)).length).toBeGreaterThan(
+      0,
+    );
+    expect(
+      screen.getByRole("heading", { name: "AIswitch+ self update" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/boostemotion\/aiswitch-plus/)).toBeInTheDocument();
 
     const button = screen.getByRole("button", {
-      name: /settings\.updateTo|4\.0\.53\.3/,
+      name: /Download and install v4\.0\.53\.4/,
     });
     fireEvent.click(button);
 
@@ -65,5 +88,73 @@ describe("AIswitch+ self update", () => {
       expect(mocks.installUpdateAndRestart).toHaveBeenCalledTimes(1),
     );
     expect(mocks.checkUpdates).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.refreshUpstream).not.toHaveBeenCalled();
+  });
+
+  it("checks AIswitch+ updates without touching the upstream channel", async () => {
+    mocks.updateState.hasUpdate = false;
+    mocks.updateState.updateInfo = null as any;
+    mocks.checkUpdate.mockResolvedValue("up-to-date");
+    render(<AboutSection isPortable={false} />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Check AIswitch+ updates",
+      }),
+    );
+    await waitFor(() => expect(mocks.checkUpdate).toHaveBeenCalledTimes(1));
+    expect(mocks.refreshUpstream).not.toHaveBeenCalled();
+    expect(mocks.installUpdateAndRestart).not.toHaveBeenCalled();
+    expect(mocks.openPortableUpdateDownload).not.toHaveBeenCalled();
+  });
+
+  it("downloads the portable zip instead of installing in place", async () => {
+    render(<AboutSection isPortable autoUpdateEnabled={false} />);
+    const button = await screen.findByRole("button", {
+      name: "Download v4.0.53.4",
+    });
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mocks.openPortableUpdateDownload).toHaveBeenCalledWith("4.0.53.4"),
+    );
+    expect(mocks.installUpdateAndRestart).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.refreshUpstream).not.toHaveBeenCalled();
+  });
+
+  it("shows downloaded and downloading state inside the self-update card", async () => {
+    mocks.updateState.readyUpdate = { version: "4.0.53.4" };
+    const { rerender } = render(
+      <AboutSection isPortable={false} autoUpdateEnabled />,
+    );
+    expect(await screen.findByText("Downloaded")).toBeInTheDocument();
+
+    mocks.updateState.readyUpdate = null;
+    mocks.updateState.autoUpdateDownloading = true;
+    rerender(<AboutSection isPortable={false} autoUpdateEnabled />);
+    expect(
+      screen.getByText("Downloading the new version in the background…"),
+    ).toBeInTheDocument();
+    mocks.updateState.autoUpdateDownloading = false;
+  });
+
+  it("toggles automatic downloads through the existing settings callback", async () => {
+    const onAutoSave = vi.fn(async () => true);
+    render(
+      <AboutSection
+        isPortable={false}
+        autoUpdateEnabled={false}
+        onAutoSave={onAutoSave}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("switch", {
+        name: "Download updates automatically",
+      }),
+    );
+    await waitFor(() =>
+      expect(onAutoSave).toHaveBeenCalledWith({ autoUpdateEnabled: true }),
+    );
+    expect(mocks.refreshAutoUpdate).toHaveBeenCalled();
   });
 });

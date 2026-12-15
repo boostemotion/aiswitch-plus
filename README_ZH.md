@@ -1,6 +1,8 @@
-# AIswitch+ v4（4.0.53.2）
+# AIswitch+ v4（4.0.53.3）
 
-本仓库在 CC Switch 官方 `4.0.53` 新版底座上保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令与模型上下文自动匹配等必要增强。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP、Skills 与 Prompts 等功能沿用上游。
+本仓库在 CC Switch 官方 `4.0.53` 新版底座（内部 semver `4.0.53+3`）上保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令、模型上下文自动匹配、请求日志与本地会话思考档位展示，以及显式单次调用的「协作代理」固定 Pi Worker（默认 coder，可按需使用 builder/verifier 角色，异步派发并安全唤醒原会话）。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP、Skills 与 Prompts 等功能沿用上游。
+
+设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `builds-latest`，Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。
 
 [特色清单与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [验证记录](docs/maintenance/upstream-rebuild-zh.md) · [Windows 构建](docs/maintenance/windows-build-zh.md) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)
 

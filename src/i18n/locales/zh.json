@@ -1096,7 +1096,15 @@
     "browseDirectory": "浏览目录",
     "resetDefault": "恢复默认目录（需保存后生效）",
     "checkForUpdates": "检查更新",
-    "updateTo": "更新到 v{{version}}",
+    "updateTo": "下载并安装 v{{version}}",
+    "downloadUpdate": "下载 v{{version}}",
+    "selfUpdate": {
+      "title": "AIswitch+ 自身更新",
+      "source": "GitHub Release · boostemotion/aiswitch-plus · builds-latest",
+      "current": "当前版本",
+      "check": "检查 AIswitch+ 更新",
+      "checking": "正在检查 AIswitch+..."
+    },
     "updating": "更新中...",
     "checking": "检查中...",
     "upToDate": "已是最新",
@@ -1298,15 +1306,18 @@
     "piConfigDir": "Pi 配置目录",
     "ompConfigDir": "Oh My Pi 配置目录",
     "upstream": {
-      "title": "上游 AIswitch+",
+      "title": "上游 CC Switch",
+      "source": "farion1231/cc-switch · 仅提醒人工跟进",
       "baseline": "当前底座 v{{version}}",
       "latest": "最新 v{{version}}",
+      "notChecked": "尚未检查",
       "available": "上游有新版本",
       "error": "检查失败",
+      "note": "仅提醒人工跟进：不会安装上游 CC Switch，也不影响 AIswitch+ 自身的更新。",
       "notes": "上游更新说明",
       "noNotes": "上游未提供更新说明",
-      "check": "检查上游",
-      "releases": "查看上游发布"
+      "check": "检查上游版本",
+      "releases": "打开上游发布页"
     },
     "repairCodexSessionVisibilityCompleted": "已恢复 {{files}} 个会话文件和 {{rows}} 条索引记录到 {{provider}} 历史",
     "codexHistory": {
