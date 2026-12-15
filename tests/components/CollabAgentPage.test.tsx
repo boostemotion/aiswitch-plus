@@ -29,6 +29,7 @@ const baseStatus = {
   workers: [
     {
       project: "D:/project",
+      role: "coder",
       sessionId: "session-1",
       model: "deepseek/deepseek-v4.1-flash",
       thinking: "high",
@@ -128,6 +129,35 @@ function mockApi(
         })),
       });
     }
+    if (command === "install_collab_skill") {
+      return Promise.resolve({
+        ...current,
+        apps: current.apps.map((app) =>
+          app.app === args?.app
+            ? { ...app, installed: true, outdated: false }
+            : app,
+        ),
+      });
+    }
+    if (command === "uninstall_collab_skill") {
+      return Promise.resolve({
+        ...current,
+        apps: current.apps.map((app) =>
+          app.app === args?.app
+            ? { ...app, installed: false, outdated: false }
+            : app,
+        ),
+      });
+    }
+    if (command === "reset_collab_worker") {
+      return Promise.resolve(
+        JSON.stringify({
+          project: args?.project,
+          role: args?.role,
+          reset: true,
+        }),
+      );
+    }
     return Promise.resolve(current);
   });
 }
@@ -172,6 +202,9 @@ describe("CollabAgentPage", () => {
     const installButton = await screen.findByRole("button", {
       name: "安装到全部主代理",
     });
+    expect(
+      screen.queryByRole("button", { name: "卸载 Skill" }),
+    ).not.toBeInTheDocument();
     fireEvent.click(installButton);
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("install_collab_all"),
@@ -217,6 +250,50 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByRole("button", { name: "已是最新" }),
     ).toBeDisabled();
+  });
+
+  it("uninstalls a single agent skill and refreshes its installed state", async () => {
+    renderPage();
+    await screen.findByText("com / deepseek/deepseek-v4.1-flash");
+    expect(screen.getAllByRole("button", { name: "卸载 Skill" })).toHaveLength(
+      3,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "卸载 Skill" })[0]);
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("uninstall_collab_skill", {
+        app: "codex",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: "卸载 Skill" }),
+      ).toHaveLength(2),
+    );
+    expect(
+      screen.getByRole("button", { name: "安装 Skill" }),
+    ).toBeInTheDocument();
+  });
+
+  it("resets only the fixed worker role shown in the session list", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          role: "builder",
+          sessionId: "builder-session-1",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("builder-session-1")).toBeInTheDocument();
+    expect(screen.getAllByText(/builder/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "重置会话" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("reset_collab_worker", {
+        project: "D:/project",
+        role: "builder",
+      }),
+    );
   });
 
   it("lets the user choose a model and thinking level and saves the config", async () => {

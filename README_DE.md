@@ -1,4 +1,4 @@
-# AIswitch+ v4 (4.0.53.1)
+# AIswitch+ v4 (4.0.53.2)
 
 Dieser Fork basiert auf der aktuellen CC-Switch-Oberfläche und ergänzt Datenmigration, ZIP-Verlaufstransfer, Sitzungspapierkorb, YOLO, Abschlussmeldungen und Plugin-Verwaltung. Stack und MiniMax Code übernehmen die Upstream-Implementierung.
 

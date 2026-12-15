@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   resetDismiss: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "4.0.53+1" }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "4.0.53+2" }));
 vi.mock("@/lib/api", () => ({
   settingsApi: {
     installUpdateAndRestart: mocks.installUpdateAndRestart,
@@ -24,7 +24,7 @@ vi.mock("@/contexts/UpdateContext", () => ({
   useUpdate: () => ({
     hasUpdate: true,
     updateInfo: {
-      availableVersion: "4.0.53.2",
+      availableVersion: "4.0.53.3",
       notes: "修复说明",
     },
     checkUpdate: mocks.checkUpdate,
@@ -54,10 +54,10 @@ import { AboutSection } from "@/components/settings/AboutSection";
 describe("AIswitch+ self update", () => {
   it("downloads and installs the available AIswitch+ update in place", async () => {
     render(<AboutSection isPortable={false} autoUpdateEnabled={false} />);
-    expect(await screen.findByText(/4\.0\.53\.1/)).toBeInTheDocument();
+    expect(await screen.findByText(/4\.0\.53\.2/)).toBeInTheDocument();
 
     const button = screen.getByRole("button", {
-      name: /settings\.updateTo|4\.0\.53\.2/,
+      name: /settings\.updateTo|4\.0\.53\.3/,
     });
     fireEvent.click(button);
 

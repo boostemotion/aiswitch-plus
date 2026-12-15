@@ -100,12 +100,14 @@ function projectKey(project: string) {
     .slice(0, 24);
 }
 
-function stateFile(root: string, project: string) {
-  return path.join(root, "projects", `${projectKey(project)}.json`);
+function stateFile(root: string, project: string, role = "coder") {
+  const base =
+    role === "coder" ? projectKey(project) : `${projectKey(project)}.${role}`;
+  return path.join(root, "projects", `${base}.json`);
 }
 
-function readState(root: string, project: string) {
-  return JSON.parse(fs.readFileSync(stateFile(root, project), "utf8"));
+function readState(root: string, project: string, role = "coder") {
+  return JSON.parse(fs.readFileSync(stateFile(root, project, role), "utf8"));
 }
 
 function readJob(root: string, jobId: string) {
@@ -172,7 +174,7 @@ async function waitForTerminal(
       job.wakeStatus !== "pending"
     ) {
       try {
-        const state = readState(root, project);
+        const state = readState(root, project, job.role || "coder");
         if (
           state.lastJobId === jobId &&
           (state.lastStatus === "done" || state.lastStatus === "failed") &&
@@ -187,6 +189,11 @@ async function waitForTerminal(
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
   throw new Error(`Timed out waiting for job ${jobId}`);
+}
+
+function wakePrompt(entry: { args: string[]; stdin: string }) {
+  const messageIndex = entry.args.indexOf("--message");
+  return messageIndex >= 0 ? entry.args[messageIndex + 1] || "" : entry.stdin;
 }
 
 function readWakeLog(file: string) {
@@ -310,7 +317,7 @@ describe("aiswitch-collab worker bridge v2", () => {
         sessionEnv: { CODEX_SESSION_ID: "codex-session-123" },
         sessionId: "codex-session-123",
         cliEnv: "CODEX_CLI_PATH",
-        expectedArgs: ["exec", "resume", "codex-session-123", "-"],
+        expectedArgs: ["queue", "--thread", "codex-session-123", "--message"],
       },
       {
         agent: "claude",
@@ -363,11 +370,18 @@ describe("aiswitch-collab worker bridge v2", () => {
       const entries = readWakeLog(wakeLog);
       expect(entries).toHaveLength(1);
       const args: string[] = entries[0].args;
-      expect(args).toEqual(testCase.expectedArgs);
-      const prompt: string = entries[0].stdin;
-      expect(args.some((arg) => arg.includes("Worker completion event"))).toBe(
-        false,
-      );
+      let prompt: string;
+      if (testCase.agent === "codex") {
+        expect(args.slice(0, 4)).toEqual(testCase.expectedArgs);
+        expect(args[5]).toBe("--resume");
+        prompt = args[4] || "";
+      } else {
+        expect(args).toEqual(testCase.expectedArgs);
+        prompt = entries[0].stdin;
+        expect(
+          args.some((arg) => arg.includes("Worker completion event")),
+        ).toBe(false);
+      }
       expect(prompt).toContain("[aiswitch-collab] Worker completion event");
       expect(prompt).toContain("not a new user task");
       expect(prompt).toContain("finished: done");
@@ -404,7 +418,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(state.wakeStatus).toBe("success");
 
     const [entry] = readWakeLog(wakeLog);
-    const prompt: string = entry.stdin;
+    const prompt: string = wakePrompt(entry);
     expect(prompt).toContain("finished: failed");
     expect(prompt).toContain("MOCK_PI_FAILURE: boom");
     expect(prompt).toContain("Only report done/failed and this worker summary");
@@ -647,6 +661,129 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(argValue(argsEntries[1], "--provider")).toBe("new-provider");
     expect(argValue(argsEntries[1], "--model")).toBe("new-model");
     expect(argValue(argsEntries[1], "--thinking")).toBe("xhigh");
+  });
+
+  it("treats legacy no-role state as coder, isolates roles, and resets only the targeted role", async () => {
+    const { root, project, env } = makeWorkspace();
+    const projectsDir = path.join(root, "projects");
+    fs.mkdirSync(projectsDir, { recursive: true });
+    fs.writeFileSync(
+      stateFile(root, project, "coder"),
+      JSON.stringify({
+        version: 1,
+        project,
+        sessionId: "legacy-coder-session",
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        runs: 2,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        lastUsedAt: "2026-01-02T00:00:00.000Z",
+        lastStatus: "done",
+        lastError: "",
+      }),
+      "utf8",
+    );
+    env.MOCK_PI_SLEEP_MS = "700";
+
+    const coder = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK coder", "--no-wake"],
+      env,
+    );
+    expect(coder.result.status).toBe(0);
+    expect(coder.json.role).toBe("coder");
+
+    const busySameRole = send(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_OK coder2", "--no-wake"],
+      env,
+    );
+    expect(busySameRole.result.status).not.toBe(0);
+    expect(busySameRole.json.code).toBe("PROJECT_BUSY");
+
+    const builder = send(
+      root,
+      project,
+      ["--role", "builder", "--prompt", "TASK_OK builder", "--no-wake"],
+      env,
+    );
+    expect(builder.result.status).toBe(0);
+    expect(builder.json.role).toBe("builder");
+
+    const [coderDone, builderDone] = await Promise.all([
+      waitForTerminal(root, project, coder.json.jobId),
+      waitForTerminal(root, project, builder.json.jobId),
+    ]);
+    expect(coderDone.job.role).toBe("coder");
+    expect(coderDone.job.sessionId).toBe("legacy-coder-session");
+    expect(coderDone.state.role).toBe("coder");
+    expect(coderDone.state.sessionId).toBe("legacy-coder-session");
+    expect(coderDone.state.runs).toBe(3);
+    expect(fs.existsSync(stateFile(root, project, "coder"))).toBe(true);
+
+    expect(builderDone.job.role).toBe("builder");
+    expect(builderDone.job.sessionId).not.toBe("legacy-coder-session");
+    expect(builderDone.state.role).toBe("builder");
+    expect(builderDone.state.sessionId).toBe(builderDone.job.sessionId);
+    expect(builderDone.job.logPath).toContain(".builder-");
+    const builderLog = fs.readFileSync(builderDone.job.logPath, "utf8");
+    expect(builderLog).toContain("[role] builder");
+    expect(builderLog).toContain("[session] " + builderDone.job.sessionId);
+    expect(fs.existsSync(stateFile(root, project, "builder"))).toBe(true);
+    const oldBuilderSession = builderDone.job.sessionId;
+
+    const resetBuilder = runBridge(
+      root,
+      ["reset", "--project", project, "--role", "builder"],
+      env,
+    );
+    expect(resetBuilder.result.status).toBe(0);
+    expect(resetBuilder.json.role).toBe("builder");
+    expect(fs.existsSync(stateFile(root, project, "builder"))).toBe(false);
+    expect(fs.existsSync(stateFile(root, project, "coder"))).toBe(true);
+    expect(readState(root, project, "coder").sessionId).toBe(
+      "legacy-coder-session",
+    );
+
+    env.MOCK_PI_SLEEP_MS = "0";
+    const builderAgain = send(
+      root,
+      project,
+      ["--role", "builder", "--prompt", "TASK_OK builder2", "--no-wake"],
+      env,
+    );
+    expect(builderAgain.result.status).toBe(0);
+    const builderAgainDone = await waitForTerminal(
+      root,
+      project,
+      builderAgain.json.jobId,
+    );
+    expect(builderAgainDone.job.sessionId).not.toBe(oldBuilderSession);
+
+    const resetCoder = runBridge(root, ["reset", "--project", project], env);
+    expect(resetCoder.result.status).toBe(0);
+    expect(resetCoder.json.role).toBe("coder");
+    expect(fs.existsSync(stateFile(root, project, "coder"))).toBe(false);
+    expect(fs.existsSync(stateFile(root, project, "builder"))).toBe(true);
+    expect(readState(root, project, "builder").sessionId).toBe(
+      builderAgainDone.job.sessionId,
+    );
+  });
+
+  it("rejects invalid role slugs", () => {
+    const { root, project, env } = makeWorkspace();
+    const sent = send(
+      root,
+      project,
+      ["--role", "../builder", "--prompt", "TASK_OK", "--no-wake"],
+      env,
+    );
+    expect(sent.result.status).not.toBe(0);
+    expect(sent.json.ok).toBe(false);
+    expect(sent.json.code).toBe("INVALID_ROLE");
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

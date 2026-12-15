@@ -37,6 +37,7 @@ pub struct CollabPiModel {
 #[serde(rename_all = "camelCase")]
 pub struct CollabWorkerSummary {
     pub project: String,
+    pub role: String,
     pub session_id: String,
     pub model: String,
     pub thinking: String,
@@ -98,11 +99,12 @@ fn app_config_root(app: &AppType) -> PathBuf {
     }
 }
 
+fn skill_dir(app: &AppType) -> PathBuf {
+    app_config_root(app).join("skills").join(SKILL_NAME)
+}
+
 fn skill_path(app: &AppType) -> PathBuf {
-    app_config_root(app)
-        .join("skills")
-        .join(SKILL_NAME)
-        .join("SKILL.md")
+    skill_dir(app).join("SKILL.md")
 }
 
 fn find_pi_cli() -> Option<PathBuf> {
@@ -407,10 +409,11 @@ fn list_collab_pi_models_inner() -> Result<Vec<CollabPiModel>, String> {
 fn skill_markdown() -> String {
     let bridge = bridge_path().to_string_lossy().replace('\\', "/");
     format!(
-        "---\nname: aiswitch-collab\ndescription: 仅在用户当前消息显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得因普通编码任务自动使用。Use ONLY when the user's current message explicitly invokes the aiswitch-collab skill or explicitly asks to dispatch the fixed Pi Worker. Never use this skill automatically for ordinary coding tasks.\n---\n\n# AIswitch Collaboration Worker\n\nThis is an explicit-only, single-task workflow. It is NOT a project-wide or persistent mode.\n\n## When to use\n\n- Use ONLY when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker.\n- Never use this skill automatically for ordinary coding tasks, and never make a project permanently collaborative.\n- The trigger is single-use. If the user has not explicitly invoked it again in a new message, return to normal coding-agent behavior.\n\n## Dispatch steps (main agent)\n\n1. Understand the user's request.\n2. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands.\n3. From the project directory run:\n\n   node \"{}\" send --project \"<project>\" --task-file \"<project>/.aiswitch-collab-task.md\"\n\n4. Remove the brief after dispatch; the bridge already stored its content in the job file.\n5. Reply briefly that the task was dispatched, include the job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n6. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\nThe bridge reuses one fixed Pi worker session per project. Use `reset` only when the user explicitly asks. Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Completion wake\n\n- A worker completion wake is not a new user task.\n- Report only done/failed, the short worker summary, and the log path.\n- Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. If the user explicitly asks for a review later, handle it separately.\n- The Pi Worker is responsible for completing the task, running necessary checks, and writing a concise summary.\n",
+        "---\nname: aiswitch-collab\ndescription: 仅在用户当前消息显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得因普通编码任务自动使用。Use ONLY when the user's current message explicitly invokes the aiswitch-collab skill or explicitly asks to dispatch the fixed Pi Worker. Never use this skill automatically for ordinary coding tasks.\n---\n\n# AIswitch Collaboration Worker\n\nThis is an explicit-only, single-task workflow. It is NOT a project-wide or persistent mode. Remembered: the fixed Pi session, not an automatic trigger mode（记住的是固定会话，不是自动触发模式）. After one invocation, ordinary later messages must explicitly invoke `aiswitch-collab` or explicitly ask for a fixed Pi Worker / Pi subagent again; otherwise return to normal coding-agent behavior.\n\n## When to use\n\n- Use ONLY when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker.\n- Never use this skill automatically for ordinary coding tasks, and never make a project permanently collaborative.\n- The trigger is single-use. If the user has not explicitly invoked it again in a new message, return to normal coding-agent behavior.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one `coder`.\n- Pass `--role <role>` with a safe slug: `coder` (implement/fix), `builder` (build/compile), `verifier` (tests/verification), or another safe slug. Each (project, role) keeps its own fixed Pi session, state and lock.\n- Only add `builder` or `verifier` when the task benefits from it. Expensive compile or verification work can be dispatched to a fixed `builder` or `verifier` session after the `coder` finishes, so it runs in the background instead of occupying the main agent.\n- Do NOT start a `builder` or `verifier` in parallel with a writing `coder` or other writing worker in the same workspace; wait until the writing worker finishes to avoid race conditions.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role without resetting other roles.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Understand the user's request.\n2. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands.\n3. From the project directory run:\n\n   node \"{}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n4. Remove the brief after dispatch; the bridge already stored its content in the job file.\n5. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n6. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Completion wake\n\n- A worker completion wake is not a new user task.\n- Report only done/failed, the role, the short worker summary, and the log path.\n- Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. If the user explicitly asks for a review later, handle it separately.\n- The Pi Worker is responsible for completing the task, running necessary checks, and writing a concise summary.\n",
         bridge
     )
 }
+
 fn workers() -> Vec<CollabWorkerSummary> {
     let Ok(entries) = std::fs::read_dir(projects_dir()) else {
         return Vec::new();
@@ -440,6 +443,12 @@ fn workers() -> Vec<CollabWorkerSummary> {
         };
         found.push(CollabWorkerSummary {
             project: project.to_string(),
+            role: value
+                .get("role")
+                .and_then(Value::as_str)
+                .filter(|role| !role.trim().is_empty())
+                .unwrap_or("coder")
+                .to_string(),
             session_id: session_id.to_string(),
             model: value
                 .get("model")
@@ -603,6 +612,31 @@ fn install_collab_skill_inner(app: &str) -> Result<CollabStatus, String> {
     Ok(get_collab_status_inner())
 }
 
+fn uninstall_collab_skill_inner(app: &str) -> Result<CollabStatus, String> {
+    let app_type = match app {
+        "codex" => AppType::Codex,
+        "claude" => AppType::Claude,
+        "opencode" => AppType::OpenCode,
+        _ => return Err(format!("不支持的协作主代理: {app}")),
+    };
+    let dir = skill_dir(&app_type);
+    if dir.file_name().and_then(|name| name.to_str()) != Some(SKILL_NAME) {
+        return Err("拒绝删除非协作 Skill 目录".to_string());
+    }
+    match std::fs::symlink_metadata(&dir) {
+        Ok(_) => {
+            if let Err(error) = std::fs::remove_dir_all(&dir) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("卸载协作 Skill 失败: {error}"));
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("读取协作 Skill 目录失败: {error}")),
+    }
+    Ok(get_collab_status_inner())
+}
+
 fn install_collab_all_inner() -> Result<CollabStatus, String> {
     install_collab_bridge_inner()?;
     for app in ["codex", "claude", "opencode"] {
@@ -631,15 +665,38 @@ pub async fn save_collab_config(
     .map_err(|error| format!("保存协作代理配置失败: {error}"))?
 }
 
-fn reset_collab_worker_inner(project: String) -> Result<String, String> {
+fn normalize_collab_role(role: Option<String>) -> Result<String, String> {
+    let raw = role.unwrap_or_default().trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return Ok("coder".to_string());
+    }
+    let valid = raw.len() <= 32
+        && raw
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric())
+        && raw
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if valid {
+        Ok(raw)
+    } else {
+        Err(format!("无效的协作角色: {raw}"))
+    }
+}
+
+fn reset_collab_worker_inner(project: String, role: Option<String>) -> Result<String, String> {
     if !bridge_path().is_file() {
         return Err("协作桥接器尚未安装".to_string());
     }
+    let role = normalize_collab_role(role)?;
     let output = node_command()
         .arg(bridge_path())
         .arg("reset")
         .arg("--project")
         .arg(&project)
+        .arg("--role")
+        .arg(&role)
         .output()
         .map_err(|error| format!("启动协作桥接器失败: {error}"))?;
     if output.status.success() {
@@ -671,6 +728,13 @@ pub async fn install_collab_skill(app: String) -> Result<CollabStatus, String> {
 }
 
 #[tauri::command]
+pub async fn uninstall_collab_skill(app: String) -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || uninstall_collab_skill_inner(&app))
+        .await
+        .map_err(|error| format!("卸载协作 Skill 失败: {error}"))?
+}
+
+#[tauri::command]
 pub async fn install_collab_all() -> Result<CollabStatus, String> {
     tauri::async_runtime::spawn_blocking(install_collab_all_inner)
         .await
@@ -678,8 +742,8 @@ pub async fn install_collab_all() -> Result<CollabStatus, String> {
 }
 
 #[tauri::command]
-pub async fn reset_collab_worker(project: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || reset_collab_worker_inner(project))
+pub async fn reset_collab_worker(project: String, role: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || reset_collab_worker_inner(project, role))
         .await
         .map_err(|error| format!("重置协作 Worker 失败: {error}"))?
 }
@@ -720,6 +784,14 @@ mod tests {
         assert!(text.contains("do not review the implementation"));
         assert!(text.contains("do not rerun tests"));
         assert!(text.contains("not a new user task"));
+        assert!(text.contains("Remembered: the fixed Pi session, not an automatic trigger mode"));
+        assert!(text.contains("记住的是固定会话，不是自动触发模式"));
+        assert!(text.contains("Default: one `coder`"));
+        assert!(text.contains("--role <role>"));
+        assert!(text.contains("builder"));
+        assert!(text.contains("verifier"));
+        assert!(text.contains("race conditions"));
+        assert!(text.contains("The main agent decides the roles and how many workers"));
     }
 
     #[test]
@@ -900,7 +972,6 @@ mod tests {
             serde_json::json!({
                 "version": 1,
                 "project": "D:/legacy-project",
-                "role": "coder",
                 "sessionId": "legacy-session",
                 "provider": "com",
                 "model": "legacy-model",
@@ -917,9 +988,47 @@ mod tests {
         let found = workers();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].session_id, "legacy-session");
+        assert_eq!(found[0].role, "coder");
         assert_eq!(found[0].runs, 3);
         assert_eq!(found[0].last_job_id, "");
         assert_eq!(found[0].wake_status, "");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn uninstall_removes_only_the_collab_skill_and_is_idempotent() {
+        let _home = crate::test_support::TestHome::new();
+        install_collab_all_inner().expect("install all");
+        let codex_skills = app_config_root(&AppType::Codex).join("skills");
+        let other_skill = codex_skills.join("other-skill").join("SKILL.md");
+        std::fs::create_dir_all(other_skill.parent().unwrap()).expect("create other skill dir");
+        std::fs::write(&other_skill, "keep me").expect("write other skill");
+
+        let status = uninstall_collab_skill_inner("codex").expect("uninstall codex skill");
+        let codex = status
+            .apps
+            .iter()
+            .find(|app| app.app == "codex")
+            .expect("codex status");
+        assert!(!codex.installed);
+        assert!(!codex.outdated);
+        assert!(!skill_dir(&AppType::Codex).exists());
+        assert!(other_skill.is_file());
+        assert_eq!(std::fs::read_to_string(&other_skill).unwrap(), "keep me");
+        assert!(status
+            .apps
+            .iter()
+            .filter(|app| app.app != "codex")
+            .all(|app| app.installed));
+
+        let again = uninstall_collab_skill_inner("codex").expect("idempotent uninstall");
+        let codex = again
+            .apps
+            .iter()
+            .find(|app| app.app == "codex")
+            .expect("codex status");
+        assert!(!codex.installed);
+        assert!(!codex.outdated);
     }
 
     #[test]

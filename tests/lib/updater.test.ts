@@ -5,7 +5,7 @@ const api = vi.hoisted(() => ({ invoke: vi.fn() }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api.invoke }));
 vi.mock("@tauri-apps/api/app", () => ({
-  getVersion: vi.fn(async () => "4.0.53+1"),
+  getVersion: vi.fn(async () => "4.0.53+2"),
 }));
 
 describe("checkForUpdate", () => {
@@ -15,8 +15,8 @@ describe("checkForUpdate", () => {
 
   it("uses the backend release manifest and reports an available update", async () => {
     api.invoke.mockResolvedValue({
-      currentVersion: "4.0.53.1",
-      availableVersion: "4.0.53.2",
+      currentVersion: "4.0.53.2",
+      availableVersion: "4.0.53.3",
       notes: "fixes",
       releaseUrl:
         "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest",
@@ -24,7 +24,7 @@ describe("checkForUpdate", () => {
 
     await expect(checkForUpdate()).resolves.toMatchObject({
       status: "available",
-      info: { currentVersion: "4.0.53.1", availableVersion: "4.0.53.2" },
+      info: { currentVersion: "4.0.53.2", availableVersion: "4.0.53.3" },
     });
   });
 

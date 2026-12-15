@@ -6132,6 +6132,8 @@
     "codexNote": "Codex: Skill + Shell, no MCP changes.",
     "updateSkill": "Update skill",
     "installSkill": "Install skill",
+    "uninstallSkill": "Uninstall skill",
+    "skillUninstalled": "Collaboration skill uninstalled",
     "workersTitle": "Fixed sessions",
     "workersBody": "Each project reuses one fixed session.",
     "runs": "dispatches",

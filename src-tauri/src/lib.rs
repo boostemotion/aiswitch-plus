@@ -1651,6 +1651,7 @@ pub fn run() {
             commands::save_collab_config,
             commands::install_collab_bridge,
             commands::install_collab_skill,
+            commands::uninstall_collab_skill,
             commands::install_collab_all,
             commands::reset_collab_worker,
             commands::open_collab_folder,

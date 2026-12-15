@@ -21,6 +21,7 @@ const MAX_ERROR_CHARS = 2000;
 const MAX_CAPTURE_CHARS = 256 * 1024;
 const DEFAULT_WAKE_TIMEOUT_MS = 120000;
 const QUEUED_LOCK_GRACE_MS = 15000;
+const DEFAULT_ROLE = "coder";
 const defaultConfig = {
   provider: "com",
   model: "deepseek/deepseek-v4.1-flash",
@@ -89,16 +90,39 @@ function projectKey(project) {
     .slice(0, 24);
 }
 
-function statePath(project) {
-  return path.join(projectDir, projectKey(project) + ".json");
+function parseRole(value, fallback = DEFAULT_ROLE) {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!raw) return { ok: true, role: fallback };
+  const valid = raw.length <= 32 && /^[a-z0-9][a-z0-9_-]*$/.test(raw);
+  if (!valid) {
+    return {
+      ok: false,
+      error: `Invalid role: ${value}. Use a safe slug like coder, builder, or verifier.`,
+    };
+  }
+  return { ok: true, role: raw };
+}
+
+function roleOrDefault(value, fallback = DEFAULT_ROLE) {
+  const parsed = parseRole(value, fallback);
+  return parsed.ok ? parsed.role : fallback;
+}
+
+function projectRoleBase(project, role) {
+  const key = projectKey(project);
+  return role === DEFAULT_ROLE ? key : `${key}.${role}`;
+}
+
+function statePath(project, role = DEFAULT_ROLE) {
+  return path.join(projectDir, projectRoleBase(project, role) + ".json");
 }
 
 function jobPath(jobId) {
   return path.join(jobsDir, path.basename(String(jobId || "")) + ".json");
 }
 
-function lockPath(project) {
-  return path.join(locksDir, projectKey(project) + ".lock");
+function lockPath(project, role = DEFAULT_ROLE) {
+  return path.join(locksDir, projectRoleBase(project, role) + ".lock");
 }
 
 function readJsonFile(file) {
@@ -109,18 +133,18 @@ function readJsonFile(file) {
   }
 }
 
-function readState(project) {
-  return readJsonFile(statePath(project));
+function readState(project, role = DEFAULT_ROLE) {
+  return readJsonFile(statePath(project, role));
 }
 
-function writeState(project, state) {
-  writeJsonFile(statePath(project), state);
+function writeState(project, role, state) {
+  writeJsonFile(statePath(project, role), state);
 }
 
-function updateState(project, patch) {
-  const current = readState(project) || {};
+function updateState(project, role, patch) {
+  const current = readState(project, role) || {};
   const next = { ...current, ...patch };
-  writeState(project, next);
+  writeState(project, role, next);
   return next;
 }
 
@@ -184,12 +208,12 @@ function resolvePiAgentDir(config) {
   );
 }
 
-function normalizeState(project, current, config) {
+function normalizeState(project, role, current, config) {
   const source = current || {};
   return {
     version: source.version || 1,
     project: source.project || project,
-    role: source.role || config.role,
+    role: source.role || role || DEFAULT_ROLE,
     sessionId: source.sessionId || crypto.randomUUID(),
     provider: source.provider || config.provider,
     model: source.model || config.model,
@@ -209,13 +233,13 @@ function normalizeState(project, current, config) {
   };
 }
 
-function sessionIdFor(project, config) {
-  const current = readState(project);
+function sessionIdFor(project, role, config) {
+  const current = readState(project, role);
   if (current && current.sessionId) {
-    return normalizeState(project, current, config);
+    return normalizeState(project, role, current, config);
   }
-  const state = normalizeState(project, null, config);
-  writeState(project, state);
+  const state = normalizeState(project, role, null, config);
+  writeState(project, role, state);
   return state;
 }
 
@@ -252,16 +276,21 @@ function isProcessAlive(pid) {
   }
 }
 
-function readLock(project) {
-  return readJsonFile(lockPath(project));
+function readLock(project, role = DEFAULT_ROLE) {
+  return readJsonFile(lockPath(project, role));
 }
 
-function isLockStale(lock, project) {
+function isLockStale(lock, project, role = DEFAULT_ROLE) {
   if (!lock || typeof lock !== "object") return true;
   if (isProcessAlive(lock.pid)) return false;
   if (lock.jobId) {
     const job = readJob(lock.jobId);
-    if (job && job.project === project && job.status === "queued") {
+    if (
+      job &&
+      job.project === project &&
+      roleOrDefault(job.role) === role &&
+      job.status === "queued"
+    ) {
       const createdAt = Date.parse(job.createdAt || lock.acquiredAt || "");
       if (
         Number.isFinite(createdAt) &&
@@ -274,10 +303,10 @@ function isLockStale(lock, project) {
   return true;
 }
 
-function removeStaleLock(project) {
-  const file = lockPath(project);
-  const lock = readLock(project);
-  if (lock && !isLockStale(lock, project)) return false;
+function removeStaleLock(project, role = DEFAULT_ROLE) {
+  const file = lockPath(project, role);
+  const lock = readLock(project, role);
+  if (lock && !isLockStale(lock, project, role)) return false;
   if (!lock) {
     try {
       const stat = fs.statSync(file);
@@ -290,9 +319,9 @@ function removeStaleLock(project) {
   return true;
 }
 
-function acquireLock(project, jobId, options = {}) {
+function acquireLock(project, role, jobId, options = {}) {
   ensureDirs();
-  const file = lockPath(project);
+  const file = lockPath(project, role);
   const takeover = Boolean(options.takeover);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -301,6 +330,7 @@ function acquireLock(project, jobId, options = {}) {
         jobId,
         pid: process.pid,
         project,
+        role,
         acquiredAt: new Date().toISOString(),
       };
       fs.writeFileSync(fd, JSON.stringify(lock, null, 2) + "\n", "utf8");
@@ -308,37 +338,38 @@ function acquireLock(project, jobId, options = {}) {
       return { ok: true, lock };
     } catch (error) {
       if (!error || error.code !== "EEXIST") throw error;
-      const existing = readLock(project);
+      const existing = readLock(project, role);
       if (takeover && existing && existing.jobId === jobId) {
         const lock = {
           ...existing,
           pid: process.pid,
+          role,
           acquiredAt: existing.acquiredAt || new Date().toISOString(),
           runnerStartedAt: new Date().toISOString(),
         };
         writeJsonFile(file, lock);
         return { ok: true, lock };
       }
-      if (removeStaleLock(project)) continue;
+      if (removeStaleLock(project, role)) continue;
       return { ok: false, owner: existing };
     }
   }
-  return { ok: false, owner: readLock(project) };
+  return { ok: false, owner: readLock(project, role) };
 }
 
-function releaseLock(project, jobId) {
-  const file = lockPath(project);
-  const lock = readLock(project);
+function releaseLock(project, role, jobId) {
+  const file = lockPath(project, role);
+  const lock = readLock(project, role);
   if (lock && lock.jobId && lock.jobId !== jobId) return false;
   fs.rmSync(file, { force: true });
   return true;
 }
 
-function projectIsBusy(project) {
-  const lock = readLock(project);
+function projectIsBusy(project, role = DEFAULT_ROLE) {
+  const lock = readLock(project, role);
   if (!lock) return false;
-  if (isLockStale(lock, project)) {
-    fs.rmSync(lockPath(project), { force: true });
+  if (isLockStale(lock, project, role)) {
+    fs.rmSync(lockPath(project, role), { force: true });
     return false;
   }
   return true;
@@ -429,12 +460,13 @@ function quoteCmdToken(value) {
   return '"' + raw.replace(/"/g, '""') + '"';
 }
 
-function wrapCommand(command, args, env = process.env) {
+function wrapCommand(command, args, env = process.env, options = {}) {
   const resolved = resolveCommand(command, env);
   if (/\.[cm]?js$/i.test(resolved) && fs.existsSync(resolved)) {
     return { command: process.execPath, args: [resolved, ...args] };
   }
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved)) {
+    if (options.allowCmdShell === false) return null;
     const line = [resolved, ...args].map(quoteCmdToken).join(" ");
     return {
       command: env.ComSpec || "cmd.exe",
@@ -448,20 +480,36 @@ function validSessionId(value) {
   return typeof value === "string" && /^[A-Za-z0-9._:-]+$/.test(value);
 }
 
-function buildWakeInvocation(agent, sessionId, env = process.env) {
+function buildWakeInvocation(
+  agent,
+  sessionId,
+  promptOrEnv = "",
+  maybeEnv = process.env,
+) {
   if (!validSessionId(sessionId)) return null;
+  const prompt = typeof promptOrEnv === "string" ? promptOrEnv : "";
+  const env =
+    promptOrEnv && typeof promptOrEnv === "object" ? promptOrEnv : maybeEnv;
   if (agent === "codex") {
     const cli = env.CODEX_CLI_PATH || env.AISWITCH_CODEX_CLI || "codex";
-    return wrapCommand(cli, ["exec", "resume", sessionId, "-"], env);
+    const wrapped = wrapCommand(
+      cli,
+      ["queue", "--thread", sessionId, "--message", prompt, "--resume"],
+      env,
+      { allowCmdShell: false },
+    );
+    return wrapped ? { ...wrapped, input: null } : null;
   }
   if (agent === "claude") {
     const cli = env.CLAUDE_CLI_PATH || env.AISWITCH_CLAUDE_CLI || "claude";
-    return wrapCommand(cli, ["--resume", sessionId, "--print"], env);
+    const wrapped = wrapCommand(cli, ["--resume", sessionId, "--print"], env);
+    return wrapped ? { ...wrapped, input: prompt } : null;
   }
   if (agent === "opencode") {
     const cli =
       env.OPENCODE_CLI_PATH || env.AISWITCH_OPENCODE_CLI || "opencode";
-    return wrapCommand(cli, ["run", "--session", sessionId], env);
+    const wrapped = wrapCommand(cli, ["run", "--session", sessionId], env);
+    return wrapped ? { ...wrapped, input: prompt } : null;
   }
   return null;
 }
@@ -555,7 +603,12 @@ function writeLog(stream, text) {
 
 function runWake(job, summary, logPath, env) {
   const prompt = buildWakePrompt({ job, summary, logPath });
-  const invocation = buildWakeInvocation(job.mainAgent, job.mainSessionId, env);
+  const invocation = buildWakeInvocation(
+    job.mainAgent,
+    job.mainSessionId,
+    prompt,
+    env,
+  );
   if (!invocation) {
     return {
       ok: false,
@@ -577,7 +630,7 @@ function runWake(job, summary, logPath, env) {
     encoding: "utf8",
     windowsHide: true,
     timeout,
-    input: prompt,
+    input: invocation.input ?? undefined,
     stdio: ["pipe", "pipe", "pipe"],
   });
   const stdout = typeof result.stdout === "string" ? result.stdout : "";
@@ -683,8 +736,9 @@ async function finalizeJob(job, result, logStream) {
 
   // Persist the Pi result before invoking the main agent. A slow or failed
   // wake command must never hide or roll back a completed worker task.
+  const role = roleOrDefault(job.role);
   writeJob(completedJob);
-  updateState(job.project, {
+  updateState(job.project, role, {
     lastJobId: job.id,
     lastStatus: status,
     lastError: errorText,
@@ -732,7 +786,7 @@ async function finalizeJob(job, result, logStream) {
     updatedAt: wakeFinishedAt,
   };
   writeJob(finishedJob);
-  updateState(job.project, {
+  updateState(job.project, role, {
     wakeStatus,
     wakeAgent,
     wakeError,
@@ -741,14 +795,16 @@ async function finalizeJob(job, result, logStream) {
 }
 
 async function runJob(project, jobId) {
-  const job = readJob(jobId);
-  if (!job) {
+  const storedJob = readJob(jobId);
+  if (!storedJob) {
     console.error("Job not found: " + jobId);
     return 2;
   }
-  const lock = acquireLock(project, job.id, { takeover: true });
+  const role = roleOrDefault(storedJob.role);
+  const job = { ...storedJob, role };
+  const lock = acquireLock(project, role, job.id, { takeover: true });
   if (!lock.ok) {
-    const message = `Project is busy with another job (${lock.owner?.jobId || "unknown"}).`;
+    const message = `Project is busy with another job (${lock.owner?.jobId || "unknown"}) for role ${role}.`;
     const failedAt = new Date().toISOString();
     const failed = {
       ...job,
@@ -769,13 +825,13 @@ async function runJob(project, jobId) {
   try {
     const startedAt = new Date().toISOString();
     updateJob(job.id, { status: "running", startedAt, updatedAt: startedAt });
-    updateState(project, { lastJobId: job.id, lastStatus: "running" });
+    updateState(project, role, { lastJobId: job.id, lastStatus: "running" });
     fs.mkdirSync(path.dirname(job.logPath), { recursive: true });
     logStream = fs.createWriteStream(job.logPath, { flags: "a" });
     logStream.on("error", () => {});
     writeLog(
       logStream,
-      `[${startedAt}] aiswitch-collab job ${job.id}\n[project] ${job.project}\n[session] ${job.sessionId}\n`,
+      `[${startedAt}] aiswitch-collab job ${job.id}\n[project] ${job.project}\n[role] ${role}\n[session] ${job.sessionId}\n`,
     );
 
     let result;
@@ -816,7 +872,7 @@ async function runJob(project, jobId) {
       wakeError: job.noWake ? "" : message,
     };
     writeJob(failed);
-    updateState(project, {
+    updateState(project, role, {
       lastJobId: job.id,
       lastStatus: "failed",
       lastError: message,
@@ -831,7 +887,7 @@ async function runJob(project, jobId) {
     if (logStream) {
       await new Promise((resolve) => logStream.end(resolve));
     }
-    releaseLock(project, job.id);
+    releaseLock(project, role, job.id);
   }
 }
 
@@ -845,17 +901,19 @@ async function waitForJob(jobId, timeoutMs = 120000) {
   return readJob(jobId);
 }
 
-function sendError(project, message, code = "DISPATCH_FAILED") {
-  printJson({ ok: false, project, error: message, code });
+function sendError(project, role, message, code = "DISPATCH_FAILED") {
+  printJson({ ok: false, project, role, error: message, code });
   return 2;
 }
 
 async function send(project, options) {
+  const role = roleOrDefault(options.role);
   const config = loadConfig();
   const piCli = resolvePiCli(config);
   if (!piCli) {
     return sendError(
       project,
+      role,
       "Pi CLI not found. Install Pi or set AISWITCH_PI_CLI.",
       "PI_CLI_MISSING",
     );
@@ -868,6 +926,7 @@ async function send(project, options) {
   } catch (error) {
     return sendError(
       project,
+      role,
       `Unable to read task file: ${error.message || String(error)}`,
       "TASK_READ_FAILED",
     );
@@ -875,19 +934,21 @@ async function send(project, options) {
   if (!task || !task.trim()) {
     return sendError(
       project,
+      role,
       "No task provided. Use --task-file <file> or --prompt <text>.",
       "TASK_REQUIRED",
     );
   }
 
   const jobId = makeJobId();
-  const lock = acquireLock(project, jobId);
+  const lock = acquireLock(project, role, jobId);
   if (!lock.ok) {
     printJson({
       ok: false,
       project,
+      role,
       code: "PROJECT_BUSY",
-      error: `Project is busy with another job (${lock.owner?.jobId || "unknown"}).`,
+      error: `Project is busy with another job (${lock.owner?.jobId || "unknown"}) for role ${role}.`,
       busyJobId: lock.owner?.jobId || "",
     });
     return 1;
@@ -895,7 +956,7 @@ async function send(project, options) {
 
   let job = null;
   try {
-    const state = sessionIdFor(project, config);
+    const state = sessionIdFor(project, role, config);
     const piAgentDir = resolvePiAgentDir(config);
     const configValue = (value, fallback) =>
       typeof value === "string" && value.trim() ? value.trim() : fallback;
@@ -911,10 +972,14 @@ async function send(project, options) {
         ? ""
         : "Main agent session not detected at dispatch time.";
     const now = new Date().toISOString();
-    const logPath = path.join(logsDir, `${projectKey(project)}-${jobId}.log`);
+    const logPath = path.join(
+      logsDir,
+      `${projectRoleBase(project, role)}-${jobId}.log`,
+    );
     job = {
       id: jobId,
       project,
+      role,
       sessionId: state.sessionId,
       status: "queued",
       task,
@@ -944,9 +1009,10 @@ async function send(project, options) {
     writeJob(job);
     if (state.sessionId) {
       // State may have been created by sessionIdFor just above.
-      const current = readState(project) || state;
-      writeState(project, {
-        ...normalizeState(project, current, config),
+      const current = readState(project, role) || state;
+      writeState(project, role, {
+        ...normalizeState(project, role, current, config),
+        role,
         provider,
         model,
         thinking,
@@ -993,7 +1059,7 @@ async function send(project, options) {
         wakeAgent: currentJob.mainAgent || "",
         wakeError: currentJob.noWake ? "" : message,
       });
-      updateState(project, {
+      updateState(project, role, {
         lastJobId: jobId,
         lastStatus: "failed",
         lastError: message,
@@ -1003,7 +1069,7 @@ async function send(project, options) {
         wakeAgent: currentJob.mainAgent || "",
         wakeError: currentJob.noWake ? "" : message,
       });
-      releaseLock(project, jobId);
+      releaseLock(project, role, jobId);
     });
     child.unref();
 
@@ -1020,6 +1086,7 @@ async function send(project, options) {
       dispatched: true,
       jobId,
       project,
+      role,
       sessionId: state.sessionId,
       status: "queued",
       logPath,
@@ -1042,7 +1109,7 @@ async function send(project, options) {
         finishedAt: failedAt,
         updatedAt: failedAt,
       });
-      updateState(project, {
+      updateState(project, role, {
         lastJobId: jobId,
         lastStatus: "failed",
         lastError: message,
@@ -1050,36 +1117,39 @@ async function send(project, options) {
         lastLogPath: job.logPath,
       });
     }
-    releaseLock(project, jobId);
-    return sendError(project, message, "DISPATCH_FAILED");
+    releaseLock(project, role, jobId);
+    return sendError(project, role, message, "DISPATCH_FAILED");
   }
 }
 
-function status(project) {
-  const state = readState(project);
+function status(project, role = DEFAULT_ROLE) {
+  const state = readState(project, role);
   if (!state) {
     printJson({
       project,
+      role,
       worker: null,
       message: "No fixed Pi worker has been created for this project yet.",
     });
     return 0;
   }
   printJson({
-    ...normalizeState(project, state, loadConfig()),
-    busy: projectIsBusy(project),
+    ...normalizeState(project, role, state, loadConfig()),
+    role,
+    busy: projectIsBusy(project, role),
   });
   return 0;
 }
 
-function listJobs(project) {
+function listJobs(project, roleFilter = null) {
   const jobs = [];
   try {
     for (const entry of fs.readdirSync(jobsDir)) {
       if (!entry.endsWith(".json")) continue;
       const job = readJsonFile(path.join(jobsDir, entry));
       if (!job || (project && job.project !== project)) continue;
-      jobs.push(job);
+      if (roleFilter && roleOrDefault(job.role) !== roleFilter) continue;
+      jobs.push({ ...job, role: roleOrDefault(job.role) });
     }
   } catch {
     // jobs dir missing means no jobs yet
@@ -1091,8 +1161,8 @@ function listJobs(project) {
   return 0;
 }
 
-function result(project, jobId) {
-  const state = project ? readState(project) : null;
+function result(project, jobId, role = DEFAULT_ROLE) {
+  const state = project ? readState(project, role) : null;
   const id = jobId || state?.lastJobId || "";
   const job = readJob(id);
   if (!job) {
@@ -1102,34 +1172,36 @@ function result(project, jobId) {
     });
     return 1;
   }
-  printJson(job);
+  printJson({ ...job, role: roleOrDefault(job.role) });
   return 0;
 }
 
-function reset(project) {
-  const lock = readLock(project);
-  if (lock && !isLockStale(lock, project)) {
+function reset(project, role = DEFAULT_ROLE) {
+  const lock = readLock(project, role);
+  if (lock && !isLockStale(lock, project, role)) {
     printJson({
       project,
+      role,
       reset: false,
-      error: `Project is busy with job ${lock.jobId || "unknown"}; reset after it finishes.`,
+      error: `Project is busy with job ${lock.jobId || "unknown"} for role ${role}; reset after it finishes.`,
     });
     return 1;
   }
-  fs.rmSync(lockPath(project), { force: true });
-  const old = readState(project);
+  fs.rmSync(lockPath(project, role), { force: true });
+  const old = readState(project, role);
   if (old && old.sessionId) {
     const archive = path.join(
       projectDir,
-      "archive-" + projectKey(project) + "-" + Date.now() + ".json",
+      "archive-" + projectRoleBase(project, role) + "-" + Date.now() + ".json",
     );
     fs.writeFileSync(archive, JSON.stringify(old, null, 2) + "\n", "utf8");
   }
-  fs.rmSync(statePath(project), { force: true });
+  fs.rmSync(statePath(project, role), { force: true });
   printJson({
     project,
+    role,
     reset: true,
-    message: "The next send will create a new fixed Pi session.",
+    message: "The next send will create a new fixed Pi session for this role.",
   });
   return 0;
 }
@@ -1139,13 +1211,16 @@ function usage() {
     "Usage: node aiswitch-collab.mjs <send|status|jobs|result|reset|config|run-job> [options]",
   );
   console.log(
-    "  send --project <dir> (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
+    "  send --project <dir> [--role <role>] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
   );
-  console.log("  status --project <dir>");
-  console.log("  jobs --project <dir>");
-  console.log("  result [--job <id>] [--project <dir>]");
-  console.log("  reset --project <dir>");
+  console.log("  status --project <dir> [--role <role>]");
+  console.log("  jobs --project <dir> [--role <role>]");
+  console.log("  result [--job <id>] [--project <dir>] [--role <role>]");
+  console.log("  reset --project <dir> [--role <role>]");
   console.log("  config [--model <provider/model>] [--thinking <level>]");
+  console.log(
+    "  --role defaults to coder (safe slugs: coder, builder, verifier, ...).",
+  );
   console.log(
     "  --wait is for debugging/tests only; the skill must not use it.",
   );
@@ -1174,14 +1249,30 @@ async function main() {
     return 0;
   }
   const project = normalizeProject(pickArg(argv, "--project", process.cwd()));
-  if (command === "status") return status(project);
-  if (command === "jobs") return listJobs(project);
-  if (command === "result") return result(project, pickArg(argv, "--job"));
-  if (command === "reset") return reset(project);
+  const parsedRole = parseRole(pickArg(argv, "--role", DEFAULT_ROLE));
+  if (!parsedRole.ok) {
+    printJson({
+      ok: false,
+      project,
+      code: "INVALID_ROLE",
+      error: parsedRole.error,
+    });
+    return 2;
+  }
+  const role = parsedRole.role;
+  if (command === "status") return status(project, role);
+  if (command === "jobs") {
+    const explicitRole = argv.includes("--role") ? role : null;
+    return listJobs(project, explicitRole);
+  }
+  if (command === "result")
+    return result(project, pickArg(argv, "--job"), role);
+  if (command === "reset") return reset(project, role);
   if (command === "run-job")
     return await runJob(project, pickArg(argv, "--job"));
   if (command === "send") {
     return await send(project, {
+      role,
       taskFile: pickArg(argv, "--task-file"),
       prompt: pickArg(argv, "--prompt"),
       noWake: hasFlag(argv, "--no-wake"),
@@ -1194,6 +1285,7 @@ async function main() {
 }
 
 export {
+  DEFAULT_ROLE,
   acquireLock,
   buildJobError,
   buildJobSummary,
@@ -1203,6 +1295,7 @@ export {
   buildWakePrompt,
   detectMainAgent,
   isLockStale,
+  parseRole,
   releaseLock,
   runWake,
   truncateText,

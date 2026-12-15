@@ -42,6 +42,7 @@ type CollabPiModel = {
 
 type CollabWorkerSummary = {
   project: string;
+  role?: string;
   sessionId: string;
   model: string;
   thinking: string;
@@ -172,13 +173,26 @@ export function CollabAgentPage({
     onError: (error) => toast.error(String(error)),
   });
   const reset = useMutation({
-    mutationFn: (project: string) =>
-      invoke<string>("reset_collab_worker", { project }),
+    mutationFn: (target: { project: string; role: string }) =>
+      invoke<string>("reset_collab_worker", target),
     onSuccess: async () => {
       await refresh();
       toast.success(
         t("collab.resetDone", {
           defaultValue: "下次派发会创建新的固定 Pi 会话",
+        }),
+      );
+    },
+    onError: (error) => toast.error(String(error)),
+  });
+  const removeSkill = useMutation({
+    mutationFn: (app: string) =>
+      invoke<CollabStatus>("uninstall_collab_skill", { app }),
+    onSuccess: (next) => {
+      setStatus(next);
+      toast.success(
+        t("collab.skillUninstalled", {
+          defaultValue: "协作 Skill 已卸载",
         }),
       );
     },
@@ -203,6 +217,7 @@ export function CollabAgentPage({
     all.isPending ||
     bridge.isPending ||
     skill.isPending ||
+    removeSkill.isPending ||
     reset.isPending ||
     saveConfig.isPending;
   const hasOutdated = Boolean(
@@ -505,24 +520,39 @@ export function CollabAgentPage({
                       {app.path}
                     </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    onClick={() => skill.mutate(app.app)}
-                    disabled={busy}
-                  >
-                    {!app.installed
-                      ? t("collab.installSkill", {
-                          defaultValue: "安装 Skill",
-                        })
-                      : app.outdated
-                        ? t("collab.updateSkill", {
-                            defaultValue: "更新 Skill",
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="compact"
+                      onClick={() => skill.mutate(app.app)}
+                      disabled={busy}
+                    >
+                      {!app.installed
+                        ? t("collab.installSkill", {
+                            defaultValue: "安装 Skill",
                           })
-                        : t("collab.reinstallSkill", {
-                            defaultValue: "重新安装",
-                          })}
-                  </Button>
+                        : app.outdated
+                          ? t("collab.updateSkill", {
+                              defaultValue: "更新 Skill",
+                            })
+                          : t("collab.reinstallSkill", {
+                              defaultValue: "重新安装",
+                            })}
+                    </Button>
+                    {app.installed && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        className="text-fg-2 hover:text-destructive"
+                        onClick={() => removeSkill.mutate(app.app)}
+                        disabled={busy}
+                      >
+                        {t("collab.uninstallSkill", {
+                          defaultValue: "卸载 Skill",
+                        })}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -543,7 +573,13 @@ export function CollabAgentPage({
               <div className="divide-y divide-border">
                 {data.workers.map((worker) => (
                   <div
-                    key={worker.project + worker.sessionId}
+                    key={
+                      worker.project +
+                      ":" +
+                      (worker.role || "coder") +
+                      ":" +
+                      worker.sessionId
+                    }
                     className="flex flex-wrap items-center gap-3 px-5 py-3.5"
                   >
                     <div className="min-w-0 flex-1">
@@ -554,7 +590,8 @@ export function CollabAgentPage({
                         {worker.sessionId}
                       </div>
                       <div className="mt-1 text-xs text-fg-2">
-                        {worker.model} · {worker.thinking} · {worker.runs}{" "}
+                        {worker.role || "coder"} · {worker.model} ·{" "}
+                        {worker.thinking} · {worker.runs}{" "}
                         {t("collab.runs", { defaultValue: "次派发" })} ·{" "}
                         {worker.lastStatus}
                         {wakeStatusLabel(worker.wakeStatus) && (
@@ -604,7 +641,12 @@ export function CollabAgentPage({
                     <Button
                       variant="ghost"
                       size="compact"
-                      onClick={() => reset.mutate(worker.project)}
+                      onClick={() =>
+                        reset.mutate({
+                          project: worker.project,
+                          role: worker.role || "coder",
+                        })
+                      }
                       disabled={busy}
                     >
                       {t("collab.reset", { defaultValue: "重置会话" })}

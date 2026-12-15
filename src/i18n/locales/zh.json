@@ -6134,6 +6134,8 @@
     "codexNote": "Codex：Skill + Shell，无需改 MCP。",
     "updateSkill": "更新 Skill",
     "installSkill": "安装 Skill",
+    "uninstallSkill": "卸载 Skill",
+    "skillUninstalled": "协作 Skill 已卸载",
     "workersTitle": "固定会话",
     "workersBody": "每个项目固定复用同一个会话。",
     "runs": "次派发",
