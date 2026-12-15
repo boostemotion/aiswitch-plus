@@ -263,6 +263,11 @@ function App() {
   const [promptsApp, setPromptsApp] = useState<AppId>(() =>
     appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
   );
+  const [sessionTarget, setSessionTarget] = useState<{
+    appId: string;
+    sessionId: string;
+    projectDir?: string;
+  } | null>(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
   const [authScrollTarget, setAuthScrollTarget] =
@@ -1050,7 +1055,26 @@ function App() {
         appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
       );
     }
+    setSessionTarget(null);
     setCurrentView(page);
+  };
+
+  const openSessionHistory = (target: {
+    project: string;
+    sessionId: string;
+  }) => {
+    if (managementBusyRef.current) return;
+    const navigate = () => {
+      closeProviderPanels();
+      setSessionTarget({
+        appId: "pi",
+        sessionId: target.sessionId,
+        projectDir: target.project,
+      });
+      setCurrentView("sessions");
+    };
+    if (confirmLeave(navigate)) return;
+    navigate();
   };
   useTrayAppPageSeen(currentView === "providers" ? activeApp : null);
 
@@ -1937,7 +1961,7 @@ function App() {
           <UnifiedMcpPanel onInteractionBlockedChange={setMcpManagementBusy} />
         );
       case "collab":
-        return <CollabAgentPage />;
+        return <CollabAgentPage onOpenSession={openSessionHistory} />;
       case "skills":
       case "skillsDiscovery":
         // 「已安装 / 发现」合成一页；旧的 skillsDiscovery 视图直接打开「发现」段
@@ -1972,6 +1996,7 @@ function App() {
             key={sharedFeatureApp}
             appId={sharedFeatureApp}
             fromApp={activeApp}
+            sessionTarget={sessionTarget}
             onOpenTerminalSettings={() => openSettings("general")}
           />
         );

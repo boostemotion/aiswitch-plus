@@ -129,10 +129,23 @@ fn find_pi_cli() -> Option<PathBuf> {
 
 static NODE_VERSION: OnceLock<Option<String>> = OnceLock::new();
 
+fn node_command() -> Command {
+    let command = Command::new("node");
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = command;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    command
+}
+
 fn node_version() -> Option<String> {
     NODE_VERSION
         .get_or_init(|| {
-            let output = Command::new("node").arg("--version").output().ok()?;
+            let output = node_command().arg("--version").output().ok()?;
             output
                 .status
                 .success()
@@ -319,7 +332,7 @@ fn reset_collab_worker_inner(project: String) -> Result<String, String> {
     if !bridge_path().is_file() {
         return Err("协作桥接器尚未安装".to_string());
     }
-    let output = Command::new("node")
+    let output = node_command()
         .arg(bridge_path())
         .arg("reset")
         .arg("--project")

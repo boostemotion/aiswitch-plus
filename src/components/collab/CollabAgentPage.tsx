@@ -6,6 +6,7 @@ import {
   Bot,
   CheckCircle2,
   FolderOpen,
+  History,
   RefreshCw,
   Sparkles,
   Terminal,
@@ -74,7 +75,11 @@ function StatusPill({
   );
 }
 
-export function CollabAgentPage() {
+export function CollabAgentPage({
+  onOpenSession,
+}: {
+  onOpenSession?: (target: { project: string; sessionId: string }) => void;
+} = {}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const status = useQuery({
@@ -168,27 +173,6 @@ export function CollabAgentPage() {
         className="min-h-0 flex-1 overflow-y-auto scroll-stable"
       >
         <div className="mx-auto w-full max-w-5xl space-y-6 px-6 py-5">
-          <section className="rounded-panel border border-border bg-surface p-5">
-            <div className="flex items-start gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-control bg-subtle text-fg-2">
-                <Bot className="size-5" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="m-0 text-body font-semibold text-fg-1">
-                  {t("collab.introTitle", {
-                    defaultValue: "固定 Pi Worker，主代理可变",
-                  })}
-                </h2>
-                <p className="m-0 text-sm leading-6 text-fg-2">
-                  {t("collab.introBody", {
-                    defaultValue:
-                      "AIswitch+ 只负责安装桥接器和协作规则。主代理通过已有的 Shell 调用固定 Pi Worker，不需要修改 Codex MCP 配置，也不会重启 Codex app-server。",
-                  })}
-                </p>
-              </div>
-            </div>
-          </section>
-
           <section className="grid gap-px overflow-hidden rounded-panel border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
             <Metric
               label={t("collab.metricBridge", { defaultValue: "桥接器" })}
@@ -231,8 +215,7 @@ export function CollabAgentPage() {
                 </h2>
                 <p className="mt-1 text-sm text-fg-2">
                   {t("collab.workerBody", {
-                    defaultValue:
-                      "默认使用 com 提供商的 DeepSeek V4.1 Flash，思考档位 high。每个项目只复用一个固定会话。",
+                    defaultValue: "每个项目复用一个固定 Pi 会话。",
                   })}
                 </p>
               </div>
@@ -292,8 +275,7 @@ export function CollabAgentPage() {
               </h2>
               <p className="mt-1 text-sm text-fg-2">
                 {t("collab.mainAgentsBody", {
-                  defaultValue:
-                    "只安装协作 Skill；Codex 不会写入或修改 MCP 配置。Skill 对下一次新对话生效。",
+                  defaultValue: "只安装协作 Skill，对下一次新对话生效。",
                 })}
               </p>
             </div>
@@ -320,14 +302,6 @@ export function CollabAgentPage() {
                     >
                       {app.path}
                     </div>
-                    {app.app === "codex" && (
-                      <div className="mt-1 text-xs text-fg-2">
-                        {t("collab.codexNote", {
-                          defaultValue:
-                            "Codex 使用 Skill + Shell，不需要改 MCP 或重启 app-server；新对话生效。",
-                        })}
-                      </div>
-                    )}
                   </div>
                   <Button
                     variant="outline"
@@ -353,8 +327,7 @@ export function CollabAgentPage() {
               </h2>
               <p className="mt-1 text-sm text-fg-2">
                 {t("collab.workersBody", {
-                  defaultValue:
-                    "同一个项目始终继续同一个 Pi session；只有重置后才创建新会话。",
+                  defaultValue: "每个项目固定复用同一个会话。",
                 })}
               </p>
             </div>
@@ -378,6 +351,23 @@ export function CollabAgentPage() {
                         {worker.lastStatus}
                       </div>
                     </div>
+                    {onOpenSession && (
+                      <Button
+                        variant="outline"
+                        size="compact"
+                        onClick={() =>
+                          onOpenSession({
+                            project: worker.project,
+                            sessionId: worker.sessionId,
+                          })
+                        }
+                      >
+                        <History className="size-4" />
+                        {t("collab.openSession", {
+                          defaultValue: "查看会话历史",
+                        })}
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="compact"
@@ -392,8 +382,7 @@ export function CollabAgentPage() {
             ) : (
               <div className="px-5 py-8 text-center text-sm text-fg-2">
                 {t("collab.noWorkers", {
-                  defaultValue:
-                    "还没有运行过固定 Pi Worker。安装后让主代理按协作 Skill 派发第一个任务即可。",
+                  defaultValue: "还没有固定会话，派发第一个任务后会自动创建。",
                 })}
               </div>
             )}

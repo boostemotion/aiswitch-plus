@@ -268,6 +268,75 @@ describe("SessionManagerPage", () => {
     vi.useRealTimers();
   });
 
+  it("opens the targeted Pi session from a fixed-worker jump", async () => {
+    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
+      status: "available",
+    });
+    const source = "/mock/pi/sessions/project/target-session.jsonl";
+    setSessionFixtures(
+      [
+        {
+          providerId: "pi",
+          sessionId: "target-session",
+          title: "Fixed Pi Session",
+          projectDir: "d:/mock/pi-project",
+          sourcePath: source,
+          lastActiveAt: Date.now(),
+        },
+        {
+          providerId: "pi",
+          sessionId: "other-session",
+          title: "Other Pi Session",
+          projectDir: "/mock/pi-project",
+          sourcePath: "/mock/pi/sessions/project/other-session.jsonl",
+          lastActiveAt: Date.now() - HOUR,
+        },
+        {
+          providerId: "codex",
+          sessionId: "codex-session-1",
+          title: "Alpha Session",
+          projectDir: "/mock/codex",
+          sourcePath: "/mock/codex/needle.jsonl",
+          lastActiveAt: Date.now() - HOUR,
+        },
+      ],
+      {
+        [`pi:${source}`]: [
+          {
+            role: "user",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "fixed session question" }],
+          },
+          {
+            role: "assistant",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "fixed session reply" }],
+          },
+        ],
+      },
+    );
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "pi",
+        sessionId: "target-session",
+        projectDir: "D:\\mock\\pi-project",
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Fixed Pi Session",
+      }),
+    ).toBeInTheDocument();
+    expect(await screen.findAllByText("fixed session question")).toHaveLength(
+      2,
+    );
+    discovery.mockRestore();
+  });
+
   it("shows Oh My Pi sessions from its app and in the all-apps filter", async () => {
     setSessionFixtures(
       [

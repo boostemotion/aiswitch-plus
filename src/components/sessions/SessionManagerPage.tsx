@@ -158,13 +158,23 @@ interface SessionManagerPageProps {
   appId: string;
   /** 侧栏上当前的应用（从 Claude Desktop 进来时要提示一句） */
   fromApp?: AppId;
+  /** 从协作代理固定会话直接打开某个 Pi 会话历史 */
+  sessionTarget?: {
+    appId: string;
+    sessionId: string;
+    projectDir?: string;
+  } | null;
   /** 打开设置里的「首选终端」 */
   onOpenTerminalSettings?: () => void;
 }
 
+const normalizeSessionProject = (value?: string | null) =>
+  (value ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
 export function SessionManagerPage({
   appId,
   fromApp,
+  sessionTarget,
   onOpenTerminalSettings,
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
@@ -180,7 +190,11 @@ export function SessionManagerPage({
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
 
   const [appFilter, setAppFilter] = useState<AppFilter>(
-    isSessionAppId(appId) ? appId : "claude",
+    sessionTarget && isSessionAppId(sessionTarget.appId)
+      ? sessionTarget.appId
+      : isSessionAppId(appId)
+        ? appId
+        : "claude",
   );
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
@@ -200,6 +214,7 @@ export function SessionManagerPage({
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   const [readerKey, setReaderKey] = useState<string | null>(null);
+  const handledSessionTargetRef = useRef<typeof sessionTarget>(null);
   // 点了行下方某条摘录打开的：跳到那条消息，而不是最相关的那条
   const [readerJump, setReaderJump] = useState<{
     key: string;
@@ -218,8 +233,14 @@ export function SessionManagerPage({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setAppFilter(isSessionAppId(appId) ? appId : "claude");
-  }, [appId]);
+    setAppFilter(
+      sessionTarget && isSessionAppId(sessionTarget.appId)
+        ? sessionTarget.appId
+        : isSessionAppId(appId)
+          ? appId
+          : "claude",
+    );
+  }, [appId, sessionTarget]);
 
   useEffect(() => {
     try {
@@ -413,6 +434,37 @@ export function SessionManagerPage({
       setReaderKey(null);
     }
   }, [readerKey, readerSession, isLoading]);
+
+  // 从协作代理的固定会话卡片跳转：等列表加载后选中对应 Pi 会话并打开阅读页。
+  useEffect(() => {
+    if (
+      !sessionTarget ||
+      handledSessionTargetRef.current === sessionTarget ||
+      isLoading
+    ) {
+      return;
+    }
+    const candidates = sessions.filter(
+      (session) =>
+        session.providerId === sessionTarget.appId &&
+        session.sessionId === sessionTarget.sessionId,
+    );
+    const targetProject = normalizeSessionProject(sessionTarget.projectDir);
+    const matched =
+      (targetProject
+        ? candidates.find(
+            (session) =>
+              normalizeSessionProject(session.projectDir) === targetProject,
+          )
+        : undefined) ??
+      candidates[0] ??
+      null;
+    if (!matched) return;
+    handledSessionTargetRef.current = sessionTarget;
+    setQuery("");
+    setReaderJump(null);
+    setReaderKey(getSessionKey(matched));
+  }, [isLoading, sessionTarget, sessions]);
 
   // 从正文命中打开的会话：阅读页带上查询词，并跳到摘录所在的那条消息
   const readerHit = readerSession ? contentHitOf(readerSession) : undefined;

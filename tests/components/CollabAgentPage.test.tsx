@@ -58,13 +58,15 @@ const status = {
   ],
 };
 
-function renderPage() {
+function renderPage(
+  props: Partial<Parameters<typeof CollabAgentPage>[0]> = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <CollabAgentPage />
+      <CollabAgentPage {...props} />
     </QueryClientProvider>,
   );
 }
@@ -84,13 +86,27 @@ describe("CollabAgentPage", () => {
       await screen.findByText("com / deepseek/deepseek-v4.1-flash"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Codex 使用 Skill + Shell，不需要改 MCP 或重启 app-server；新对话生效。",
-      ),
+      screen.getByText("只安装协作 Skill，对下一次新对话生效。"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Codex 使用 Skill \+ Shell/),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "安装到全部主代理" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("install_collab_all"),
     );
+  });
+
+  it("opens the fixed worker's Pi session history", async () => {
+    const onOpenSession = vi.fn();
+    renderPage({ onOpenSession });
+    const button = await screen.findByRole("button", {
+      name: "查看会话历史",
+    });
+    fireEvent.click(button);
+    expect(onOpenSession).toHaveBeenCalledWith({
+      project: "D:/project",
+      sessionId: "session-1",
+    });
   });
 });

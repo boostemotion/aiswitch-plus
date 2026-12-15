@@ -387,6 +387,109 @@ describe("PiProviderForm thinking maps and model capabilities", () => {
     expect(screen.getByText("pi.form.thinkingLevelsLabel")).toBeVisible();
   });
 
+  it("lets edit mode adjust thinking levels of an existing Pi model", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="custom-provider"
+        submitLabel="Save edited thinking levels"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Existing reasoning provider",
+          settingsConfig: {
+            api: "openai-completions",
+            models: [
+              {
+                ...completeModel("existing-reasoning-model"),
+                reasoning: true,
+                thinkingLevelMap: { low: "low", high: "high" },
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "展开或收起模型详情" }),
+    );
+    expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
+    await user.click(
+      screen.getByRole("button", { name: "pi.form.customizeThinkingLevels" }),
+    );
+    await user.click(
+      screen
+        .getByText("pi.form.thinkingLevels.medium")
+        .closest("button") as HTMLButtonElement,
+    );
+    await user.click(screen.getByLabelText("pi.form.thinkingLevelMapTo"));
+    fireEvent.change(screen.getByLabelText("pi.form.thinkingLevelValue"), {
+      target: { value: "medium-vendor" },
+    });
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen
+        .getByText("pi.form.thinkingLevels.low")
+        .closest("button") as HTMLButtonElement,
+    );
+    await user.click(
+      screen.getByLabelText("pi.form.thinkingLevelMarkUnavailable"),
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(
+      screen.getByRole("button", { name: "Save edited thinking levels" }),
+    );
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(
+      JSON.parse(onSubmit.mock.calls[0][0].settingsConfig).models[0]
+        .thinkingLevelMap,
+    ).toEqual({ low: null, medium: "medium-vendor", high: "high" });
+  });
+
+  it("keeps an existing thinking map visible in edit mode without a reasoning flag", async () => {
+    const user = userEvent.setup();
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="custom-provider"
+        submitLabel="Save visible thinking levels"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        initialData={{
+          name: "Existing mapped provider",
+          settingsConfig: {
+            api: "openai-completions",
+            models: [
+              {
+                id: "mapped-without-flag",
+                name: "mapped-without-flag",
+                input: ["text"],
+                contextWindow: 128_000,
+                maxTokens: 16_384,
+                thinkingLevelMap: { high: "high" },
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "展开或收起模型详情" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "pi.form.customizeThinkingLevels" }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "pi.form.customizeThinkingLevels" }),
+    );
+    expect(screen.getByText("pi.form.thinkingLevels.high")).toBeInTheDocument();
+  });
+
   it("lets the user edit a preset thinking map without automatic recovery", async () => {
     const user = userEvent.setup();
     render(

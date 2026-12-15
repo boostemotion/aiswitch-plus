@@ -1855,6 +1855,10 @@ export function PiProviderForm({
                     const editableThinkingLevelMap =
                       validThinkingLevelMap ??
                       (!model.hasThinkingLevelMap ? {} : undefined);
+                    const hasThinkingLevels =
+                      model.reasoning === true ||
+                      (!model.hasReasoning &&
+                        validThinkingLevelMap !== undefined);
                     const thinkingMapIsExpanded = expandedThinkingMapKeys.has(
                       model.key,
                     );
@@ -2019,7 +2023,7 @@ export function PiProviderForm({
                                 placeholder="16384"
                               />
                             </Field>
-                            {!isOmp && model.reasoning === true && (
+                            {!isOmp && hasThinkingLevels && (
                               <div
                                 id={`pi-model-thinking-levels-${model.key}`}
                                 tabIndex={-1}
