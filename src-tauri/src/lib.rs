@@ -1647,6 +1647,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_rtk_status,
             commands::get_collab_status,
+            commands::list_collab_pi_models,
+            commands::save_collab_config,
             commands::install_collab_bridge,
             commands::install_collab_skill,
             commands::install_collab_all,
@@ -1737,8 +1739,8 @@ pub fn run() {
             commands::install_update_and_restart,
             commands::get_auto_update_status,
             commands::download_app_update,
+            commands::check_aiswitch_update,
             commands::check_app_update_available,
-            commands::check_for_updates,
             commands::open_portable_update_download,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,

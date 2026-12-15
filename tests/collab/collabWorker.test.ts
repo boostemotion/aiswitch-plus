@@ -14,6 +14,8 @@ const BRIDGE = path.resolve(
 const MOCK_PI = `
 import fs from 'node:fs';
 const args = process.argv.slice(2);
+const argsLog = process.env.MOCK_PI_ARGS_LOG;
+if (argsLog) fs.appendFileSync(argsLog, JSON.stringify({ args }) + '\\n');
 const task = args[args.length - 1] || '';
 const sleepMs = Number(process.env.MOCK_PI_SLEEP_MS || 0);
 if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
@@ -81,6 +83,7 @@ function makeWorkspace() {
     "MOCK_WAKE_MODE",
     "MOCK_WAKE_SLEEP_MS",
     "MOCK_WAKE_LOG",
+    "MOCK_PI_ARGS_LOG",
   ]) {
     delete env[key];
   }
@@ -567,6 +570,84 @@ describe("aiswitch-collab worker bridge v2", () => {
       ]);
     },
   );
+
+  it("keeps the fixed session id but uses the latest config model for new dispatches", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "pi-args.log");
+    const configPath = path.join(root, "config.json");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "low",
+        piCli: env.AISWITCH_PI_CLI,
+      }),
+      "utf8",
+    );
+    const first = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK first", "--no-wake"],
+      env,
+    );
+    expect(first.result.status).toBe(0);
+    const firstDone = await waitForTerminal(root, project, first.json.jobId);
+    expect(firstDone.job.provider).toBe("com");
+    expect(firstDone.job.model).toBe("deepseek/deepseek-v4.1-flash");
+    expect(firstDone.job.thinking).toBe("low");
+    const firstSessionId = firstDone.state.sessionId;
+
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        provider: "new-provider",
+        model: "new-model",
+        thinking: "xhigh",
+        piCli: env.AISWITCH_PI_CLI,
+      }),
+      "utf8",
+    );
+    const second = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK second", "--no-wake"],
+      env,
+    );
+    expect(second.result.status).toBe(0);
+    const secondDone = await waitForTerminal(root, project, second.json.jobId);
+    expect(secondDone.job.provider).toBe("new-provider");
+    expect(secondDone.job.model).toBe("new-model");
+    expect(secondDone.job.thinking).toBe("xhigh");
+    expect(secondDone.state.sessionId).toBe(firstSessionId);
+    expect(secondDone.state.provider).toBe("new-provider");
+    expect(secondDone.state.model).toBe("new-model");
+    expect(secondDone.state.thinking).toBe("xhigh");
+
+    const argsEntries = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(argsEntries).toHaveLength(2);
+    const argValue = (args: string[], flag: string) => {
+      const index = args.indexOf(flag);
+      return index >= 0 ? args[index + 1] : undefined;
+    };
+    expect(argValue(argsEntries[0], "--session-id")).toBe(firstSessionId);
+    expect(argValue(argsEntries[0], "--provider")).toBe("com");
+    expect(argValue(argsEntries[0], "--model")).toBe(
+      "deepseek/deepseek-v4.1-flash",
+    );
+    expect(argValue(argsEntries[0], "--thinking")).toBe("low");
+    expect(argValue(argsEntries[1], "--session-id")).toBe(firstSessionId);
+    expect(argValue(argsEntries[1], "--provider")).toBe("new-provider");
+    expect(argValue(argsEntries[1], "--model")).toBe("new-model");
+    expect(argValue(argsEntries[1], "--thinking")).toBe("xhigh");
+  });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {
     const { root, project, env } = makeWorkspace();

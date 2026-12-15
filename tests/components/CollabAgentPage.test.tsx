@@ -14,8 +14,9 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-const status = {
+const baseStatus = {
   bridgeInstalled: true,
+  bridgeOutdated: false,
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -46,23 +47,36 @@ const status = {
     {
       app: "codex",
       label: "Codex",
-      installed: false,
+      installed: true,
+      outdated: false,
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
       app: "claude",
       label: "Claude Code",
       installed: true,
+      outdated: false,
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
       app: "opencode",
       label: "OpenCode",
       installed: true,
+      outdated: false,
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
 };
+
+const models = [
+  {
+    provider: "com",
+    model: "deepseek/deepseek-v4.1-flash",
+    thinkingSupported: true,
+  },
+  { provider: "openai", model: "gpt-5.4", thinkingSupported: true },
+  { provider: "anthropic", model: "claude-sonnet", thinkingSupported: false },
+];
 
 function renderPage(
   props: Partial<Parameters<typeof CollabAgentPage>[0]> = {},
@@ -77,16 +91,54 @@ function renderPage(
   );
 }
 
+function mockApi(
+  statusOverride: Partial<typeof baseStatus> = {},
+  options: {
+    models?: typeof models;
+    modelsError?: Error;
+    nextStatus?: Partial<typeof baseStatus>;
+  } = {},
+) {
+  const current = { ...baseStatus, ...statusOverride };
+  api.invoke.mockImplementation((command: string, args?: any) => {
+    if (command === "get_collab_status") return Promise.resolve(current);
+    if (command === "list_collab_pi_models") {
+      return options.modelsError
+        ? Promise.reject(options.modelsError)
+        : Promise.resolve(options.models ?? models);
+    }
+    if (command === "save_collab_config") {
+      return Promise.resolve({
+        ...current,
+        ...(options.nextStatus ?? {}),
+        provider: args?.provider ?? current.provider,
+        model: args?.model ?? current.model,
+        thinking: args?.thinking ?? current.thinking,
+      });
+    }
+    if (command === "install_collab_all") {
+      return Promise.resolve({
+        ...current,
+        ...(options.nextStatus ?? {}),
+        bridgeOutdated: false,
+        apps: current.apps.map((app) => ({
+          ...app,
+          installed: true,
+          outdated: false,
+        })),
+      });
+    }
+    return Promise.resolve(current);
+  });
+}
+
 describe("CollabAgentPage", () => {
   beforeEach(() => {
-    api.invoke.mockImplementation((command: string) =>
-      command === "get_collab_status"
-        ? Promise.resolve(status)
-        : Promise.resolve(status),
-    );
+    Element.prototype.scrollIntoView = vi.fn();
+    mockApi();
   });
 
-  it("shows the fixed worker and installs all main-agent skills", async () => {
+  it("shows the fixed worker and keeps the all-main-agents action disabled when current", async () => {
     renderPage();
     expect(
       await screen.findByText("com / deepseek/deepseek-v4.1-flash"),
@@ -101,9 +153,115 @@ describe("CollabAgentPage", () => {
       screen.getByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
     expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "安装到全部主代理" }));
+    const currentButton = screen.getByRole("button", { name: "已是最新" });
+    expect(currentButton).toBeDisabled();
+    fireEvent.click(currentButton);
+    expect(api.invoke).not.toHaveBeenCalledWith("install_collab_all");
+  });
+
+  it("offers install when missing and update-all when bridge or skills are outdated", async () => {
+    mockApi({
+      bridgeInstalled: false,
+      apps: baseStatus.apps.map((app) => ({
+        ...app,
+        installed: false,
+        outdated: false,
+      })),
+    });
+    const { unmount } = renderPage();
+    const installButton = await screen.findByRole("button", {
+      name: "安装到全部主代理",
+    });
+    fireEvent.click(installButton);
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("install_collab_all"),
+    );
+    unmount();
+
+    const outdatedStatus = {
+      ...baseStatus,
+      bridgeOutdated: true,
+      apps: baseStatus.apps.map((app) =>
+        app.app === "codex"
+          ? { ...app, outdated: true }
+          : app.app === "claude"
+            ? { ...app, installed: false, outdated: false }
+            : app,
+      ),
+    };
+    api.invoke.mockImplementation((command: string) => {
+      if (command === "get_collab_status")
+        return Promise.resolve(outdatedStatus);
+      if (command === "list_collab_pi_models") return Promise.resolve(models);
+      if (command === "install_collab_all") return Promise.resolve(baseStatus);
+      return Promise.resolve(outdatedStatus);
+    });
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: "更新全部" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByRole("button", { name: "更新 Skill" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "安装 Skill" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "重新安装" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更新全部" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("install_collab_all"),
+    );
+    expect(
+      await screen.findByRole("button", { name: "已是最新" }),
+    ).toBeDisabled();
+  });
+
+  it("lets the user choose a model and thinking level and saves the config", async () => {
+    renderPage();
+    const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent(
+        "com / deepseek/deepseek-v4.1-flash",
+      ),
+    );
+    fireEvent.click(modelSelect);
+    fireEvent.click(
+      await screen.findByRole("option", { name: "openai / gpt-5.4" }),
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "思考档位" }));
+    fireEvent.click(await screen.findByRole("option", { name: "max" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
+        provider: "openai",
+        model: "gpt-5.4",
+        thinking: "max",
+      }),
+    );
+  });
+
+  it("keeps the current model and thinking when loading the Pi model list fails", async () => {
+    mockApi({}, { modelsError: new Error("pi failed") });
+    renderPage();
+    const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent(
+        "com / deepseek/deepseek-v4.1-flash",
+      ),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "思考档位" }),
+    ).toHaveTextContent("high");
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+      }),
     );
   });
 

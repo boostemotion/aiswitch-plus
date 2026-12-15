@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
@@ -8,11 +9,20 @@ import {
   FolderOpen,
   History,
   RefreshCw,
+  Save,
   Sparkles,
   Terminal,
 } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
@@ -20,7 +30,14 @@ type CollabSkillStatus = {
   app: string;
   label: string;
   installed: boolean;
+  outdated: boolean;
   path: string;
+};
+
+type CollabPiModel = {
+  provider: string;
+  model: string;
+  thinkingSupported: boolean;
 };
 
 type CollabWorkerSummary = {
@@ -42,6 +59,7 @@ type CollabWorkerSummary = {
 
 type CollabStatus = {
   bridgeInstalled: boolean;
+  bridgeOutdated: boolean;
   bridgePath: string;
   stateDir: string;
   nodeVersion?: string;
@@ -54,6 +72,9 @@ type CollabStatus = {
   workers: CollabWorkerSummary[];
   apps: CollabSkillStatus[];
 };
+
+const modelOptionValue = (provider: string, model: string) =>
+  JSON.stringify([provider, model]);
 
 function StatusPill({
   ok,
@@ -91,14 +112,32 @@ export function CollabAgentPage({
   const status = useQuery({
     queryKey: ["collab-status"],
     queryFn: () => invoke<CollabStatus>("get_collab_status"),
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const modelsQuery = useQuery({
+    queryKey: ["collab-pi-models"],
+    queryFn: () => invoke<CollabPiModel[]>("list_collab_pi_models"),
+    enabled: Boolean(status.data?.piCliPath),
+    staleTime: 60_000,
     retry: false,
   });
   const setStatus = (next: CollabStatus) =>
     client.setQueryData(["collab-status"], next);
   const refresh = () =>
     client.invalidateQueries({ queryKey: ["collab-status"] });
+  const [selectedProvider, setSelectedProvider] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedThinking, setSelectedThinking] = useState("high");
+  const data = status.data;
+  useEffect(() => {
+    if (!data) return;
+    setSelectedProvider(data.provider);
+    setSelectedModel(data.model);
+    setSelectedThinking(data.thinking || "high");
+  }, [data?.provider, data?.model, data?.thinking]);
   const bridge = useMutation({
     mutationFn: () => invoke<CollabStatus>("install_collab_bridge"),
     onSuccess: (next) => {
@@ -145,9 +184,75 @@ export function CollabAgentPage({
     },
     onError: (error) => toast.error(String(error)),
   });
-  const data = status.data;
+  const saveConfig = useMutation({
+    mutationFn: () =>
+      invoke<CollabStatus>("save_collab_config", {
+        provider: selectedProvider,
+        model: selectedModel,
+        thinking: selectedThinking,
+      }),
+    onSuccess: (next) => {
+      setStatus(next);
+      toast.success(
+        t("collab.configSaved", { defaultValue: "模型配置已保存" }),
+      );
+    },
+    onError: (error) => toast.error(String(error)),
+  });
   const busy =
-    all.isPending || bridge.isPending || skill.isPending || reset.isPending;
+    all.isPending ||
+    bridge.isPending ||
+    skill.isPending ||
+    reset.isPending ||
+    saveConfig.isPending;
+  const hasOutdated = Boolean(
+    data && (data.bridgeOutdated || data.apps.some((app) => app.outdated)),
+  );
+  const allInstalled = Boolean(
+    data &&
+      data.bridgeInstalled &&
+      data.apps.length > 0 &&
+      data.apps.every((app) => app.installed),
+  );
+  const primaryUpToDate = allInstalled && !hasOutdated;
+  const primaryLabel = hasOutdated
+    ? t("collab.updateAll", { defaultValue: "更新全部" })
+    : allInstalled
+      ? t("collab.upToDate", { defaultValue: "已是最新" })
+      : t("collab.installAll", { defaultValue: "安装到全部主代理" });
+  const modelOptions = (() => {
+    const loaded = modelsQuery.data ?? [];
+    if (
+      !data?.provider ||
+      !data?.model ||
+      loaded.some(
+        (option) =>
+          option.provider === data.provider && option.model === data.model,
+      )
+    ) {
+      return loaded;
+    }
+    return [
+      {
+        provider: data.provider,
+        model: data.model,
+        thinkingSupported: true,
+      },
+      ...loaded,
+    ];
+  })();
+  const selectedModelValue =
+    selectedProvider && selectedModel
+      ? modelOptionValue(selectedProvider, selectedModel)
+      : "";
+  const handleModelChange = (value: string) => {
+    const match = modelOptions.find(
+      (option) => modelOptionValue(option.provider, option.model) === value,
+    );
+    if (!match) return;
+    setSelectedProvider(match.provider);
+    setSelectedModel(match.model);
+  };
   const wakeStatusLabel = (wakeStatus?: string) => {
     switch (wakeStatus) {
       case "pending":
@@ -183,9 +288,13 @@ export function CollabAgentPage({
               />
               {t("collab.refresh", { defaultValue: "刷新" })}
             </Button>
-            <Button size="compact" onClick={() => all.mutate()} disabled={busy}>
+            <Button
+              size="compact"
+              onClick={() => all.mutate()}
+              disabled={busy || primaryUpToDate}
+            >
               <Bot className="size-4" />
-              {t("collab.installAll", { defaultValue: "安装到全部主代理" })}
+              {primaryLabel}
             </Button>
           </div>
         }
@@ -198,11 +307,13 @@ export function CollabAgentPage({
           <section className="grid gap-px overflow-hidden rounded-panel border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
             <Metric
               label={t("collab.metricBridge", { defaultValue: "桥接器" })}
-              ok={data?.bridgeInstalled}
+              ok={Boolean(data?.bridgeInstalled && !data?.bridgeOutdated)}
               value={
-                data?.bridgeInstalled
-                  ? t("collab.ready", { defaultValue: "已安装" })
-                  : t("collab.notInstalled", { defaultValue: "未安装" })
+                !data?.bridgeInstalled
+                  ? t("collab.notInstalled", { defaultValue: "未安装" })
+                  : data.bridgeOutdated
+                    ? t("collab.outdated", { defaultValue: "需更新" })
+                    : t("collab.ready", { defaultValue: "已安装" })
               }
             />
             <Metric
@@ -241,21 +352,74 @@ export function CollabAgentPage({
                   })}
                 </p>
               </div>
-              <StatusPill ok={Boolean(data?.bridgeInstalled)}>
-                {data?.bridgeInstalled
-                  ? t("collab.ready", { defaultValue: "已安装" })
-                  : t("collab.notInstalled", { defaultValue: "未安装" })}
+              <StatusPill
+                ok={Boolean(data?.bridgeInstalled && !data?.bridgeOutdated)}
+              >
+                {!data?.bridgeInstalled
+                  ? t("collab.notInstalled", { defaultValue: "未安装" })
+                  : data.bridgeOutdated
+                    ? t("collab.outdated", { defaultValue: "需更新" })
+                    : t("collab.ready", { defaultValue: "已安装" })}
               </StatusPill>
             </div>
             <div className="grid gap-4 px-5 py-4 md:grid-cols-2">
-              <Info
-                label={t("collab.model", { defaultValue: "模型" })}
-                value={data ? data.provider + " / " + data.model : "-"}
-              />
-              <Info
-                label={t("collab.thinking", { defaultValue: "思考档位" })}
-                value={data?.thinking || "high"}
-              />
+              <div className="min-w-0 space-y-1.5">
+                <div className="text-xs text-fg-3">
+                  {t("collab.model", { defaultValue: "模型" })}
+                </div>
+                <Select
+                  value={selectedModelValue}
+                  onValueChange={handleModelChange}
+                >
+                  <SelectTrigger
+                    aria-label={t("collab.model", { defaultValue: "模型" })}
+                    className="w-full"
+                  >
+                    <SelectValue
+                      placeholder={t("collab.chooseModel", {
+                        defaultValue: "选择模型",
+                      })}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelOptions.map((option) => (
+                      <SelectItem
+                        key={modelOptionValue(option.provider, option.model)}
+                        value={modelOptionValue(option.provider, option.model)}
+                      >
+                        {option.provider} / {option.model}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="text-xs text-fg-3">
+                  {t("collab.thinking", { defaultValue: "思考档位" })}
+                </div>
+                <Select
+                  value={selectedThinking}
+                  onValueChange={setSelectedThinking}
+                >
+                  <SelectTrigger
+                    aria-label={t("collab.thinking", {
+                      defaultValue: "思考档位",
+                    })}
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PI_THINKING_LEVELS.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {t(`pi.form.thinkingLevels.${level}`, {
+                          defaultValue: level,
+                        })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <Info
                 label={t("collab.bridgePath", { defaultValue: "桥接器路径" })}
                 value={data?.bridgePath || "-"}
@@ -268,6 +432,20 @@ export function CollabAgentPage({
               />
             </div>
             <div className="flex flex-wrap gap-2 border-t border-border px-5 py-3">
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={() => saveConfig.mutate()}
+                disabled={
+                  busy ||
+                  !selectedProvider ||
+                  !selectedModel ||
+                  !selectedThinking
+                }
+              >
+                <Save className="size-4" />
+                {t("collab.saveConfig", { defaultValue: "保存配置" })}
+              </Button>
               <Button
                 variant="outline"
                 size="compact"
@@ -310,12 +488,14 @@ export function CollabAgentPage({
                   <div className="min-w-44 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-fg-1">{app.label}</span>
-                      <StatusPill ok={app.installed}>
-                        {app.installed
-                          ? t("collab.ready", { defaultValue: "已接入" })
-                          : t("collab.notInstalled", {
+                      <StatusPill ok={app.installed && !app.outdated}>
+                        {!app.installed
+                          ? t("collab.notInstalled", {
                               defaultValue: "未接入",
-                            })}
+                            })
+                          : app.outdated
+                            ? t("collab.outdated", { defaultValue: "需更新" })
+                            : t("collab.ready", { defaultValue: "已接入" })}
                       </StatusPill>
                     </div>
                     <div
@@ -331,11 +511,17 @@ export function CollabAgentPage({
                     onClick={() => skill.mutate(app.app)}
                     disabled={busy}
                   >
-                    {app.installed
-                      ? t("collab.updateSkill", { defaultValue: "更新 Skill" })
-                      : t("collab.installSkill", {
+                    {!app.installed
+                      ? t("collab.installSkill", {
                           defaultValue: "安装 Skill",
-                        })}
+                        })
+                      : app.outdated
+                        ? t("collab.updateSkill", {
+                            defaultValue: "更新 Skill",
+                          })
+                        : t("collab.reinstallSkill", {
+                            defaultValue: "重新安装",
+                          })}
                   </Button>
                 </div>
               ))}

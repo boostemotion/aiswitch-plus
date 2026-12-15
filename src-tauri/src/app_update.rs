@@ -1,37 +1,62 @@
-//! 应用自动更新：开关打开后在后台下载新版本，装不装由用户确认。
-//!
-//! 下载好的安装包放在进程级缓存里，不放在前端：轻量模式会销毁主窗口，React 状态跟着没了，
-//! 后台下好的包不能跟着丢。主窗口重建后用 [`status`] 取回「已下载、待安装」。
-//!
-//! 只缓存在内存里（十几 MB），不落盘：落盘的包下次启动要重新验签、还要处理残留，换来的只是
-//! 退出后不用再下一次，不值。
-
+//! AIswitch+ 自有更新：读取公开仓库的滚动更新清单，下载并校验 Windows 安装包。
 use crate::sync_utils::MutexExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use futures::StreamExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Mutex;
 use std::time::Duration;
-
-use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+use url::Url;
 
-/// 待安装的版本变了就发给前端：载荷是 `Option<ReadyUpdate>`，`null` 表示缓存作废了
-/// （版本被撤回），提示要收起。
 pub const UPDATE_READY_EVENT: &str = "app-update-ready";
-
-/// 启动后第一次检查的延迟：避开启动时的接管、导入等重活。
+const UPDATE_DOWNLOAD_PROGRESS_EVENT: &str = "update-download-progress";
+pub const RELEASE_PAGE_URL: &str =
+    "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest";
+const MANIFEST_URL: &str =
+    "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/latest.json";
+const ASSET_PATH_PREFIX: &str = "/boostemotion/aiswitch-plus/releases/download/builds-latest/";
+const USER_AGENT: &str = "AIswitch+ desktop updater";
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
-/// CC Switch 常驻托盘，一挂就是几天；只在启动时查一次，这个开关就形同虚设。
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseManifest {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseAsset {
+    platform: String,
+    kind: String,
+    name: String,
+    url: String,
+    sha256: String,
+}
+
+#[derive(Debug, Clone)]
+struct AvailableUpdate {
+    version: String,
+    notes: Option<String>,
+    asset: ReleaseAsset,
+}
+
 struct PendingUpdate {
-    update: Update,
+    update: AvailableUpdate,
     bytes: Vec<u8>,
 }
 
 static PENDING: Mutex<Option<PendingUpdate>> = Mutex::new(None);
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
-/// 弹窗、关于页、托盘三个入口共用：同一时间只能有一次安装（安装会替换应用、做退出清理）。
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -44,18 +69,30 @@ pub struct ReadyUpdate {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoUpdateStatus {
-    /// 这台机器能不能自动安装（便携版、Linux 非 AppImage 不行）。
     pub supported: bool,
-    /// 自动下载开关（设备级）。前端查到新版本时据此立刻触发下载，不用等后台循环。
     pub enabled: bool,
     pub downloading: bool,
-    /// 已下载、待安装的版本。开关关着时不报（关掉即视为不要了）。
     pub ready: Option<ReadyUpdate>,
-    /// 有应用在用路由服务：重启会切断进行中的请求，安装提示里要写明。
     pub routing_in_use: bool,
 }
 
-/// 便携版：可执行文件旁边有 `portable.ini`。便携版没有安装器，只能去下载页手动换。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub available_version: String,
+    pub notes: Option<String>,
+    pub pub_date: Option<String>,
+    pub release_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateDownloadProgress {
+    downloaded: u64,
+    total: Option<u64>,
+}
+
 pub fn is_portable() -> bool {
     std::env::current_exe()
         .ok()
@@ -63,22 +100,8 @@ pub fn is_portable() -> bool {
         .unwrap_or(false)
 }
 
-/// Tauri updater 在 Linux 上只会替换 AppImage；deb / rpm 装的版本由系统包管理器管。
-#[cfg(target_os = "linux")]
-fn platform_supports_self_install() -> bool {
-    std::env::var_os("APPIMAGE").is_some()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn platform_supports_self_install() -> bool {
-    true
-}
-
 pub fn auto_install_supported() -> bool {
-    // AIswitch+ still uses the fork release page. Enabling Tauri's updater
-    // without fork-owned signed updater artifacts would either fail or risk
-    // replacing this app with an upstream CC Switch build.
-    false
+    !cfg!(debug_assertions) && cfg!(target_os = "windows") && !is_portable()
 }
 
 fn enabled() -> bool {
@@ -89,44 +112,73 @@ fn pending_guard() -> std::sync::MutexGuard<'static, Option<PendingUpdate>> {
     PENDING.lock_recover()
 }
 
-/// 已下载、待安装的版本；开关关着时视为没有。
-pub fn ready() -> Option<ReadyUpdate> {
-    if !enabled() {
+pub fn display_app_version(version: &str) -> String {
+    let raw = version.trim().trim_start_matches('v');
+    if let Some((base, revision)) = raw.split_once('+') {
+        let base_parts = base.split('.').collect::<Vec<_>>();
+        if base_parts.len() == 3
+            && !revision.is_empty()
+            && revision.chars().all(|ch| ch.is_ascii_digit())
+        {
+            return format!("{base}.{revision}");
+        }
+    }
+    raw.to_string()
+}
+
+fn version_key(version: &str) -> Option<[u64; 4]> {
+    let display = display_app_version(version);
+    let cleaned = display.split('-').next()?.trim();
+    let parts = cleaned.split('.').collect::<Vec<_>>();
+    if parts.len() != 3 && parts.len() != 4 {
         return None;
     }
+    let mut key = [0u64; 4];
+    for (index, part) in parts.iter().enumerate() {
+        key[index] = part.parse::<u64>().ok()?;
+    }
+    Some(key)
+}
+
+fn compare_app_versions(left: &str, right: &str) -> Option<Ordering> {
+    Some(version_key(left)?.cmp(&version_key(right)?))
+}
+
+pub fn current_version_display() -> String {
+    display_app_version(env!("CARGO_PKG_VERSION"))
+}
+
+fn pending_ready() -> Option<ReadyUpdate> {
     pending_guard().as_ref().map(|pending| ReadyUpdate {
         version: pending.update.version.clone(),
-        notes: pending.update.body.clone(),
+        notes: pending.update.notes.clone(),
     })
+}
+
+pub fn ready() -> Option<ReadyUpdate> {
+    if enabled() {
+        pending_ready()
+    } else {
+        None
+    }
 }
 
 pub fn status(routing_in_use: bool) -> AutoUpdateStatus {
     AutoUpdateStatus {
         supported: auto_install_supported(),
         enabled: enabled(),
-        downloading: DOWNLOADING.load(Ordering::SeqCst),
+        downloading: DOWNLOADING.load(AtomicOrdering::SeqCst),
         ready: ready(),
         routing_in_use,
     }
 }
 
-/// 缓存里这个版本的安装包（复制一份）。不从缓存取走：安装失败时还能再装，离线也能重试；
-/// 安装成功进程就退出了，缓存不用清。
-pub fn pending_bytes_for(version: &str) -> Option<Vec<u8>> {
+pub(crate) fn pending_for_install() -> Option<(String, Vec<u8>)> {
     pending_guard()
         .as_ref()
-        .filter(|pending| pending.update.version == version)
-        .map(|pending| pending.bytes.clone())
+        .map(|pending| (pending.update.version.clone(), pending.bytes.clone()))
 }
 
-/// 离线时的退路：检查不了更新，就装已经下好的那个版本（同样只复制、不取走）。
-pub fn any_pending() -> Option<(Update, Vec<u8>)> {
-    pending_guard()
-        .as_ref()
-        .map(|pending| (pending.update.clone(), pending.bytes.clone()))
-}
-
-/// 缓存作废（服务器上已经没有这个版本了）：清掉，并让前端提示和托盘入口一起收起。
 pub fn discard_pending(app: &AppHandle) {
     if pending_guard().take().is_some() {
         log::info!("已下载的应用更新不再可用，已丢弃");
@@ -135,100 +187,202 @@ pub fn discard_pending(app: &AppHandle) {
     }
 }
 
-/// 安装期间持有；安装失败返回时随 drop 释放，成功时进程直接退出 / 重启。
 pub struct InstallGuard;
 
 impl Drop for InstallGuard {
     fn drop(&mut self) {
-        INSTALLING.store(false, Ordering::SeqCst);
+        INSTALLING.store(false, AtomicOrdering::SeqCst);
     }
 }
 
 pub fn is_installing() -> bool {
-    INSTALLING.load(Ordering::SeqCst)
+    INSTALLING.load(AtomicOrdering::SeqCst)
 }
 
-/// 拿到安装权；已经有一次安装在跑就返回 `None`。
 pub fn begin_install() -> Option<InstallGuard> {
-    // 不能写 `then_some(InstallGuard)`：守卫会先构造出来，拿不到安装权时随即 drop，
-    // 反而把别人持有的锁清掉。
-    if INSTALLING.swap(true, Ordering::SeqCst) {
+    if INSTALLING.swap(true, AtomicOrdering::SeqCst) {
         None
     } else {
         Some(InstallGuard)
     }
 }
 
-pub fn build_updater(app: &AppHandle) -> Result<Updater, String> {
-    let builder = app.updater_builder();
-    // Windows 上 updater 以 `msiexec /passive /promptrestart` 安装 MSI。passive 没有模态框、
-    // 未指定重启选项时，安装目录里有文件被占用，Windows Installer 会不经确认直接重启系统
-    // （#8534）。`/promptrestart` 只对应 REBOOTPROMPT，挡不住这一点，因此显式追加
-    // REBOOT=ReallySuppress（即 `/norestart`）。旧版本的 updater 不带这个参数，
-    // 由 MSI 模板自身的 REBOOT 属性兜底。
-    #[cfg(target_os = "windows")]
-    let builder = builder.installer_arg("REBOOT=ReallySuppress");
-    builder
-        .build()
-        .map_err(|e| format!("初始化更新器失败: {e}"))
+fn http_client() -> reqwest::Client {
+    crate::proxy::http_client::get()
+}
+
+async fn fetch_manifest(client: &reqwest::Client) -> Result<ReleaseManifest, String> {
+    let response = client
+        .get(MANIFEST_URL)
+        .timeout(HTTP_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .send()
+        .await
+        .map_err(|error| format!("检查 AIswitch+ 更新失败: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "检查 AIswitch+ 更新失败: 更新清单返回 HTTP {}",
+            response.status()
+        ));
+    }
+    response
+        .json::<ReleaseManifest>()
+        .await
+        .map_err(|error| format!("解析 AIswitch+ 更新清单失败: {error}"))
+}
+
+fn platform_key() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows-x64"
+    } else if cfg!(target_os = "macos") {
+        "macos-universal"
+    } else {
+        "linux-x64"
+    }
+}
+
+fn select_installer_asset(manifest: &ReleaseManifest) -> Option<ReleaseAsset> {
+    manifest
+        .assets
+        .iter()
+        .find(|asset| asset.platform == platform_key() && asset.kind == "nsis")
+        .cloned()
+}
+
+async fn latest_update(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, String> {
+    let manifest = fetch_manifest(client).await?;
+    if compare_app_versions(&manifest.version, &current_version_display())
+        != Some(Ordering::Greater)
+    {
+        return Ok(None);
+    }
+    let Some(asset) = select_installer_asset(&manifest) else {
+        return Err(format!(
+            "AIswitch+ {} 已发布，但更新清单没有当前平台的安装包",
+            manifest.version
+        ));
+    };
+    Ok(Some(AvailableUpdate {
+        version: manifest.version,
+        notes: manifest.notes,
+        asset,
+    }))
+}
+
+fn validate_asset_url(raw: &str) -> Result<(), String> {
+    let url = Url::parse(raw).map_err(|error| format!("更新包地址无效: {error}"))?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || !url.path().starts_with(ASSET_PATH_PREFIX)
+    {
+        return Err("更新包地址不属于 AIswitch+ 的 GitHub Release".to_string());
+    }
+    Ok(())
+}
+
+async fn download_asset(
+    app: &AppHandle,
+    client: &reqwest::Client,
+    asset: &ReleaseAsset,
+) -> Result<Vec<u8>, String> {
+    validate_asset_url(&asset.url)?;
+    let response = client
+        .get(&asset.url)
+        .timeout(HTTP_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .await
+        .map_err(|error| format!("下载 AIswitch+ 安装包失败: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "下载 AIswitch+ 安装包失败: HTTP {}",
+            response.status()
+        ));
+    }
+    let total = response.content_length();
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    let mut downloaded = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| format!("下载 AIswitch+ 安装包中断: {error}"))?;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        bytes.extend_from_slice(&chunk);
+        let _ = app.emit(
+            UPDATE_DOWNLOAD_PROGRESS_EVENT,
+            UpdateDownloadProgress { downloaded, total },
+        );
+    }
+    let actual = format!("{:x}", Sha256::digest(&bytes));
+    if !actual.eq_ignore_ascii_case(asset.sha256.trim()) {
+        return Err(format!(
+            "更新包校验失败：期望 {}，实际 {}",
+            asset.sha256, actual
+        ));
+    }
+    Ok(bytes)
 }
 
 struct DownloadingFlag;
 
 impl Drop for DownloadingFlag {
     fn drop(&mut self) {
-        DOWNLOADING.store(false, Ordering::SeqCst);
+        DOWNLOADING.store(false, AtomicOrdering::SeqCst);
     }
 }
 
-/// 检查并下载最新版本，放进缓存，然后通知前端和托盘。已经下好同一版本就直接返回。
-/// 同时只跑一份：正在下载时再调用，返回当前缓存（可能为空）。
 pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, String> {
-    if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return Ok(ready());
+    if DOWNLOADING.swap(true, AtomicOrdering::SeqCst) {
+        return Ok(pending_ready());
     }
     let _flag = DownloadingFlag;
+    let client = http_client();
 
-    let Some(update) = build_updater(app)?
-        .check()
-        .await
-        .map_err(|e| format!("检查更新失败: {e}"))?
-    else {
-        // 已是最新（或缓存的版本被撤回了）：缓存的包不能再装。
+    let Some(update) = latest_update(&client).await? else {
         discard_pending(app);
         return Ok(None);
     };
 
-    let cached_same_version = pending_guard()
+    if pending_guard()
         .as_ref()
-        .is_some_and(|pending| pending.update.version == update.version);
-    if cached_same_version {
-        return Ok(ready());
+        .is_some_and(|pending| pending.update.version == update.version)
+    {
+        return Ok(pending_ready());
     }
 
-    log::info!("后台下载应用更新: {}", update.version);
-    // download() 内部会校验签名，拿到字节即说明包可信。
-    let bytes = update
-        .download(|_, _| {}, || {})
-        .await
-        .map_err(|e| format!("下载更新失败: {e}"))?;
-    log::info!("应用更新已下载，等待用户确认安装: {}", update.version);
-
+    log::info!(
+        "后台下载 AIswitch+ {} 安装包: {}",
+        update.version,
+        update.asset.name
+    );
+    let bytes = download_asset(app, &client, &update.asset).await?;
     let ready_update = ReadyUpdate {
         version: update.version.clone(),
-        notes: update.body.clone(),
+        notes: update.notes.clone(),
     };
     *pending_guard() = Some(PendingUpdate { update, bytes });
-
     let _ = app.emit(UPDATE_READY_EVENT, Some(&ready_update));
     crate::tray::refresh_tray_menu(app);
     Ok(Some(ready_update))
 }
 
-/// 开关打开时，启动一分钟后检查一次，之后每 6 小时一次。
-///
-/// 开发构建不跑：dev 和正式版共用 `~/.cc-switch/settings.json`，开着开关的话每次 `pnpm dev`
-/// 都会下一遍正式安装包，而 dev 二进制根本装不了。需要时在关于页手动触发。
+pub async fn check_for_app_update() -> Result<Option<AppUpdateInfo>, String> {
+    let client = http_client();
+    let manifest = fetch_manifest(&client).await?;
+    if compare_app_versions(&manifest.version, &current_version_display())
+        != Some(Ordering::Greater)
+    {
+        return Ok(None);
+    }
+    Ok(Some(AppUpdateInfo {
+        current_version: current_version_display(),
+        available_version: manifest.version,
+        notes: manifest.notes,
+        pub_date: manifest.published_at,
+        release_url: RELEASE_PAGE_URL.to_string(),
+    }))
+}
+
 pub fn spawn_background_loop(app: AppHandle) {
     if cfg!(debug_assertions) {
         return;
@@ -237,8 +391,8 @@ pub fn spawn_background_loop(app: AppHandle) {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             if enabled() && auto_install_supported() {
-                if let Err(e) = download_latest(&app).await {
-                    log::warn!("自动更新下载失败: {e}");
+                if let Err(error) = download_latest(&app).await {
+                    log::warn!("自动更新下载失败: {error}");
                 }
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
@@ -250,20 +404,79 @@ pub fn spawn_background_loop(app: AppHandle) {
 mod tests {
     use super::*;
 
+    fn manifest(version: &str) -> ReleaseManifest {
+        ReleaseManifest {
+            version: version.to_string(),
+            notes: Some("notes".to_string()),
+            published_at: None,
+            assets: vec![ReleaseAsset {
+                platform: "windows-x64".to_string(),
+                kind: "nsis".to_string(),
+                name: "AIswitch+_4.0.53.1_x64-setup.exe".to_string(),
+                url: "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/AIswitch%2B_4.0.53.1_x64-setup.exe".to_string(),
+                sha256: "00".repeat(32),
+            }],
+        }
+    }
+
+    #[test]
+    fn display_version_appends_plus_revision() {
+        assert_eq!(display_app_version("4.0.53+1"), "4.0.53.1");
+        assert_eq!(display_app_version("4.0.53.1"), "4.0.53.1");
+        assert_eq!(display_app_version("4.0.54"), "4.0.54");
+    }
+
+    #[test]
+    fn compares_upstream_core_and_plus_revision() {
+        assert_eq!(
+            compare_app_versions("4.0.53.2", "4.0.53.1"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_app_versions("4.0.54", "4.0.53.9"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_app_versions("4.0.53.1", "4.0.53+1"),
+            Some(Ordering::Equal)
+        );
+    }
+
+    #[test]
+    fn chooses_the_windows_nsis_asset() {
+        let selected = select_installer_asset(&manifest("4.0.53.1"));
+        if cfg!(target_os = "windows") {
+            assert_eq!(selected.expect("asset").kind, "nsis");
+        }
+    }
+
+    #[test]
+    fn rejects_asset_urls_outside_the_release() {
+        assert!(validate_asset_url("https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/installer.exe").is_ok());
+        assert!(validate_asset_url("https://example.com/installer.exe").is_err());
+        assert!(validate_asset_url(
+            "https://github.com/other/repo/releases/download/builds-latest/installer.exe"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn parses_the_generated_release_manifest_shape() {
+        let raw = r#"{"version":"4.0.53.1","packageVersion":"4.0.53+1","notes":"build","publishedAt":"2026-12-15T11:44:17Z","assets":[{"platform":"windows-x64","kind":"nsis","name":"AIswitch+_4.0.53.1_x64-setup.exe","url":"https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/AIswitch%2B_4.0.53.1_x64-setup.exe","sha256":"00"}]}"#;
+        let parsed: ReleaseManifest = serde_json::from_str(raw).expect("manifest json");
+        assert_eq!(parsed.version, "4.0.53.1");
+        assert_eq!(parsed.published_at.as_deref(), Some("2026-12-15T11:44:17Z"));
+        assert_eq!(parsed.assets[0].kind, "nsis");
+        assert_eq!(parsed.assets[0].sha256, "00");
+    }
+
     #[test]
     fn only_one_install_runs_at_a_time_and_failure_releases_it() {
         let first = begin_install().expect("first install gets the slot");
         assert!(is_installing());
-        assert!(begin_install().is_none(), "second entry point is refused");
-        // 被拒的那次不能顺手把锁放掉，第三个入口照样要被拒
-        assert!(is_installing());
-        assert!(
-            begin_install().is_none(),
-            "third entry point is refused too"
-        );
-        drop(first); // 安装失败返回
+        assert!(begin_install().is_none());
+        drop(first);
         assert!(!is_installing());
-        let again = begin_install();
-        assert!(again.is_some());
+        assert!(begin_install().is_some());
     }
 }

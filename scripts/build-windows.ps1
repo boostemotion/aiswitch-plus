@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet("nsis", "msi", "all")]
   [string]$Bundle = "nsis",
 
@@ -71,13 +71,42 @@ try {
 }
 
 $releaseRoot = Join-Path $repoRoot "src-tauri\target\release"
+$package = Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json
+$displayVersion = if ($package.version -match '^(\d+\.\d+\.\d+)\+(\d+)$') {
+  "$($Matches[1]).$($Matches[2])"
+} else {
+  $package.version
+}
+
 $artifacts = @()
 if ($Bundle -in @("nsis", "all")) {
-  $artifacts += Get-ChildItem -LiteralPath (Join-Path $releaseRoot "bundle\nsis") -Filter "*-setup.exe" -File -ErrorAction SilentlyContinue
+  $latestNsis = Get-ChildItem -LiteralPath (Join-Path $releaseRoot "bundle\nsis") -Filter "*-setup.exe" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($null -ne $latestNsis) { $artifacts += $latestNsis }
 }
 if ($Bundle -in @("msi", "all")) {
-  $artifacts += Get-ChildItem -LiteralPath (Join-Path $releaseRoot "bundle\msi") -Filter "*.msi" -File -ErrorAction SilentlyContinue
+  $latestMsi = Get-ChildItem -LiteralPath (Join-Path $releaseRoot "bundle\msi") -Filter "*.msi" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($null -ne $latestMsi) { $artifacts += $latestMsi }
 }
+
+$artifacts = @($artifacts | ForEach-Object {
+  $artifact = $_
+  if ($displayVersion -ne $package.version) {
+    $targetName = if ($artifact.Name.Contains($package.version)) {
+      $artifact.Name.Replace($package.version, $displayVersion)
+    } elseif ($artifact.Name -match '^(AIswitch\+_)([^_]+)(_.*)$') {
+      $Matches[1] + $displayVersion + $Matches[3]
+    } else {
+      $artifact.Name
+    }
+    if ($targetName -ne $artifact.Name) {
+      $targetPath = Join-Path $artifact.DirectoryName $targetName
+      if ([System.IO.File]::Exists($targetPath)) { [System.IO.File]::Delete($targetPath) }
+      Move-Item -LiteralPath $artifact.FullName -Destination $targetPath -Force
+      $artifact = Get-Item -LiteralPath $targetPath
+    }
+  }
+  $artifact
+})
 
 if ($artifacts.Count -eq 0) {
   throw "The bundle command completed but no installer artifact was found."
@@ -87,7 +116,29 @@ $artifacts | Sort-Object LastWriteTime -Descending | ForEach-Object {
   Write-Host ("Artifact: {0} ({1:N2} MiB, {2:yyyy-MM-dd HH:mm:ss})" -f $_.FullName, ($_.Length / 1MB), $_.LastWriteTime)
 }
 
+$artifactPaths = @($artifacts | Sort-Object Name | ForEach-Object { $_.FullName })
+$sourceCommit = (& git -C $repoRoot rev-parse --short HEAD).Trim()
+$releaseAssets = @($artifacts | Sort-Object Name | ForEach-Object {
+  $kind = if ($_.Extension -ieq ".msi") { "msi" } else { "nsis" }
+  $encodedName = [uri]::EscapeDataString($_.Name)
+  [ordered]@{
+    platform = "windows-x64"
+    kind = $kind
+    name = $_.Name
+    url = "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/$encodedName"
+    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+  }
+})
+$manifest = [ordered]@{
+  version = $displayVersion
+  packageVersion = $package.version
+  notes = "AIswitch+ $displayVersion Windows 构建（$sourceCommit）"
+  publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+  assets = $releaseAssets
+} | ConvertTo-Json -Depth 6
+$manifestPath = Join-Path $releaseRoot "latest.json"
+[System.IO.File]::WriteAllText($manifestPath, $manifest + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+$artifactPaths += $manifestPath
 if (-not $NoPublish) {
-  $artifactPaths = @($artifacts | Sort-Object Name | ForEach-Object { $_.FullName })
   & (Join-Path $PSScriptRoot "publish-github-release.ps1") -Paths $artifactPaths
 }

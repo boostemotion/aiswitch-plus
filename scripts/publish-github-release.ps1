@@ -261,13 +261,18 @@ $headers = @{
 }
 
 $package = Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json
+$displayVersion = if ($package.version -match '^(\d+\.\d+\.\d+)\+(\d+)$') {
+  "$($Matches[1]).$($Matches[2])"
+} else {
+  $package.version
+}
 $sourceCommit = (& git -C $repoRoot rev-parse HEAD).Trim()
 $shortCommit = (& git -C $repoRoot rev-parse --short HEAD).Trim()
 $latestBuild = ($files | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
 $assetLines = ($files | Sort-Object Name | ForEach-Object { "- " + $_.Name }) -join "`n"
-$releaseName = "AIswitch+ $($package.version) Windows Builds"
+$releaseName = "AIswitch+ $displayVersion Windows Builds"
 $releaseBody = @"
-## AIswitch+ $($package.version) Windows 构建
+## AIswitch+ $displayVersion Windows 构建
 
 此滚动 Release 由每次本地 Windows 构建自动更新。
 

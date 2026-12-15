@@ -897,6 +897,11 @@ async function send(project, options) {
   try {
     const state = sessionIdFor(project, config);
     const piAgentDir = resolvePiAgentDir(config);
+    const configValue = (value, fallback) =>
+      typeof value === "string" && value.trim() ? value.trim() : fallback;
+    const provider = configValue(config.provider, defaultConfig.provider);
+    const model = configValue(config.model, defaultConfig.model);
+    const thinking = configValue(config.thinking, defaultConfig.thinking);
     const main = detectMainAgent(process.env);
     const noWake = Boolean(options.noWake);
     const wakeStatus = noWake ? "skipped" : main ? "pending" : "unavailable";
@@ -913,9 +918,9 @@ async function send(project, options) {
       sessionId: state.sessionId,
       status: "queued",
       task,
-      provider: state.provider || config.provider,
-      model: state.model || config.model,
-      thinking: state.thinking || config.thinking,
+      provider,
+      model,
+      thinking,
       tools: config.tools,
       piCli,
       piAgentDir,
@@ -942,6 +947,9 @@ async function send(project, options) {
       const current = readState(project) || state;
       writeState(project, {
         ...normalizeState(project, current, config),
+        provider,
+        model,
+        thinking,
         runs: (Number.isFinite(current.runs) ? current.runs : 0) + 1,
         lastUsedAt: now,
         lastJobId: jobId,

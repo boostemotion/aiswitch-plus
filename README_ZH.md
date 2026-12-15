@@ -1,4 +1,4 @@
-# AIswitch+ v4（4.0.53）
+# AIswitch+ v4（4.0.53.1）
 
 本仓库在 CC Switch 官方 `4.0.53` 新版底座上保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令与模型上下文自动匹配等必要增强。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP、Skills 与 Prompts 等功能沿用上游。
 

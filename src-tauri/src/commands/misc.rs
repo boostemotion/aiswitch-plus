@@ -82,17 +82,6 @@ pub async fn copy_text_to_clipboard(text: String) -> Result<bool, String> {
     .map_err(|e| format!("剪贴板任务执行失败: {e}"))?
 }
 
-#[tauri::command]
-pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
-    crate::host_open::open_url(
-        &handle,
-        "https://github.com/boostemotion/aiswitch-plus/releases/latest",
-    )
-    .map_err(|e| format!("打开更新页面失败: {e}"))?;
-
-    Ok(true)
-}
-
 /// 便携版更新：打开 AIswitch+ 发布页，由用户自行下载并覆盖程序目录。
 /// 不做原地替换自身 exe：那样很容易被杀毒软件当成病毒拦截。
 #[tauri::command]
@@ -103,7 +92,7 @@ pub async fn open_portable_update_download(
     let _ = version;
     crate::host_open::open_url(
         &handle,
-        "https://github.com/boostemotion/aiswitch-plus/releases/latest",
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest",
     )
     .map_err(|e| format!("打开更新页面失败: {e}"))?;
 

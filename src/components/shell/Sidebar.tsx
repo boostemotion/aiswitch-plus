@@ -2,6 +2,7 @@ import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion } from "@/lib/appVersion";
 import {
   ArrowLeft,
   Bell,
@@ -738,7 +739,7 @@ function SettingsDirectory({
   const hasSettingsUpdate = hasUpdate || Boolean(upstreamUpdate?.available);
   const { data: version } = useQuery({
     queryKey: ["app-version"],
-    queryFn: () => getVersion(),
+    queryFn: async () => formatAppVersion(await getVersion()),
     staleTime: Infinity,
   });
 

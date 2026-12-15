@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion } from "@/lib/appVersion";
 import { providersApi, settingsApi } from "@/lib/api";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +70,7 @@ export function AboutSection({
   const [isLoadingVersion, setIsLoadingVersion] = useState(
     () => appVersionCache === null,
   );
-  const isDownloading = false;
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [starPromptDismissed, setStarPromptDismissed] = useState(
     readStarPromptDismissed,
@@ -96,6 +97,8 @@ export function AboutSection({
     refreshUpstream,
   } = useUpdate();
 
+  const isDownloading = installingUpdate || autoUpdateDownloading;
+
   const handleAutoUpdateChange = useCallback(
     async (enabled: boolean) => {
       if (!onAutoSave) return;
@@ -114,7 +117,7 @@ export function AboutSection({
     let active = true;
     const loadAppVersion = async () => {
       try {
-        const appVersion = await getVersion();
+        const appVersion = formatAppVersion(await getVersion());
         appVersionCache = appVersion;
         if (active) {
           setVersion(appVersion);
@@ -164,11 +167,34 @@ export function AboutSection({
 
   const handleCheckUpdate = useCallback(async () => {
     if (hasUpdate) {
+      resetDismiss();
+      const canInstallHere = autoUpdateSupported && !isPortable;
+      if (!canInstallHere) {
+        try {
+          await settingsApi.openPortableUpdateDownload(
+            updateInfo?.availableVersion ?? version ?? "",
+          );
+        } catch (error) {
+          console.error("[AboutSection] Open update page failed", error);
+          toast.error(t("settings.checkUpdateFailed"), {
+            description: extractErrorMessage(error) || undefined,
+            closeButton: true,
+          });
+        }
+        return;
+      }
+
+      setInstallingUpdate(true);
       try {
-        resetDismiss();
-        await settingsApi.checkUpdates();
+        const installed = await settingsApi.installUpdateAndRestart();
+        if (!installed) {
+          setInstallingUpdate(false);
+          await refreshAutoUpdate();
+          toast.success(t("settings.upToDate"), { closeButton: true });
+        }
       } catch (error) {
-        console.error("[AboutSection] Open update page failed", error);
+        console.error("[AboutSection] Install update failed", error);
+        setInstallingUpdate(false);
         toast.error(t("settings.checkUpdateFailed"), {
           description: extractErrorMessage(error) || undefined,
           closeButton: true,
@@ -194,7 +220,17 @@ export function AboutSection({
         closeButton: true,
       });
     }
-  }, [checkUpdate, hasUpdate, resetDismiss, t]);
+  }, [
+    autoUpdateSupported,
+    checkUpdate,
+    hasUpdate,
+    isPortable,
+    refreshAutoUpdate,
+    resetDismiss,
+    t,
+    updateInfo?.availableVersion,
+    version,
+  ]);
 
   const displayVersion = version ?? t("common.unknown");
 
