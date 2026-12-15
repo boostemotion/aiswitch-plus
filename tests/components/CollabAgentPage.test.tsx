@@ -34,6 +34,12 @@ const status = {
       runs: 2,
       lastStatus: "done",
       lastError: "",
+      lastJobId: "job-1",
+      lastSummary: "Fixed login flow and verified tests.",
+      lastLogPath: "C:/Users/test/.aiswitch-collab/logs/project-job-1.log",
+      wakeStatus: "success",
+      wakeAgent: "codex",
+      wakeError: "",
     },
   ],
   apps: [
@@ -91,6 +97,10 @@ describe("CollabAgentPage", () => {
     expect(
       screen.queryByText(/Codex 使用 Skill \+ Shell/),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Fixed login flow and verified tests."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "安装到全部主代理" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("install_collab_all"),

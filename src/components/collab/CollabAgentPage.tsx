@@ -32,6 +32,12 @@ type CollabWorkerSummary = {
   lastStatus: string;
   lastUsedAt?: string;
   lastError: string;
+  lastJobId?: string;
+  lastSummary?: string;
+  lastLogPath?: string;
+  wakeStatus?: string;
+  wakeAgent?: string;
+  wakeError?: string;
 };
 
 type CollabStatus = {
@@ -142,6 +148,22 @@ export function CollabAgentPage({
   const data = status.data;
   const busy =
     all.isPending || bridge.isPending || skill.isPending || reset.isPending;
+  const wakeStatusLabel = (wakeStatus?: string) => {
+    switch (wakeStatus) {
+      case "pending":
+        return t("collab.wakePending", { defaultValue: "等待唤醒" });
+      case "success":
+        return t("collab.wakeSuccess", { defaultValue: "已唤醒" });
+      case "failed":
+        return t("collab.wakeFailed", { defaultValue: "唤醒失败" });
+      case "unavailable":
+        return t("collab.wakeUnavailable", { defaultValue: "无法唤醒" });
+      case "skipped":
+        return t("collab.wakeSkipped", { defaultValue: "未唤醒" });
+      default:
+        return "";
+    }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -349,7 +371,32 @@ export function CollabAgentPage({
                         {worker.model} · {worker.thinking} · {worker.runs}{" "}
                         {t("collab.runs", { defaultValue: "次派发" })} ·{" "}
                         {worker.lastStatus}
+                        {wakeStatusLabel(worker.wakeStatus) && (
+                          <span
+                            title={worker.wakeError || undefined}
+                            className={
+                              worker.wakeStatus === "failed"
+                                ? " text-destructive"
+                                : undefined
+                            }
+                          >
+                            {" "}
+                            ·{" "}
+                            {t("collab.wakeLabel", {
+                              defaultValue: "唤醒",
+                            })}{" "}
+                            {wakeStatusLabel(worker.wakeStatus)}
+                          </span>
+                        )}
                       </div>
+                      {worker.lastSummary && (
+                        <div
+                          className="mt-1 truncate text-xs text-fg-3"
+                          title={worker.lastSummary}
+                        >
+                          {worker.lastSummary.replace(/\s+/g, " ")}
+                        </div>
+                      )}
                     </div>
                     {onOpenSession && (
                       <Button

@@ -1,0 +1,596 @@
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+const BRIDGE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../src-tauri/src/commands/collab_worker.js",
+);
+
+const MOCK_PI = `
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+const task = args[args.length - 1] || '';
+const sleepMs = Number(process.env.MOCK_PI_SLEEP_MS || 0);
+if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+if (task.includes('TASK_FAIL')) {
+  console.error('MOCK_PI_FAILURE: boom');
+  process.exit(7);
+}
+console.log('MOCK_PI_COMPLETED');
+console.log('TASK_ECHO:' + task.trim().replace(/\\s+/g, ' '));
+if (task.includes('TASK_LONG')) {
+  console.log('MOCK_PI_LONG:' + 'x'.repeat(5000));
+}
+if (task.includes('TASK_STDERR')) console.error('MOCK_PI_WARNING');
+`;
+
+const MOCK_WAKE = `
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+let stdin = '';
+try {
+  stdin = fs.readFileSync(0, 'utf8');
+} catch {}
+const log = process.env.MOCK_WAKE_LOG;
+if (log) {
+  fs.appendFileSync(log, JSON.stringify({ args, stdin, cwd: process.cwd() }) + '\\n');
+}
+if (process.env.MOCK_WAKE_MODE === 'fail') {
+  console.error('MOCK_WAKE_FAILURE');
+  process.exit(3);
+}
+if (process.env.MOCK_WAKE_MODE === 'sleep') {
+  await new Promise((resolve) => setTimeout(resolve, Number(process.env.MOCK_WAKE_SLEEP_MS || 1000)));
+}
+console.log('MOCK_WAKE_OK');
+`;
+
+const tempDirs: string[] = [];
+
+function makeWorkspace() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiswitch-collab-"));
+  tempDirs.push(root);
+  const project = path.join(root, "project");
+  fs.mkdirSync(project, { recursive: true });
+  const mockDir = path.join(root, "mock");
+  fs.mkdirSync(mockDir, { recursive: true });
+  const mockPi = path.join(mockDir, "pi.mjs");
+  const mockWake = path.join(mockDir, "wake.mjs");
+  fs.writeFileSync(mockPi, MOCK_PI, "utf8");
+  fs.writeFileSync(mockWake, MOCK_WAKE, "utf8");
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of [
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_CLI_PATH",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CLI_PATH",
+    "OPENCODE_SESSION_ID",
+    "OPENCODE_CLI_PATH",
+    "AISWITCH_CODEX_CLI",
+    "AISWITCH_CLAUDE_CLI",
+    "AISWITCH_OPENCODE_CLI",
+    "AISWITCH_COLLAB_WAKE_TIMEOUT_MS",
+    "MOCK_PI_SLEEP_MS",
+    "MOCK_WAKE_MODE",
+    "MOCK_WAKE_SLEEP_MS",
+    "MOCK_WAKE_LOG",
+  ]) {
+    delete env[key];
+  }
+  env.AISWITCH_COLLAB_DIR = root;
+  env.AISWITCH_PI_CLI = mockPi;
+  return { root, project, mockPi, mockWake, env };
+}
+
+function projectKey(project: string) {
+  return crypto
+    .createHash("sha1")
+    .update(path.resolve(project).toLowerCase())
+    .digest("hex")
+    .slice(0, 24);
+}
+
+function stateFile(root: string, project: string) {
+  return path.join(root, "projects", `${projectKey(project)}.json`);
+}
+
+function readState(root: string, project: string) {
+  return JSON.parse(fs.readFileSync(stateFile(root, project), "utf8"));
+}
+
+function readJob(root: string, jobId: string) {
+  return JSON.parse(
+    fs.readFileSync(path.join(root, "jobs", `${jobId}.json`), "utf8"),
+  );
+}
+
+function runBridge(
+  _root: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  extra: Record<string, string> = {},
+) {
+  const started = Date.now();
+  const result = spawnSync(process.execPath, [BRIDGE, ...args], {
+    encoding: "utf8",
+    env: { ...env, ...extra },
+    windowsHide: true,
+  });
+  const elapsed = Date.now() - started;
+  const lines = (result.stdout || "").trim();
+  let json: any = null;
+  try {
+    json = JSON.parse(lines);
+  } catch {
+    json = null;
+  }
+  return { result, json, elapsed };
+}
+
+function send(
+  root: string,
+  project: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  extraEnv: Record<string, string> = {},
+) {
+  return runBridge(
+    root,
+    ["send", "--project", project, ...args],
+    env,
+    extraEnv,
+  );
+}
+
+async function waitForTerminal(
+  root: string,
+  project: string,
+  jobId: string,
+  timeoutMs = 15000,
+) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    let job: any = null;
+    try {
+      job = readJob(root, jobId);
+    } catch {
+      job = null;
+    }
+    if (
+      job &&
+      (job.status === "done" || job.status === "failed") &&
+      job.wakeStatus !== "pending"
+    ) {
+      try {
+        const state = readState(root, project);
+        if (
+          state.lastJobId === jobId &&
+          (state.lastStatus === "done" || state.lastStatus === "failed") &&
+          state.wakeStatus === job.wakeStatus
+        ) {
+          return { job, state };
+        }
+      } catch {
+        // state write may still be in progress
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  throw new Error(`Timed out waiting for job ${jobId}`);
+}
+
+function readWakeLog(file: string) {
+  return fs
+    .readFileSync(file, "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("aiswitch-collab worker bridge v2", () => {
+  it("returns immediately from send and completes the job in the background with log and summary", async () => {
+    const { root, project, env } = makeWorkspace();
+    const brief = path.join(project, ".aiswitch-collab-task.md");
+    fs.writeFileSync(brief, "TASK_OK TASK_LONG\n", "utf8");
+    env.MOCK_PI_SLEEP_MS = "1800";
+
+    const sent = send(root, project, ["--task-file", brief, "--no-wake"], env);
+    expect(sent.result.status).toBe(0);
+    expect(sent.json.ok).toBe(true);
+    expect(sent.json.dispatched).toBe(true);
+    expect(sent.json.wakeStatus).toBe("skipped");
+    expect(sent.elapsed).toBeLessThan(1200);
+
+    // The brief can be removed immediately after dispatch.
+    fs.rmSync(brief, { force: true });
+    const queuedJob = readJob(root, sent.json.jobId);
+    expect(["queued", "running"]).toContain(queuedJob.status);
+    expect(queuedJob.task).toContain("TASK_OK TASK_LONG");
+
+    const { job, state } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+    );
+    expect(job.status).toBe("done");
+    expect(job.summary).toContain("MOCK_PI_COMPLETED");
+    expect(job.summary.length).toBeLessThanOrEqual(1200);
+    expect(job.createdAt).toBeTruthy();
+    expect(job.finishedAt).toBeTruthy();
+    expect(job.logPath).toBeTruthy();
+    expect(job.wakeStatus).toBe("skipped");
+
+    const log = fs.readFileSync(job.logPath, "utf8");
+    expect(log).toContain("MOCK_PI_COMPLETED");
+    expect(log).toContain("MOCK_PI_LONG:");
+    expect(log.length).toBeGreaterThan(5000);
+
+    expect(state.lastStatus).toBe("done");
+    expect(state.lastJobId).toBe(sent.json.jobId);
+    expect(state.lastSummary).toBe(job.summary);
+    expect(state.lastLogPath).toBe(job.logPath);
+    expect(state.wakeStatus).toBe("skipped");
+    expect(state.runs).toBe(1);
+  });
+
+  it("rejects concurrent dispatch for one project and keeps different projects independent", async () => {
+    const { root, project, env } = makeWorkspace();
+    const otherProject = path.join(root, "other-project");
+    fs.mkdirSync(otherProject, { recursive: true });
+    env.MOCK_PI_SLEEP_MS = "700";
+
+    const first = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK A", "--no-wake"],
+      env,
+    );
+    expect(first.result.status).toBe(0);
+    expect(first.json.ok).toBe(true);
+
+    const busy = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK B", "--no-wake"],
+      env,
+    );
+    expect(busy.result.status).not.toBe(0);
+    expect(busy.json.ok).toBe(false);
+    expect(busy.json.code).toBe("PROJECT_BUSY");
+
+    const second = send(
+      root,
+      otherProject,
+      ["--prompt", "TASK_OK C", "--no-wake"],
+      env,
+    );
+    expect(second.result.status).toBe(0);
+    expect(second.json.ok).toBe(true);
+    expect(second.json.sessionId).not.toBe(first.json.sessionId);
+
+    const [firstDone, secondDone] = await Promise.all([
+      waitForTerminal(root, project, first.json.jobId),
+      waitForTerminal(root, otherProject, second.json.jobId),
+    ]);
+    expect(firstDone.job.status).toBe("done");
+    expect(secondDone.job.status).toBe("done");
+    expect(firstDone.state.runs).toBe(1);
+    expect(secondDone.state.runs).toBe(1);
+    expect(firstDone.state.sessionId).not.toBe(secondDone.state.sessionId);
+  });
+
+  it("builds the right wake argv for Codex, Claude and OpenCode main sessions", async () => {
+    const cases: Array<{
+      agent: string;
+      sessionEnv: Record<string, string>;
+      sessionId: string;
+      cliEnv: string;
+      expectedArgs: string[];
+    }> = [
+      {
+        agent: "codex",
+        sessionEnv: { CODEX_SESSION_ID: "codex-session-123" },
+        sessionId: "codex-session-123",
+        cliEnv: "CODEX_CLI_PATH",
+        expectedArgs: ["exec", "resume", "codex-session-123", "-"],
+      },
+      {
+        agent: "claude",
+        sessionEnv: { CLAUDE_CODE_SESSION_ID: "claude-session-456" },
+        sessionId: "claude-session-456",
+        cliEnv: "CLAUDE_CLI_PATH",
+        expectedArgs: ["--resume", "claude-session-456", "--print"],
+      },
+      {
+        agent: "opencode",
+        sessionEnv: { OPENCODE_SESSION_ID: "opencode-session-789" },
+        sessionId: "opencode-session-789",
+        cliEnv: "OPENCODE_CLI_PATH",
+        expectedArgs: ["run", "--session", "opencode-session-789"],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const { root, project, mockWake, env } = makeWorkspace();
+      const wakeLog = path.join(root, "wake.log");
+      const extra = {
+        ...testCase.sessionEnv,
+        [testCase.cliEnv]: mockWake,
+        MOCK_WAKE_LOG: wakeLog,
+      };
+      const sent = send(
+        root,
+        project,
+        ["--prompt", `TASK_OK ${testCase.agent}`],
+        env,
+        extra,
+      );
+      expect(sent.result.status).toBe(0);
+      expect(sent.json.wakeStatus).toBe("pending");
+      expect(sent.json.wakeAgent).toBe(testCase.agent);
+
+      const { job, state } = await waitForTerminal(
+        root,
+        project,
+        sent.json.jobId,
+      );
+      expect(job.status).toBe("done");
+      expect(job.wakeStatus).toBe("success");
+      expect(job.wakeAgent).toBe(testCase.agent);
+      expect(job.mainSessionId).toBe(testCase.sessionId);
+      expect(state.wakeStatus).toBe("success");
+      expect(state.wakeAgent).toBe(testCase.agent);
+      expect(state.wakeError).toBe("");
+
+      const entries = readWakeLog(wakeLog);
+      expect(entries).toHaveLength(1);
+      const args: string[] = entries[0].args;
+      expect(args).toEqual(testCase.expectedArgs);
+      const prompt: string = entries[0].stdin;
+      expect(args.some((arg) => arg.includes("Worker completion event"))).toBe(
+        false,
+      );
+      expect(prompt).toContain("[aiswitch-collab] Worker completion event");
+      expect(prompt).toContain("not a new user task");
+      expect(prompt).toContain("finished: done");
+      expect(prompt).toContain("MOCK_PI_COMPLETED");
+      expect(prompt).toContain("Only report done/failed");
+      expect(prompt).toContain("Do not read source or diffs");
+      expect(prompt).toContain("do not review the implementation");
+      expect(prompt).toContain("do not rerun tests");
+      expect(prompt).toContain(job.logPath);
+    }
+  });
+
+  it("keeps failure errors and still asks the wake target to report failure only", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "wake-failure.log");
+    const sent = send(root, project, ["--prompt", "TASK_FAIL break it"], env, {
+      CODEX_SESSION_ID: "codex-failure-session",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    });
+    expect(sent.result.status).toBe(0);
+
+    const { job, state } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+    );
+    expect(job.status).toBe("failed");
+    expect(job.error).toContain("MOCK_PI_FAILURE: boom");
+    expect(job.summary).toContain("MOCK_PI_FAILURE: boom");
+    expect(job.wakeStatus).toBe("success");
+    expect(state.lastStatus).toBe("failed");
+    expect(state.lastError).toContain("MOCK_PI_FAILURE: boom");
+    expect(state.wakeStatus).toBe("success");
+
+    const [entry] = readWakeLog(wakeLog);
+    const prompt: string = entry.stdin;
+    expect(prompt).toContain("finished: failed");
+    expect(prompt).toContain("MOCK_PI_FAILURE: boom");
+    expect(prompt).toContain("Only report done/failed and this worker summary");
+    expect(prompt).toContain("Do not read source or diffs");
+    expect(prompt).toContain("do not rerun tests");
+    expect(prompt).toContain(job.logPath);
+  });
+
+  it("rejects unsafe main session ids before invoking a wake command", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "unsafe-wake.log");
+    const sent = send(root, project, ["--prompt", "TASK_OK unsafe"], env, {
+      CODEX_SESSION_ID: "bad&calc",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    });
+    expect(sent.result.status).toBe(0);
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    expect(job.wakeStatus).toBe("failed");
+    expect(job.wakeError).toContain("session id is invalid");
+    expect(fs.existsSync(wakeLog)).toBe(false);
+  });
+
+  it("records unavailable and failed wake states without losing job completion", async () => {
+    // No main-agent session environment: completion is preserved, wake is unavailable.
+    {
+      const { root, project, env } = makeWorkspace();
+      const sent = send(root, project, ["--prompt", "TASK_OK no-agent"], env);
+      expect(sent.result.status).toBe(0);
+      expect(sent.json.wakeStatus).toBe("unavailable");
+      const { job, state } = await waitForTerminal(
+        root,
+        project,
+        sent.json.jobId,
+      );
+      expect(job.status).toBe("done");
+      expect(job.wakeStatus).toBe("unavailable");
+      expect(job.wakeError).toContain("not detected");
+      expect(state.lastStatus).toBe("done");
+      expect(state.wakeStatus).toBe("unavailable");
+    }
+
+    // Wake CLI exits non-zero.
+    {
+      const { root, project, mockWake, env } = makeWorkspace();
+      const sent = send(root, project, ["--prompt", "TASK_OK wake-fail"], env, {
+        CODEX_THREAD_ID: "thread-fallback",
+        CODEX_CLI_PATH: mockWake,
+        MOCK_WAKE_MODE: "fail",
+      });
+      expect(sent.result.status).toBe(0);
+      const { job, state } = await waitForTerminal(
+        root,
+        project,
+        sent.json.jobId,
+      );
+      expect(job.status).toBe("done");
+      expect(job.wakeStatus).toBe("failed");
+      expect(job.wakeError).toContain("MOCK_WAKE_FAILURE");
+      expect(state.lastStatus).toBe("done");
+      expect(state.wakeStatus).toBe("failed");
+      expect(state.wakeError).toContain("MOCK_WAKE_FAILURE");
+    }
+
+    // Wake CLI times out.
+    {
+      const { root, project, mockWake, env } = makeWorkspace();
+      const sent = send(
+        root,
+        project,
+        ["--prompt", "TASK_OK wake-timeout"],
+        env,
+        {
+          CLAUDE_SESSION_ID: "claude-fallback",
+          CLAUDE_CLI_PATH: mockWake,
+          MOCK_WAKE_MODE: "sleep",
+          MOCK_WAKE_SLEEP_MS: "1200",
+          AISWITCH_COLLAB_WAKE_TIMEOUT_MS: "150",
+        },
+      );
+      expect(sent.result.status).toBe(0);
+      let completedBeforeWake = false;
+      const persistDeadline = Date.now() + 1000;
+      while (Date.now() < persistDeadline) {
+        try {
+          const current = readJob(root, sent.json.jobId);
+          if (current.status === "done" && current.wakeStatus === "pending") {
+            completedBeforeWake = true;
+            break;
+          }
+        } catch {
+          // job file may still be in the middle of an atomic rename
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(completedBeforeWake).toBe(true);
+      const { job, state } = await waitForTerminal(
+        root,
+        project,
+        sent.json.jobId,
+      );
+      expect(job.status).toBe("done");
+      expect(job.wakeStatus).toBe("failed");
+      expect(job.wakeError).toContain("timed out");
+      expect(state.lastStatus).toBe("done");
+      expect(state.wakeStatus).toBe("failed");
+    }
+  });
+
+  it.runIf(process.platform === "win32")(
+    "resolves Windows npm CMD shims to the real CLI executable",
+    () => {
+      const { root, env } = makeWorkspace();
+      const shimDir = path.join(root, "npm-shim");
+      const binDir = path.join(shimDir, "bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      const executable = path.join(binDir, "claude.exe");
+      fs.writeFileSync(executable, "mock executable", "utf8");
+      const shim = path.join(shimDir, "claude.cmd");
+      fs.writeFileSync(
+        shim,
+        [
+          "@ECHO off",
+          ":find_dp0",
+          "SET dp0=%~dp0",
+          ":start",
+          '"%dp0%\\bin\\claude.exe" %*',
+          "",
+        ].join("\r\n"),
+        "utf8",
+      );
+      const script = path.join(root, "resolve-invocation.mjs");
+      fs.writeFileSync(
+        script,
+        [
+          "const worker = await import(process.argv[2]);",
+          "console.log(JSON.stringify(worker.buildWakeInvocation('claude', 'claude-session-1', process.env)));",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const resolved = spawnSync(
+        process.execPath,
+        [script, pathToFileURL(BRIDGE).href],
+        {
+          encoding: "utf8",
+          env: {
+            ...env,
+            PATH: shimDir,
+            PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          },
+          windowsHide: true,
+        },
+      );
+      expect(resolved.status).toBe(0);
+      const invocation = JSON.parse((resolved.stdout || "").trim());
+      expect(invocation.command).toBe(executable);
+      expect(invocation.args).toEqual([
+        "--resume",
+        "claude-session-1",
+        "--print",
+      ]);
+    },
+  );
+
+  it("cleans up an obviously stale pid lock before dispatching", async () => {
+    const { root, project, env } = makeWorkspace();
+    const locksDir = path.join(root, "locks");
+    fs.mkdirSync(locksDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(locksDir, `${projectKey(project)}.lock`),
+      JSON.stringify({
+        jobId: "stale-job",
+        pid: -1,
+        project,
+        acquiredAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK stale", "--no-wake"],
+      env,
+    );
+    expect(sent.result.status).toBe(0);
+    expect(sent.json.ok).toBe(true);
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+  });
+});

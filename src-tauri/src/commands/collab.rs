@@ -34,6 +34,12 @@ pub struct CollabWorkerSummary {
     pub last_status: String,
     pub last_used_at: Option<String>,
     pub last_error: String,
+    pub last_job_id: String,
+    pub last_summary: String,
+    pub last_log_path: String,
+    pub wake_status: String,
+    pub wake_agent: String,
+    pub wake_error: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,11 +175,10 @@ fn bridge_config() -> Value {
 fn skill_markdown() -> String {
     let bridge = bridge_path().to_string_lossy().replace('\\', "/");
     format!(
-        "---\nname: aiswitch-collab\ndescription: Use when a task needs code changes, bug fixes, tests, or implementation through the fixed AIswitch Pi coding worker.\n---\n\n# AIswitch Collaboration Worker\n\nUse this skill when a task needs code changes, bug fixes, tests, or implementation.\n\n1. Inspect only the files relevant to the task.\n2. Write a concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands.\n3. From the project directory run:\n\n   node \"{}\" send --project \"<project>\" --task-file \"<project>/.aiswitch-collab-task.md\"\n\n4. Review the Pi worker result and run the required verification yourself. Remove the brief when finished.\n\nThe bridge reuses one fixed Pi worker session per project. Do not start a new worker for every small bug. Use reset only when the user explicitly asks to reset the worker. Do not use MCP configuration or restart Codex for this skill.\n",
+        "---\nname: aiswitch-collab\ndescription: 仅在用户当前消息显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得因普通编码任务自动使用。Use ONLY when the user's current message explicitly invokes the aiswitch-collab skill or explicitly asks to dispatch the fixed Pi Worker. Never use this skill automatically for ordinary coding tasks.\n---\n\n# AIswitch Collaboration Worker\n\nThis is an explicit-only, single-task workflow. It is NOT a project-wide or persistent mode.\n\n## When to use\n\n- Use ONLY when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker.\n- Never use this skill automatically for ordinary coding tasks, and never make a project permanently collaborative.\n- The trigger is single-use. If the user has not explicitly invoked it again in a new message, return to normal coding-agent behavior.\n\n## Dispatch steps (main agent)\n\n1. Understand the user's request.\n2. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands.\n3. From the project directory run:\n\n   node \"{}\" send --project \"<project>\" --task-file \"<project>/.aiswitch-collab-task.md\"\n\n4. Remove the brief after dispatch; the bridge already stored its content in the job file.\n5. Reply briefly that the task was dispatched, include the job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n6. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\nThe bridge reuses one fixed Pi worker session per project. Use `reset` only when the user explicitly asks. Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Completion wake\n\n- A worker completion wake is not a new user task.\n- Report only done/failed, the short worker summary, and the log path.\n- Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. If the user explicitly asks for a review later, handle it separately.\n- The Pi Worker is responsible for completing the task, running necessary checks, and writing a concise summary.\n",
         bridge
     )
 }
-
 fn workers() -> Vec<CollabWorkerSummary> {
     let Ok(entries) = std::fs::read_dir(projects_dir()) else {
         return Vec::new();
@@ -226,6 +231,36 @@ fn workers() -> Vec<CollabWorkerSummary> {
                 .map(str::to_string),
             last_error: value
                 .get("lastError")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            last_job_id: value
+                .get("lastJobId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            last_summary: value
+                .get("lastSummary")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            last_log_path: value
+                .get("lastLogPath")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            wake_status: value
+                .get("wakeStatus")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            wake_agent: value
+                .get("wakeAgent")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            wake_error: value
+                .get("wakeError")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
@@ -399,7 +434,24 @@ mod tests {
         let text = skill_markdown();
         assert!(text.contains("send --project"));
         assert!(text.contains("aiswitch-collab-task.md"));
-        assert!(text.contains("fixed Pi worker"));
+        assert!(text.contains("fixed Pi Worker"));
+    }
+
+    #[test]
+    fn skill_text_is_explicit_only_and_forbids_main_agent_polling_or_review() {
+        let text = skill_markdown();
+        assert!(text.contains("仅在用户当前消息显式调用 aiswitch-collab Skill"));
+        assert!(text.contains("不得因普通编码任务自动使用"));
+        assert!(text.contains("Use ONLY when the user's current message explicitly"));
+        assert!(text.contains("Never use this skill automatically for ordinary coding tasks"));
+        assert!(text.contains("NOT a project-wide or persistent mode"));
+        assert!(text.contains("single-use"));
+        assert!(text.contains("Do NOT sleep, poll, wait"));
+        assert!(text.contains("repeatedly call `status`"));
+        assert!(text.contains("Do not read source or diffs"));
+        assert!(text.contains("do not review the implementation"));
+        assert!(text.contains("do not rerun tests"));
+        assert!(text.contains("not a new user task"));
     }
 
     #[test]
@@ -408,6 +460,39 @@ mod tests {
         assert_eq!(value["provider"], DEFAULT_PROVIDER);
         assert_eq!(value["model"], DEFAULT_MODEL);
         assert_eq!(value["thinking"], DEFAULT_THINKING);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn legacy_worker_state_remains_readable() {
+        let _home = crate::test_support::TestHome::new();
+        let dir = collab_root_dir().join("projects");
+        std::fs::create_dir_all(&dir).expect("create projects dir");
+        std::fs::write(
+            dir.join("legacy.json"),
+            serde_json::json!({
+                "version": 1,
+                "project": "D:/legacy-project",
+                "role": "coder",
+                "sessionId": "legacy-session",
+                "provider": "com",
+                "model": "legacy-model",
+                "thinking": "high",
+                "runs": 3,
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "lastUsedAt": "2026-01-02T00:00:00.000Z",
+                "lastStatus": "done",
+                "lastError": ""
+            })
+            .to_string(),
+        )
+        .expect("write legacy state");
+        let found = workers();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].session_id, "legacy-session");
+        assert_eq!(found[0].runs, 3);
+        assert_eq!(found[0].last_job_id, "");
+        assert_eq!(found[0].wake_status, "");
     }
 
     #[test]
