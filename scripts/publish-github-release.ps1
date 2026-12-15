@@ -398,6 +398,26 @@ foreach ($file in ($files | Sort-Object Name)) {
 }
 
 $finalAssets = @(Invoke-GitHubApi -Uri $assetsUri -Headers $headers)
+$keepAssetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($file in $files) {
+  [void]$keepAssetNames.Add($file.Name)
+  [void]$keepAssetNames.Add("$($file.Name).sha256")
+}
+foreach ($asset in @($finalAssets | Where-Object {
+  $name = [string]$_.name
+  ($name -match '^AIswitch\+_.*\.(exe|msi)(?:\.sha256)?$') -and
+    -not $keepAssetNames.Contains($name)
+})) {
+  try {
+    Invoke-GitHubApi -Uri "https://api.github.com/repos/$Repository/releases/assets/$($asset.id)" -Method DELETE -Headers $headers | Out-Null
+    Write-Host "Removed stale release asset $($asset.name)"
+  } catch {
+    $status = Get-GitHubErrorStatus -ErrorRecord $_
+    if ($status -ne 404) {
+      throw
+    }
+  }
+}
 foreach ($asset in @($finalAssets | Where-Object { $_.name -like "__old-*" })) {
   try {
     Invoke-GitHubApi -Uri "https://api.github.com/repos/$Repository/releases/assets/$($asset.id)" -Method DELETE -Headers $headers | Out-Null
