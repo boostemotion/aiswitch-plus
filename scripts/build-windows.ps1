@@ -21,6 +21,22 @@
 
 $ErrorActionPreference = "Stop"
 
+function Get-Sha256Hex {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Path
+  )
+
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace("-", "")
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
 if ([string]::IsNullOrWhiteSpace($VcVars)) {
   $VcVars = $env:AISWITCH_VCVARS64
 }
@@ -126,7 +142,7 @@ $releaseAssets = @($artifacts | Sort-Object Name | ForEach-Object {
     kind = $kind
     name = $_.Name
     url = "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/$encodedName"
-    sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+    sha256 = (Get-Sha256Hex -Path $_.FullName).ToLowerInvariant()
   }
 })
 $manifest = [ordered]@{
