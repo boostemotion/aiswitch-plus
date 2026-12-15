@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 
 const BRIDGE_JS: &str = include_str!("collab_worker.js");
 const SKILL_NAME: &str = "aiswitch-collab";
@@ -126,12 +127,18 @@ fn find_pi_cli() -> Option<PathBuf> {
     None
 }
 
+static NODE_VERSION: OnceLock<Option<String>> = OnceLock::new();
+
 fn node_version() -> Option<String> {
-    let output = Command::new("node").arg("--version").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    NODE_VERSION
+        .get_or_init(|| {
+            let output = Command::new("node").arg("--version").output().ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        })
+        .clone()
 }
 
 fn bridge_config() -> Value {
@@ -231,8 +238,7 @@ fn skill_status(app: &AppType, label: &str) -> CollabSkillStatus {
     }
 }
 
-#[tauri::command]
-pub fn get_collab_status() -> CollabStatus {
+fn get_collab_status_inner() -> CollabStatus {
     let workers = workers();
     let config = bridge_config();
     CollabStatus {
@@ -269,8 +275,7 @@ pub fn get_collab_status() -> CollabStatus {
     }
 }
 
-#[tauri::command]
-pub fn install_collab_bridge() -> Result<CollabStatus, String> {
+fn install_collab_bridge_inner() -> Result<CollabStatus, String> {
     let root = collab_root_dir();
     std::fs::create_dir_all(root.join("projects"))
         .map_err(|error| format!("创建协作代理目录失败: {error}"))?;
@@ -280,19 +285,18 @@ pub fn install_collab_bridge() -> Result<CollabStatus, String> {
         .map_err(|error| format!("生成协作代理配置失败: {error}"))?;
     atomic_write(&config_path(), &config)
         .map_err(|error| format!("写入协作代理配置失败: {error}"))?;
-    Ok(get_collab_status())
+    Ok(get_collab_status_inner())
 }
 
-#[tauri::command]
-pub fn install_collab_skill(app: String) -> Result<CollabStatus, String> {
-    let app_type = match app.as_str() {
+fn install_collab_skill_inner(app: &str) -> Result<CollabStatus, String> {
+    let app_type = match app {
         "codex" => AppType::Codex,
         "claude" => AppType::Claude,
         "opencode" => AppType::OpenCode,
         _ => return Err(format!("不支持的协作主代理: {app}")),
     };
     if !bridge_path().is_file() {
-        let _ = install_collab_bridge()?;
+        let _ = install_collab_bridge_inner()?;
     }
     let path = skill_path(&app_type);
     if let Some(parent) = path.parent() {
@@ -300,20 +304,18 @@ pub fn install_collab_skill(app: String) -> Result<CollabStatus, String> {
     }
     atomic_write(&path, skill_markdown().as_bytes())
         .map_err(|error| format!("写入协作 Skill 失败: {error}"))?;
-    Ok(get_collab_status())
+    Ok(get_collab_status_inner())
 }
 
-#[tauri::command]
-pub fn install_collab_all() -> Result<CollabStatus, String> {
-    install_collab_bridge()?;
+fn install_collab_all_inner() -> Result<CollabStatus, String> {
+    install_collab_bridge_inner()?;
     for app in ["codex", "claude", "opencode"] {
-        install_collab_skill(app.to_string())?;
+        install_collab_skill_inner(app)?;
     }
-    Ok(get_collab_status())
+    Ok(get_collab_status_inner())
 }
 
-#[tauri::command]
-pub fn reset_collab_worker(project: String) -> Result<String, String> {
+fn reset_collab_worker_inner(project: String) -> Result<String, String> {
     if !bridge_path().is_file() {
         return Err("协作桥接器尚未安装".to_string());
     }
@@ -329,6 +331,41 @@ pub fn reset_collab_worker(project: String) -> Result<String, String> {
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
     }
+}
+
+#[tauri::command]
+pub async fn get_collab_status() -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(get_collab_status_inner)
+        .await
+        .map_err(|error| format!("协作代理状态查询失败: {error}"))
+}
+
+#[tauri::command]
+pub async fn install_collab_bridge() -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(install_collab_bridge_inner)
+        .await
+        .map_err(|error| format!("安装协作桥接器失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn install_collab_skill(app: String) -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || install_collab_skill_inner(&app))
+        .await
+        .map_err(|error| format!("安装协作 Skill 失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn install_collab_all() -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(install_collab_all_inner)
+        .await
+        .map_err(|error| format!("安装协作代理失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn reset_collab_worker(project: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || reset_collab_worker_inner(project))
+        .await
+        .map_err(|error| format!("重置协作 Worker 失败: {error}"))?
 }
 
 #[tauri::command]
@@ -364,7 +401,7 @@ mod tests {
     #[serial_test::serial]
     fn installing_collab_does_not_write_codex_mcp_config() {
         let _home = crate::test_support::TestHome::new();
-        let status = install_collab_all().expect("install collaboration bridge");
+        let status = install_collab_all_inner().expect("install collaboration bridge");
         assert!(status.bridge_installed);
         assert!(status.apps.iter().all(|app| app.installed));
         assert!(!get_home_dir().join(".codex").join("config.toml").exists());

@@ -4,7 +4,7 @@
 
 ## 本次同步结论
 
-- 2026-12-15：新增独立「协作代理」页面。运行时采用固定 Node CLI + 协作 Skill，而不是可热切换 MCP：AIswitch+ 把桥接器安装到 `~/.aiswitch-collab`，并为 Codex、Claude Code、OpenCode 写入各自的协作 Skill。固定 Pi Worker 默认使用 `com / deepseek/deepseek-v4.1-flash / high`，每个项目保存一个 Pi session-id，后续任务继续同一会话；不修改 Codex MCP 配置，不重启 Codex app-server，新对话即可加载 Skill。
+- 2026-12-15：新增独立「协作代理」页面。运行时采用固定 Node CLI + 协作 Skill，而不是可热切换 MCP：AIswitch+ 把桥接器安装到 `~/.aiswitch-collab`，并为 Codex、Claude Code、OpenCode 写入各自的协作 Skill。固定 Pi Worker 默认使用 `com / deepseek/deepseek-v4.1-flash / high`，每个项目保存一个 Pi session-id，后续任务继续同一会话；不修改 Codex MCP 配置，不重启 Codex app-server，新对话即可加载 Skill。状态检测与安装命令在后台线程执行，Node 版本只探测一次，避免进入页面阻塞应用主线程。
 - 2026-12-13：请求日志在模型名后显示思考程度。代理请求从 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level 或 Antigravity `@effort-*` 提取；本地会话同步补齐 Codex `turn_context.effort`、OpenCode `model.variant`、Pi/Oh My Pi `thinkingLevel`，Claude Code 通过 `api-request.params.output_config.effort` 与回复关联。升级后会一次性回填可确认的历史记录，未知档位保持为空。
 - 2026-12-13：OpenCode 模型详情新增图形化「思考档位」开关，直接编辑官方 V2 `capabilities.reasoning.effort`。打开已有供应商时会扫描全部模型，依次采用供应商 `/models`、同地址预设/Pi `thinkingLevelMap`、models.dev、历史实际 variant 和 OpenCode SDK 默认档位自动填充，不再要求手写 JSON。额度查询同时兼容 V2 `settings.baseURL/apiKey` 与旧版 `options`，Command Code 等套餐额度可正常读取。
 - 2026-12-13：OpenCode V2 原生配置校验按官方 schema 接受可选的 `capabilities.tools/input/output/temperature`，并支持只声明 `capabilities.reasoning.effort` 的模型；不会再因缺少其他 capabilities 子字段而误判整份配置无效。

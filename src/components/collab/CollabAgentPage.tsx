@@ -80,6 +80,9 @@ export function CollabAgentPage() {
   const status = useQuery({
     queryKey: ["collab-status"],
     queryFn: () => invoke<CollabStatus>("get_collab_status"),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
   const setStatus = (next: CollabStatus) =>
     client.setQueryData(["collab-status"], next);
