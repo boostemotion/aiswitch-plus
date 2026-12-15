@@ -85,7 +85,7 @@ AIswitch+ 不提供插件市场、安装、卸载、启停或市场源管理。�
 
 ## 验证与文档入口
 
-2026-12-13 的 OpenCode 思考档位、V2 凭据与通知监控改动通过 TypeScript、Prettier、rustfmt、生产前端构建和全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5289/5289；OpenCode 图形化档位、全模型自动补全、SDK 默认 variant、Pi 映射、历史 variant 合并、V1/V2 原生配置写入及 Command Code V2 凭据均有定向前端与 Rust 测试。设置/导航/语言/命令注册重点测试以及 17 项监控后端测试继续通过；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
+2026-12-15 的协作代理与 2026-12-13 的 OpenCode 思考档位、V2 凭据改动通过 TypeScript、Prettier、rustfmt、生产前端构建和全量前端测试（排除本机缺少 `bash` 的 CI 工作流夹具）5289/5289；协作代理桥接器两次实机派发复用同一 Pi session，Rust 安装/安全测试 3/3 通过；OpenCode 图形化档位、全模型自动补全、SDK 默认 variant、Pi 映射、历史 variant 合并、V1/V2 原生配置写入及 Command Code V2 凭据均有定向前端与 Rust 测试。设置/导航/语言/命令注册重点测试以及 17 项监控后端测试继续通过；覆盖 Codex、Claude、OpenCode SQLite 与旧 JSON、Pi、Oh My Pi、Antigravity 的解析、游标、去抖和历史跳过。请求日志思考程度代理链路另通过 53 项 Rust 协议/日志/迁移测试和 110 项前端用量测试；同一官方 `4.0.53` 版本内进一步通过会话导入回归测试，覆盖 Codex、Claude、OpenCode、Pi、Oh My Pi 及其历史游标回填。真实 CLI 运行效果需安装本轮重构建包后验收。
 
 2026-12-11 的 `4.0.52` 历史验证为：全量前端测试排除仅依赖 POSIX `bash` 的 CI 工作流夹具后 5230/5230 通过，OpenCode 删除和模型能力 Rust 定向测试 57/57 通过。
 
