@@ -23,6 +23,7 @@ import {
   Server,
   Settings,
   SlidersHorizontal,
+  Workflow,
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
@@ -278,6 +279,11 @@ function MainDirectory({
     alert?: string;
   }[] = [
     { page: "mcp", label: "MCP", icon: Server },
+    {
+      page: "collab",
+      label: t("nav.collab", { defaultValue: "协作代理" }),
+      icon: Workflow,
+    },
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "prompts", label: t("nav.prompts"), icon: BookOpen },
     { page: "sessions", label: t("nav.sessions"), icon: History },

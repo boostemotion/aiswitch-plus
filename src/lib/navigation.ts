@@ -18,6 +18,7 @@ export type GlobalPage =
   | "usage"
   | "auth"
   | "mcp"
+  | "collab"
   | "skills"
   | "skillsDiscovery"
   | "prompts"
@@ -60,6 +61,7 @@ const GLOBAL_PAGES: GlobalPage[] = [
   "usage",
   "auth",
   "mcp",
+  "collab",
   "skills",
   "skillsDiscovery",
   "prompts",

@@ -4642,7 +4642,8 @@
       "stack": "통합"
     },
     "needsAttention": "주의가 필요함",
-    "back": "뒤로"
+    "back": "뒤로",
+    "collab": "공동 에이전트"
   },
   "appsPage": {
     "showInSidebar": "사이드바에 {{name}} 표시",
@@ -6088,5 +6089,41 @@
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
     }
+  },
+  "collab": {
+    "bridgeInstalled": "Collaboration bridge installed",
+    "skillInstalled": "Collaboration skill installed",
+    "allInstalled": "Installed to all main agents",
+    "resetDone": "The next dispatch will create a new fixed Pi session",
+    "title": "Collaboration",
+    "refresh": "Refresh",
+    "installAll": "Install to all main agents",
+    "introTitle": "Fixed Pi worker, switchable main agent",
+    "introBody": "AIswitch+ installs the bridge and collaboration rules only. Main agents call the fixed Pi worker through their shell tool; Codex MCP configuration is never modified and its app-server is not restarted.",
+    "metricBridge": "Bridge",
+    "ready": "Ready",
+    "notInstalled": "Not installed",
+    "metricNode": "Node.js",
+    "missing": "Not found",
+    "metricPi": "Pi CLI",
+    "metricWorker": "Fixed workers",
+    "workerTitle": "Pi coding worker",
+    "workerBody": "Uses DeepSeek V4.1 Flash from com with high thinking by default. Each project reuses one fixed session.",
+    "model": "Model",
+    "thinking": "Thinking level",
+    "bridgePath": "Bridge path",
+    "statePath": "State directory",
+    "installBridge": "Install / update bridge",
+    "openFolder": "Open folder",
+    "mainAgentsTitle": "Main agent access",
+    "mainAgentsBody": "Installs the collaboration skill only. Codex does not get MCP configuration changes. A new conversation loads the skill.",
+    "codexNote": "Codex uses Skill + Shell; no MCP change or app-server restart. Takes effect in a new conversation.",
+    "updateSkill": "Update skill",
+    "installSkill": "Install skill",
+    "workersTitle": "Fixed sessions",
+    "workersBody": "The same project keeps using the same Pi session. A new session is created only after reset.",
+    "runs": "dispatches",
+    "reset": "Reset session",
+    "noWorkers": "No fixed Pi worker has run yet. Install and dispatch the first task through the collaboration skill."
   }
 }

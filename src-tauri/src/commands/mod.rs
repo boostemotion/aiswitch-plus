@@ -105,6 +105,8 @@ mod enhance;
 pub use enhance::*;
 mod cli_monitor;
 pub use cli_monitor::*;
+mod collab;
+pub use collab::*;
 mod managed_home;
 pub use managed_home::*;
 mod history_transfer;

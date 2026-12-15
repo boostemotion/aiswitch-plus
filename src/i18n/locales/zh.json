@@ -4642,7 +4642,8 @@
     },
     "needsAttention": "需要处理",
     "back": "返回",
-    "skills": "Skills"
+    "skills": "Skills",
+    "collab": "协作代理"
   },
   "appsPage": {
     "showInSidebar": "在侧栏显示 {{name}}",
@@ -6088,5 +6089,41 @@
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
     }
+  },
+  "collab": {
+    "bridgeInstalled": "协作桥接器已安装",
+    "skillInstalled": "协作 Skill 已安装",
+    "allInstalled": "已安装到全部主代理",
+    "resetDone": "下次派发会创建新的固定 Pi 会话",
+    "title": "协作代理",
+    "refresh": "刷新",
+    "installAll": "安装到全部主代理",
+    "introTitle": "固定 Pi Worker，主代理可变",
+    "introBody": "AIswitch+ 只负责安装桥接器和协作规则。主代理通过已有 Shell 调用固定 Pi Worker，不修改 Codex MCP 配置，也不会重启 Codex app-server。",
+    "metricBridge": "桥接器",
+    "ready": "已就绪",
+    "notInstalled": "未安装",
+    "metricNode": "Node.js",
+    "missing": "未找到",
+    "metricPi": "Pi CLI",
+    "metricWorker": "固定 Worker",
+    "workerTitle": "Pi 编码代理",
+    "workerBody": "默认使用 com 提供商的 DeepSeek V4.1 Flash，思考档位 high。每个项目只复用一个固定会话。",
+    "model": "模型",
+    "thinking": "思考档位",
+    "bridgePath": "桥接器路径",
+    "statePath": "状态目录",
+    "installBridge": "安装 / 更新桥接器",
+    "openFolder": "打开目录",
+    "mainAgentsTitle": "主代理接入",
+    "mainAgentsBody": "只安装协作 Skill；Codex 不会写入或修改 MCP 配置。Skill 对下一次新对话生效。",
+    "codexNote": "Codex 使用 Skill + Shell，不需要改 MCP 或重启 app-server；新对话生效。",
+    "updateSkill": "更新 Skill",
+    "installSkill": "安装 Skill",
+    "workersTitle": "固定会话",
+    "workersBody": "同一个项目始终继续同一个 Pi session；只有重置后才创建新会话。",
+    "runs": "次派发",
+    "reset": "重置会话",
+    "noWorkers": "还没有运行过固定 Pi Worker。安装后让主代理按协作 Skill 派发第一个任务即可。"
   }
 }

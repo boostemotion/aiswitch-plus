@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
-  "ignore": ["src/components/ui/**"],
+  "ignore": ["src/components/ui/**", "src-tauri/src/commands/collab_worker.js"],
   "ignoreDependencies": ["@vitest/coverage-v8"]
 }
