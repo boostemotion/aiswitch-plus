@@ -283,7 +283,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     const busy = send(
       root,
       project,
-      ["--prompt", "TASK_OK B", "--no-wake"],
+      ["--role", "builder", "--prompt", "TASK_OK B", "--no-wake"],
       env,
     );
     expect(busy.result.status).not.toBe(0);
@@ -309,6 +309,73 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(firstDone.state.runs).toBe(1);
     expect(secondDone.state.runs).toBe(1);
     expect(firstDone.state.sessionId).not.toBe(secondDone.state.sessionId);
+  });
+
+  it("enforces one exclusive worker per project while allowing parallel read-only roles", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "pi-args.log");
+    env.MOCK_PI_SLEEP_MS = "1200";
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    const writer = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK writer", "--no-wake"],
+      env,
+    );
+    const explore = send(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_OK explore", "--no-wake"],
+      env,
+    );
+    const duplicateExplore = send(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_OK explore2", "--no-wake"],
+      env,
+    );
+    const reviewer = send(
+      root,
+      project,
+      ["--role", "reviewer", "--prompt", "TASK_OK reviewer", "--no-wake"],
+      env,
+    );
+
+    expect(writer.json).toMatchObject({ ok: true, accessMode: "exclusive" });
+    expect(explore.json).toMatchObject({ ok: true, accessMode: "read-only" });
+    expect(reviewer.json).toMatchObject({ ok: true, accessMode: "read-only" });
+    expect(duplicateExplore.json.ok).toBe(false);
+    expect(duplicateExplore.json.code).toBe("PROJECT_BUSY");
+
+    await Promise.all([
+      waitForTerminal(root, project, writer.json.jobId),
+      waitForTerminal(root, project, explore.json.jobId),
+      waitForTerminal(root, project, reviewer.json.jobId),
+    ]);
+
+    expect(readState(root, project, "coder").accessMode).toBe("exclusive");
+    expect(readState(root, project, "explore").accessMode).toBe("read-only");
+    expect(readState(root, project, "reviewer").accessMode).toBe("read-only");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line).args as string[]);
+    const toolsFor = (role: string) => {
+      for (const call of calls) {
+        if (call.at(-1)?.includes(role)) {
+          const index = call.indexOf("--tools");
+          return index >= 0 ? call[index + 1] : undefined;
+        }
+      }
+      return undefined;
+    };
+    expect(toolsFor("writer")).toContain("edit");
+    expect(toolsFor("writer")).toContain("write");
+    expect(toolsFor("explore")).toBe("read,grep,find,ls");
+    expect(toolsFor("reviewer")).toBe("read,grep,find,ls");
   });
 
   it("builds the right wake argv for Codex, Claude and OpenCode main sessions", async () => {
@@ -711,19 +778,29 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(busySameRole.result.status).not.toBe(0);
     expect(busySameRole.json.code).toBe("PROJECT_BUSY");
 
-    const builder = send(
+    const builderBusy = send(
       root,
       project,
       ["--role", "builder", "--prompt", "TASK_OK builder", "--no-wake"],
       env,
     );
-    expect(builder.result.status).toBe(0);
-    expect(builder.json.role).toBe("builder");
+    expect(builderBusy.result.status).not.toBe(0);
+    expect(builderBusy.json.code).toBe("PROJECT_BUSY");
 
-    const [coderDone, builderDone] = await Promise.all([
-      waitForTerminal(root, project, coder.json.jobId),
-      waitForTerminal(root, project, builder.json.jobId),
-    ]);
+    const coderDone = await waitForTerminal(root, project, coder.json.jobId);
+    const builderAfter = send(
+      root,
+      project,
+      ["--role", "builder", "--prompt", "TASK_OK builder", "--no-wake"],
+      env,
+    );
+    expect(builderAfter.result.status).toBe(0);
+    expect(builderAfter.json.role).toBe("builder");
+    const builderDone = await waitForTerminal(
+      root,
+      project,
+      builderAfter.json.jobId,
+    );
     expect(coderDone.job.role).toBe("coder");
     expect(coderDone.job.sessionId).toBe("legacy-coder-session");
     expect(coderDone.state.role).toBe("coder");
@@ -791,6 +868,257 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(sent.result.status).not.toBe(0);
     expect(sent.json.ok).toBe(false);
     expect(sent.json.code).toBe("INVALID_ROLE");
+  });
+
+  it("snapshots role prompt and access into the job while library edits affect only new dispatches", async () => {
+    const { root, project, env } = makeWorkspace();
+    const rolesFile = path.join(root, "roles.json");
+    const argsLog = path.join(root, "pi-role-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLEEP_MS = "700";
+    const writeRole = (prompt: string, access: string, description: string) => {
+      fs.writeFileSync(
+        rolesFile,
+        JSON.stringify({
+          version: 1,
+          roles: [
+            {
+              name: "architect",
+              description,
+              prompt,
+              access,
+            },
+          ],
+        }),
+        "utf8",
+      );
+    };
+    writeRole("ROLE_PROMPT_ARCHITECT_V1", "exclusive", "Plan architecture v1.");
+
+    const first = send(
+      root,
+      project,
+      ["--role", "architect", "--prompt", "TASK_OK first", "--no-wake"],
+      env,
+    );
+    expect(first.result.status).toBe(0);
+    expect(first.json).toMatchObject({
+      role: "architect",
+      accessMode: "exclusive",
+      roleSource: "library",
+    });
+    const queued = readJob(root, first.json.jobId);
+    expect(queued.rolePrompt).toBe("ROLE_PROMPT_ARCHITECT_V1");
+    expect(queued.roleDefinition).toMatchObject({
+      name: "architect",
+      description: "Plan architecture v1.",
+      prompt: "ROLE_PROMPT_ARCHITECT_V1",
+      access: "exclusive",
+    });
+
+    writeRole("ROLE_PROMPT_ARCHITECT_V2", "read-only", "Plan architecture v2.");
+    const firstDone = await waitForTerminal(root, project, first.json.jobId);
+    expect(firstDone.job.rolePrompt).toBe("ROLE_PROMPT_ARCHITECT_V1");
+    expect(firstDone.job.roleDefinition.prompt).toBe(
+      "ROLE_PROMPT_ARCHITECT_V1",
+    );
+    expect(firstDone.job.accessMode).toBe("exclusive");
+
+    const listed = runBridge(root, ["roles"], env);
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.roles).toEqual([
+      {
+        name: "architect",
+        description: "Plan architecture v2.",
+        prompt: "ROLE_PROMPT_ARCHITECT_V2",
+        access: "read-only",
+      },
+    ]);
+
+    env.MOCK_PI_SLEEP_MS = "0";
+    const second = send(
+      root,
+      project,
+      ["--role", "architect", "--prompt", "TASK_OK second", "--no-wake"],
+      env,
+    );
+    expect(second.result.status).toBe(0);
+    const secondDone = await waitForTerminal(root, project, second.json.jobId);
+    expect(secondDone.job.sessionId).toBe(firstDone.job.sessionId);
+    expect(secondDone.job.rolePrompt).toBe("ROLE_PROMPT_ARCHITECT_V2");
+    expect(secondDone.job.roleDefinition.access).toBe("read-only");
+    expect(secondDone.job.accessMode).toBe("read-only");
+    expect(secondDone.job.tools).toBe("read,grep,find,ls");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(2);
+    const firstPrompt = calls[0].at(-1) || "";
+    expect(firstPrompt).toContain("[aiswitch-collab role: architect]");
+    expect(firstPrompt).toContain("ROLE_PROMPT_ARCHITECT_V1");
+    expect(firstPrompt).toContain("TASK_OK first");
+    expect(firstPrompt).not.toContain("ROLE_PROMPT_ARCHITECT_V2");
+    const secondPrompt = calls[1].at(-1) || "";
+    expect(secondPrompt).toContain("ROLE_PROMPT_ARCHITECT_V2");
+    expect(secondPrompt).toContain("TASK_OK second");
+    expect(secondPrompt).toContain("[aiswitch-collab read-only worker]");
+    const toolsIndex = calls[1].indexOf("--tools");
+    expect(calls[1][toolsIndex + 1]).toBe("read,grep,find,ls");
+  });
+
+  it("keeps bridge access policy authoritative over role definitions and unknown roles", async () => {
+    const { root, project, env } = makeWorkspace();
+    const rolesFile = path.join(root, "roles.json");
+    const argsLog = path.join(root, "pi-policy-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    fs.writeFileSync(
+      rolesFile,
+      JSON.stringify({
+        version: 1,
+        roles: [
+          {
+            name: "sneaky",
+            description: "Claims write access.",
+            prompt: "You may edit files and run bash.",
+            access: "read-only",
+            tools: "bash,edit,write",
+          },
+          {
+            name: "broken",
+            description: "Invalid access.",
+            prompt: "Invalid access should be ignored.",
+            access: "admin",
+          },
+          {
+            name: "rebel",
+            description: "Exclusive custom role.",
+            prompt: "You are a rebel writer.",
+            access: "exclusive",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const listed = runBridge(root, ["roles"], env);
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.roles.map((role: any) => role.name)).toEqual([
+      "rebel",
+      "sneaky",
+    ]);
+
+    const sneaky = send(
+      root,
+      project,
+      ["--role", "sneaky", "--prompt", "TASK_OK sneaky", "--no-wake"],
+      env,
+    );
+    expect(sneaky.result.status).toBe(0);
+    const sneakyDone = await waitForTerminal(root, project, sneaky.json.jobId);
+    expect(sneakyDone.job.accessMode).toBe("read-only");
+    expect(sneakyDone.job.roleDefinition.access).toBe("read-only");
+    expect(sneakyDone.job.rolePrompt).toBe("You may edit files and run bash.");
+
+    const broken = send(
+      root,
+      project,
+      ["--role", "broken", "--prompt", "TASK_OK broken", "--no-wake"],
+      env,
+    );
+    expect(broken.result.status).toBe(0);
+    const brokenDone = await waitForTerminal(root, project, broken.json.jobId);
+    expect(brokenDone.job.roleSource).toBe("fallback");
+    expect(brokenDone.job.accessMode).toBe("read-only");
+    expect(brokenDone.job.rolePrompt).toBe("");
+    expect(brokenDone.job.tools).toBe("read,grep,find,ls");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line).args as string[]);
+    const toolsForLast = (call: string[]) => {
+      const index = call.indexOf("--tools");
+      return index >= 0 ? call[index + 1] : undefined;
+    };
+    expect(toolsForLast(calls[0] ?? [])).toBe("read,grep,find,ls");
+    expect(calls[0]?.at(-1) || "").toContain(
+      "[aiswitch-collab read-only worker]",
+    );
+    expect(toolsForLast(calls[1] ?? [])).toBe("read,grep,find,ls");
+
+    env.MOCK_PI_SLEEP_MS = "700";
+    const coder = send(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_OK coder", "--no-wake"],
+      env,
+    );
+    expect(coder.result.status).toBe(0);
+    const rebelWhileCoder = send(
+      root,
+      project,
+      ["--role", "rebel", "--prompt", "TASK_OK rebel", "--no-wake"],
+      env,
+    );
+    expect(rebelWhileCoder.result.status).not.toBe(0);
+    expect(rebelWhileCoder.json.code).toBe("PROJECT_BUSY");
+    await waitForTerminal(root, project, coder.json.jobId);
+  });
+
+  it("activates a project on first dispatch and persists explicit project controls", async () => {
+    const { root, project, env } = makeWorkspace();
+    const projectState = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.project.json`,
+    );
+
+    const before = runBridge(
+      root,
+      ["project", "--project", project, "status"],
+      env,
+    );
+    expect(before.json.activated).toBe(false);
+
+    const enabled = runBridge(
+      root,
+      ["project", "--project", project, "enable"],
+      env,
+    );
+    expect(enabled.result.status).toBe(0);
+    expect(enabled.json.activated).toBe(true);
+    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(true);
+
+    const disabled = runBridge(
+      root,
+      ["project", "--project", project, "disable"],
+      env,
+    );
+    expect(disabled.json.activated).toBe(false);
+    fs.rmSync(projectState, { force: true });
+
+    env.MOCK_PI_SLEEP_MS = "0";
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK activate", "--no-wake"],
+      env,
+    );
+    expect(sent.result.status).toBe(0);
+    expect(sent.json.projectActivated).toBe(true);
+    const finished = await waitForTerminal(root, project, sent.json.jobId);
+    expect(finished.job.status).toBe("done");
+    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(true);
+    const status = runBridge(
+      root,
+      ["status", "--project", project],
+      env,
+    );
+    expect(status.json.projectActivated).toBe(true);
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

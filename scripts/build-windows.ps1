@@ -134,27 +134,45 @@ $artifacts | Sort-Object LastWriteTime -Descending | ForEach-Object {
 
 $artifactPaths = @($artifacts | Sort-Object Name | ForEach-Object { $_.FullName })
 $sourceCommit = (& git -C $repoRoot rev-parse --short HEAD).Trim()
-$releaseAssets = @($artifacts | Sort-Object Name | ForEach-Object {
-  $kind = if ($_.Extension -ieq ".msi") { "msi" } else { "nsis" }
-  $encodedName = [uri]::EscapeDataString($_.Name)
-  [ordered]@{
-    platform = "windows-x64"
-    kind = $kind
-    name = $_.Name
-    url = "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/$encodedName"
-    sha256 = (Get-Sha256Hex -Path $_.FullName).ToLowerInvariant()
-  }
-})
-$manifest = [ordered]@{
-  version = $displayVersion
-  packageVersion = $package.version
-  notes = "AIswitch+ $displayVersion Windows 构建（$sourceCommit）"
-  publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-  assets = $releaseAssets
-} | ConvertTo-Json -Depth 6
-$manifestPath = Join-Path $releaseRoot "latest.json"
-[System.IO.File]::WriteAllText($manifestPath, $manifest + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
-$artifactPaths += $manifestPath
+$versionTag = "v$displayVersion"
+$publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+function New-ReleaseManifest {
+  param([string]$DownloadTag)
+
+  $assets = @($artifacts | Sort-Object Name | ForEach-Object {
+    $kind = if ($_.Extension -ieq ".msi") { "msi" } else { "nsis" }
+    $encodedName = [uri]::EscapeDataString($_.Name)
+    [ordered]@{
+      platform = "windows-x64"
+      kind = $kind
+      name = $_.Name
+      url = "https://github.com/boostemotion/aiswitch-plus/releases/download/$DownloadTag/$encodedName"
+      sha256 = (Get-Sha256Hex -Path $_.FullName).ToLowerInvariant()
+    }
+  })
+  ([ordered]@{
+    version = $displayVersion
+    packageVersion = $package.version
+    notes = "AIswitch+ $displayVersion Windows 构建（$sourceCommit）"
+    publishedAt = $publishedAt
+    assets = $assets
+  } | ConvertTo-Json -Depth 6)
+}
+
+$canonicalManifestDir = Join-Path $releaseRoot "release-manifest"
+$legacyManifestDir = Join-Path $releaseRoot "release-manifest-legacy"
+[void][IO.Directory]::CreateDirectory($canonicalManifestDir)
+[void][IO.Directory]::CreateDirectory($legacyManifestDir)
+$canonicalManifestPath = Join-Path $canonicalManifestDir "latest.json"
+$legacyManifestPath = Join-Path $legacyManifestDir "latest.json"
+[IO.File]::WriteAllText($canonicalManifestPath, (New-ReleaseManifest -DownloadTag $versionTag) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($legacyManifestPath, (New-ReleaseManifest -DownloadTag "builds-latest") + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+
 if (-not $NoPublish) {
-  & (Join-Path $PSScriptRoot "publish-github-release.ps1") -Paths $artifactPaths
+  $publisher = Join-Path $PSScriptRoot "publish-github-release.ps1"
+  & $publisher -Paths ($artifactPaths + $canonicalManifestPath) -Tag $versionTag
+  if ($LASTEXITCODE -ne 0) { throw "Versioned GitHub Release publish failed with exit code $LASTEXITCODE" }
+  & $publisher -Paths ($artifactPaths + $legacyManifestPath) -Tag "builds-latest" -LegacyCompatibility
+  if ($LASTEXITCODE -ne 0) { throw "Legacy compatibility mirror publish failed with exit code $LASTEXITCODE" }
 }

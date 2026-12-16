@@ -12,7 +12,7 @@
 
 ## Version / 版本 / バージョン
 
-- Fork documentation: AIswitch+ v4.0.40
+- Fork documentation: AIswitch+
 - Fork notes updated: 2026-11-24
 - General chapters retain upstream documentation; historical examples may refer to older releases.
 - [AIswitch+ feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_ZH.md)

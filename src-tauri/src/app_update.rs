@@ -12,11 +12,10 @@ use url::Url;
 
 pub const UPDATE_READY_EVENT: &str = "app-update-ready";
 const UPDATE_DOWNLOAD_PROGRESS_EVENT: &str = "update-download-progress";
-pub const RELEASE_PAGE_URL: &str =
-    "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest";
+const REPOSITORY_URL: &str = "https://github.com/boostemotion/aiswitch-plus";
 const MANIFEST_URL: &str =
-    "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/latest.json";
-const ASSET_PATH_PREFIX: &str = "/boostemotion/aiswitch-plus/releases/download/builds-latest/";
+    "https://github.com/boostemotion/aiswitch-plus/releases/latest/download/latest.json";
+const ASSET_PATH_PREFIX: &str = "/boostemotion/aiswitch-plus/releases/download/";
 const USER_AGENT: &str = "AIswitch+ desktop updater";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
@@ -124,6 +123,23 @@ pub fn display_app_version(version: &str) -> String {
         }
     }
     raw.to_string()
+}
+
+fn release_tag(version: &str) -> Result<String, String> {
+    let display = display_app_version(version);
+    if display.is_empty()
+        || !display
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+    {
+        return Err("版本号无法作为 GitHub Release 标签".to_string());
+    }
+    Ok(format!("v{display}"))
+}
+
+pub fn release_page_url(version: &str) -> Result<String, String> {
+    let tag = release_tag(version)?;
+    Ok(format!("{REPOSITORY_URL}/releases/tag/{tag}"))
 }
 
 fn version_key(version: &str) -> Option<[u64; 4]> {
@@ -270,13 +286,15 @@ async fn latest_update(client: &reqwest::Client) -> Result<Option<AvailableUpdat
     }))
 }
 
-fn validate_asset_url(raw: &str) -> Result<(), String> {
+fn validate_asset_url(raw: &str, version: &str) -> Result<(), String> {
     let url = Url::parse(raw).map_err(|error| format!("更新包地址无效: {error}"))?;
+    let tag = release_tag(version)?;
+    let expected_prefix = format!("{ASSET_PATH_PREFIX}{tag}/");
     if url.scheme() != "https"
         || url.host_str() != Some("github.com")
-        || !url.path().starts_with(ASSET_PATH_PREFIX)
+        || !url.path().starts_with(&expected_prefix)
     {
-        return Err("更新包地址不属于 AIswitch+ 的 GitHub Release".to_string());
+        return Err("更新包地址不属于更新清单对应的 AIswitch+ GitHub Release".to_string());
     }
     Ok(())
 }
@@ -284,9 +302,10 @@ fn validate_asset_url(raw: &str) -> Result<(), String> {
 async fn download_asset(
     app: &AppHandle,
     client: &reqwest::Client,
-    asset: &ReleaseAsset,
+    update: &AvailableUpdate,
 ) -> Result<Vec<u8>, String> {
-    validate_asset_url(&asset.url)?;
+    let asset = &update.asset;
+    validate_asset_url(&asset.url, &update.version)?;
     let response = client
         .get(&asset.url)
         .timeout(HTTP_TIMEOUT)
@@ -355,7 +374,7 @@ pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, Str
         update.version,
         update.asset.name
     );
-    let bytes = download_asset(app, &client, &update.asset).await?;
+    let bytes = download_asset(app, &client, &update).await?;
     let ready_update = ReadyUpdate {
         version: update.version.clone(),
         notes: update.notes.clone(),
@@ -374,12 +393,13 @@ pub async fn check_for_app_update() -> Result<Option<AppUpdateInfo>, String> {
     {
         return Ok(None);
     }
+    let release_url = release_page_url(&manifest.version)?;
     Ok(Some(AppUpdateInfo {
         current_version: current_version_display(),
         available_version: manifest.version,
         notes: manifest.notes,
         pub_date: manifest.published_at,
-        release_url: RELEASE_PAGE_URL.to_string(),
+        release_url,
     }))
 }
 
@@ -413,7 +433,7 @@ mod tests {
                 platform: "windows-x64".to_string(),
                 kind: "nsis".to_string(),
                 name: "AIswitch+_4.0.53.1_x64-setup.exe".to_string(),
-                url: "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/AIswitch%2B_4.0.53.1_x64-setup.exe".to_string(),
+                url: "https://github.com/boostemotion/aiswitch-plus/releases/download/v4.0.53.1/AIswitch%2B_4.0.53.1_x64-setup.exe".to_string(),
                 sha256: "00".repeat(32),
             }],
         }
@@ -451,18 +471,42 @@ mod tests {
     }
 
     #[test]
-    fn rejects_asset_urls_outside_the_release() {
-        assert!(validate_asset_url("https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/installer.exe").is_ok());
-        assert!(validate_asset_url("https://example.com/installer.exe").is_err());
+    fn builds_the_versioned_release_page_url() {
+        assert_eq!(
+            release_page_url("4.0.53+4").expect("release url"),
+            "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4"
+        );
+        assert!(release_page_url("../bad").is_err());
+    }
+
+    #[test]
+    fn accepts_assets_only_from_the_matching_version_release() {
         assert!(validate_asset_url(
-            "https://github.com/other/repo/releases/download/builds-latest/installer.exe"
+            "https://github.com/boostemotion/aiswitch-plus/releases/download/v4.0.53.1/installer.exe",
+            "4.0.53.1"
+        )
+        .is_ok());
+        assert!(validate_asset_url(
+            "https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/installer.exe",
+            "4.0.53.1"
+        )
+        .is_err());
+        assert!(validate_asset_url(
+            "https://github.com/boostemotion/aiswitch-plus/releases/download/v4.0.53.0/installer.exe",
+            "4.0.53.1"
+        )
+        .is_err());
+        assert!(validate_asset_url("https://example.com/installer.exe", "4.0.53.1").is_err());
+        assert!(validate_asset_url(
+            "https://github.com/other/repo/releases/download/v4.0.53.1/installer.exe",
+            "4.0.53.1"
         )
         .is_err());
     }
 
     #[test]
     fn parses_the_generated_release_manifest_shape() {
-        let raw = r#"{"version":"4.0.53.1","packageVersion":"4.0.53+1","notes":"build","publishedAt":"2026-12-15T11:44:17Z","assets":[{"platform":"windows-x64","kind":"nsis","name":"AIswitch+_4.0.53.1_x64-setup.exe","url":"https://github.com/boostemotion/aiswitch-plus/releases/download/builds-latest/AIswitch%2B_4.0.53.1_x64-setup.exe","sha256":"00"}]}"#;
+        let raw = r#"{"version":"4.0.53.1","packageVersion":"4.0.53+1","notes":"build","publishedAt":"2026-12-15T11:44:17Z","assets":[{"platform":"windows-x64","kind":"nsis","name":"AIswitch+_4.0.53.1_x64-setup.exe","url":"https://github.com/boostemotion/aiswitch-plus/releases/download/v4.0.53.1/AIswitch%2B_4.0.53.1_x64-setup.exe","sha256":"00"}]}"#;
         let parsed: ReleaseManifest = serde_json::from_str(raw).expect("manifest json");
         assert_eq!(parsed.version, "4.0.53.1");
         assert_eq!(parsed.published_at.as_deref(), Some("2026-12-15T11:44:17Z"));

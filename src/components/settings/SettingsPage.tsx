@@ -5,6 +5,7 @@ import { PluginStorageSettings } from "./PluginStorageSettings";
 import { ManagedHomeSettings } from "./ManagedHomeSettings";
 import { ToolDiagnosticsSettings } from "./ToolDiagnosticsSettings";
 import { RtkSettings } from "./RtkSettings";
+import { BillionContextSettings } from "./BillionContextSettings";
 import {
   useCallback,
   useEffect,
@@ -26,6 +27,7 @@ import {
   Route,
   Terminal,
   SlidersHorizontal,
+  Layers,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
@@ -80,6 +82,7 @@ const SECTION_ICON: Record<
   enhance: Sparkles,
   notifications: Bell,
   rtk: Terminal,
+  billionContext: Layers,
   general: SlidersHorizontal,
   appConfig: Folder,
   routing: Route,
@@ -722,6 +725,8 @@ export function SettingsPage({
         return <CliMonitorSettings />;
       case "rtk":
         return <RtkSettings />;
+      case "billionContext":
+        return <BillionContextSettings />;
     }
   };
 

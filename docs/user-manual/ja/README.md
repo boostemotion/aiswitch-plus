@@ -1,4 +1,4 @@
-> **AIswitch+ v4.0.21**：共通章は上流から継承しています。[追加機能と制限（中文）](../../AISWITCH_PLUS_FEATURES_ZH.md)、[本製品のリリース](https://github.com/boostemotion/aiswitch-plus/releases)を参照してください。上流のパッケージ管理コマンドは CC Switch をインストールします。
+> **AIswitch+**：共通章は上流から継承しています。[追加機能と制限（中文）](../../AISWITCH_PLUS_FEATURES_ZH.md)、[本製品のリリース](https://github.com/boostemotion/aiswitch-plus/releases)を参照してください。上流のパッケージ管理コマンドは CC Switch をインストールします。
 
 # CC Switch ユーザーマニュアル
 

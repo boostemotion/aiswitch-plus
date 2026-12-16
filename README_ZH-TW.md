@@ -1,4 +1,4 @@
-# AIswitch+ v4 (4.0.53.3)
+# AIswitch+ v4
 
 <div align="center">
 

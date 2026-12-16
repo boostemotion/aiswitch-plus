@@ -89,12 +89,10 @@ pub async fn open_portable_update_download(
     handle: AppHandle,
     version: String,
 ) -> Result<bool, String> {
-    let _ = version;
-    crate::host_open::open_url(
-        &handle,
-        "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest",
-    )
-    .map_err(|e| format!("打开更新页面失败: {e}"))?;
+    let release_url = crate::app_update::release_page_url(&version)
+        .map_err(|e| format!("打开更新页面失败: {e}"))?;
+    crate::host_open::open_url(&handle, &release_url)
+        .map_err(|e| format!("打开更新页面失败: {e}"))?;
 
     Ok(true)
 }

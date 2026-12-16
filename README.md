@@ -1,8 +1,8 @@
-# AIswitch+ v4 (4.0.53.3)
+# AIswitch+ v4
 
-当前源码版本 **4.0.53.3**（上游底座 `4.0.53`，Plus 修订 3，内部 semver `4.0.53+3`），以官方 CC Switch `v4.0.53` 主线为底座并包含其后续提交，使用官方新版界面。维护原则：跟随上游，以独立模块保留必要特色。
+以官方 CC Switch 主线为底座并包含其后续提交，使用官方新版界面；实际源码版本和安装包版本以 `package.json`、Git 标签及 Releases 页面为准。维护原则：跟随上游，以独立模块保留必要特色。
 
-保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配与请求/会话思考档位展示、RTK 命令输出压缩、工具安装/更新日志、显式单次调用的「协作代理」固定 Pi Worker（coder/builder/verifier 角色、异步派发与安全唤醒），以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
+保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配与请求/会话思考档位展示、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder/builder/verifier 角色、异步派发与安全唤醒），以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts 等沿用官方。
 
 - [特色功能、入口与限制](docs/AISWITCH_PLUS_FEATURES_ZH.md)
 - [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
@@ -10,7 +10,7 @@
 - [Windows 构建说明与 MSVC 环境](docs/maintenance/windows-build-zh.md)
 - [本产品源码](https://github.com/boostemotion/aiswitch-plus) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases) · [上游项目](https://github.com/farion1231/cc-switch)
 
-Windows x64 NSIS/MSI 为本地测试包；源码推送不等于发布安装包。设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `builds-latest`，Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。目录迁移是数据迁移，程序安装位置另行管理；Codex 废纸篓不会完整清理 Desktop 索引，详见特色清单。
+Windows x64 NSIS/MSI 为本地测试包；源码推送不等于发布安装包。设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `releases/latest/download/latest.json`（每个版本独立以 `v<版本>` 发布），Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。目录迁移是数据迁移，程序安装位置另行管理；Codex 废纸篓不会完整清理 Desktop 索引，详见特色清单。
 
 以下为保留的 **上游通用说明**，其中官网、赞助、下载、包管理器命令及版本历史属于 CC Switch；它们不代表 AIswitch+ 的发行渠道。AIswitch+ 问题请提交到本产品仓库。
 

@@ -725,6 +725,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "enhance", icon: Sparkles },
   { section: "notifications", icon: Bell },
   { section: "rtk", icon: Terminal },
+  { section: "billionContext", icon: Layers },
   { section: "about", icon: Info },
 ];
 

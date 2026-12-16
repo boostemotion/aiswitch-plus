@@ -57,7 +57,7 @@ function readStarPromptDismissed(): boolean {
 
 /**
  * 设置 → 关于：AIswitch+ 自身更新与上游 CC Switch 跟进分成两个独立卡片。
- * AIswitch+ 更新来自本仓库 GitHub Release/builds-latest；上游仅提醒人工跟进。
+ * AIswitch+ 更新来自本仓库 GitHub Release/latest；上游仅提醒人工跟进。
  */
 export function AboutSection({
   isPortable,
@@ -378,7 +378,7 @@ export function AboutSection({
             <p className="mt-1 text-caption text-fg-2">
               {t("settings.selfUpdate.source", {
                 defaultValue:
-                  "GitHub Release · boostemotion/aiswitch-plus · builds-latest",
+                  "GitHub Release · boostemotion/aiswitch-plus · latest",
               })}
             </p>
           </div>

@@ -19,7 +19,7 @@ describe("checkForUpdate", () => {
       availableVersion: "4.0.53.4",
       notes: "fixes",
       releaseUrl:
-        "https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest",
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
     });
 
     await expect(checkForUpdate()).resolves.toMatchObject({

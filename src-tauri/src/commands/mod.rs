@@ -119,6 +119,8 @@ mod tool_diagnostics;
 pub use tool_diagnostics::*;
 mod rtk;
 pub use rtk::*;
+mod billion_context;
+pub use billion_context::*;
 
 /// 同步命令在 Tauri 2 里跑在主线程上：要等数据库连接锁（或等切换锁，切换时要拿库）的
 /// 命令放到阻塞线程池里跑，否则会话同步占着连接锁时整个窗口和托盘都跟着卡住。

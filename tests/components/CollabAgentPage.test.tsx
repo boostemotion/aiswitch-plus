@@ -5,11 +5,17 @@ import { CollabAgentPage } from "@/components/collab/CollabAgentPage";
 
 const api = vi.hoisted(() => ({ invoke: vi.fn() }));
 
+const EXPANDED_PROJECTS_KEY = "cc-switch.collab.expandedProjects";
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api.invoke }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (_key: string, options?: { defaultValue?: string }) =>
-      options?.defaultValue ?? _key,
+    t: (_key: string, options?: Record<string, unknown>) => {
+      const raw = String(options?.defaultValue ?? _key);
+      return raw.replace(/\{\{(\w+)\}\}/g, (_match, name: string) =>
+        String(options?.[name] ?? ""),
+      );
+    },
   }),
 }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -30,6 +36,7 @@ const baseStatus = {
     {
       project: "D:/project",
       role: "coder",
+      accessMode: "exclusive",
       sessionId: "session-1",
       model: "deepseek/deepseek-v4.1-flash",
       thinking: "high",
@@ -42,6 +49,20 @@ const baseStatus = {
       wakeStatus: "success",
       wakeAgent: "codex",
       wakeError: "",
+    },
+  ],
+  roles: [
+    {
+      name: "coder",
+      description: "Implement and fix code in the project.",
+      prompt: "You are the coder worker.",
+      access: "exclusive",
+    },
+    {
+      name: "explore",
+      description: "Inspect the codebase without modifying files.",
+      prompt: "You are the explore worker.",
+      access: "read-only",
     },
   ],
   apps: [
@@ -158,6 +179,29 @@ function mockApi(
         }),
       );
     }
+    if (command === "save_collab_role") {
+      const savedRole = {
+        name: args?.name,
+        description: args?.description,
+        prompt: args?.prompt,
+        access: args?.access,
+      };
+      return Promise.resolve({
+        ...current,
+        roles: [
+          ...(current.roles ?? []).filter(
+            (role) => role.name !== savedRole.name,
+          ),
+          savedRole,
+        ].sort((left, right) => left.name.localeCompare(right.name)),
+      });
+    }
+    if (command === "delete_collab_role") {
+      return Promise.resolve({
+        ...current,
+        roles: (current.roles ?? []).filter((role) => role.name !== args?.name),
+      });
+    }
     return Promise.resolve(current);
   });
 }
@@ -165,6 +209,11 @@ function mockApi(
 describe("CollabAgentPage", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      EXPANDED_PROJECTS_KEY,
+      JSON.stringify(["D:/project"]),
+    );
     mockApi();
   });
 
@@ -274,6 +323,68 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("collapses fixed-session projects by default and remembers expansion", async () => {
+    window.localStorage.removeItem(EXPANDED_PROJECTS_KEY);
+    mockApi();
+    renderPage();
+
+    expect(await screen.findByText("D:/project")).toBeInTheDocument();
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+    const projectButton = screen.getByRole("button", { name: /D:\/project/ });
+    expect(projectButton).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(projectButton);
+    expect(await screen.findByText("session-1")).toBeInTheDocument();
+    expect(projectButton).toHaveAttribute("aria-expanded", "true");
+    expect(
+      JSON.parse(window.localStorage.getItem(EXPANDED_PROJECTS_KEY) ?? "[]"),
+    ).toContain("D:/project");
+
+    fireEvent.click(projectButton);
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+  });
+
+  it("groups multiple roles under one project and marks read-only roles", async () => {
+    mockApi({
+      workerCount: 3,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          role: "coder",
+          accessMode: "exclusive",
+          sessionId: "coder-session",
+        },
+        {
+          ...baseStatus.workers[0],
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "explore-session",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/other-project",
+          role: "reviewer",
+          accessMode: "read-only",
+          sessionId: "review-session",
+        },
+      ],
+    });
+    window.localStorage.setItem(
+      EXPANDED_PROJECTS_KEY,
+      JSON.stringify(["D:/project", "D:/other-project"]),
+    );
+    renderPage();
+    expect(await screen.findByText("D:/project")).toBeInTheDocument();
+    expect(screen.getByText("D:/other-project")).toBeInTheDocument();
+    expect(screen.getByText("explore-session")).toBeInTheDocument();
+    expect(screen.getByText("review-session")).toBeInTheDocument();
+    expect(
+      screen.getByText("2 个角色 · 1 个独占 · 1 个只读"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("独占可写/执行")).toBeInTheDocument();
+    expect(screen.getAllByText("只读并行")).toHaveLength(2);
+  });
+
   it("resets only the fixed worker role shown in the session list", async () => {
     mockApi({
       workers: [
@@ -287,12 +398,89 @@ describe("CollabAgentPage", () => {
     renderPage();
     expect(await screen.findByText("builder-session-1")).toBeInTheDocument();
     expect(screen.getAllByText(/builder/).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "重置会话" }));
+    fireEvent.click(screen.getByRole("button", { name: "更换固定会话" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("reset_collab_worker", {
         project: "D:/project",
         role: "builder",
       }),
+    );
+  });
+
+  it("shows, adds, edits and removes role definitions with bridge-enforced access labels", async () => {
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "角色定义" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("You are the coder worker."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/权限由桥接器强制执行/)).toBeInTheDocument();
+    expect(screen.getByText("You are the explore worker.")).toBeInTheDocument();
+    expect(screen.getByText("独占（可写/执行）")).toBeInTheDocument();
+    expect(screen.getByText("只读（并行）")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加角色" }));
+    fireEvent.change(screen.getByLabelText("角色名称"), {
+      target: { value: "planner" },
+    });
+    fireEvent.change(screen.getByLabelText("一行说明"), {
+      target: { value: "Plan implementation steps." },
+    });
+    fireEvent.change(screen.getByLabelText("角色提示词"), {
+      target: { value: "You are the planner worker." },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "默认权限" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "独占（可写/执行）" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存角色" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_role", {
+        name: "planner",
+        description: "Plan implementation steps.",
+        prompt: "You are the planner worker.",
+        access: "exclusive",
+      }),
+    );
+    expect(
+      await screen.findByText("Plan implementation steps."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑角色 coder" }));
+    fireEvent.change(screen.getByLabelText("一行说明"), {
+      target: { value: "Updated coder description." },
+    });
+    fireEvent.change(screen.getByLabelText("角色提示词"), {
+      target: { value: "Updated coder prompt." },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "默认权限" }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "只读（并行）" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存角色" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_role", {
+        name: "coder",
+        description: "Updated coder description.",
+        prompt: "Updated coder prompt.",
+        access: "read-only",
+      }),
+    );
+    expect(
+      await screen.findByText("Updated coder description."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除角色 explore" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("delete_collab_role", {
+        name: "explore",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Inspect the codebase without modifying files."),
+      ).not.toBeInTheDocument(),
     );
   });
 

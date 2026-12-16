@@ -11,6 +11,7 @@ const root = process.env.AISWITCH_COLLAB_DIR
   ? path.resolve(process.env.AISWITCH_COLLAB_DIR)
   : path.join(os.homedir(), ".aiswitch-collab");
 const configPath = path.join(root, "config.json");
+const rolesPath = path.join(root, "roles.json");
 const projectDir = path.join(root, "projects");
 const jobsDir = path.join(root, "jobs");
 const logsDir = path.join(root, "logs");
@@ -22,6 +23,48 @@ const MAX_CAPTURE_CHARS = 256 * 1024;
 const DEFAULT_WAKE_TIMEOUT_MS = 120000;
 const QUEUED_LOCK_GRACE_MS = 15000;
 const DEFAULT_ROLE = "coder";
+const READ_ONLY_TOOLS = "read,grep,find,ls";
+const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
+const ROLE_LIBRARY_VERSION = 1;
+const MAX_ROLE_DESCRIPTION_CHARS = 200;
+const MAX_ROLE_PROMPT_CHARS = 10000;
+const DEFAULT_ROLE_DEFINITIONS = [
+  {
+    name: "coder",
+    description: "Implement and fix code in the project.",
+    prompt:
+      "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.",
+    access: "exclusive",
+  },
+  {
+    name: "builder",
+    description: "Build and compile the project or package.",
+    prompt:
+      "You are the builder worker. Focus on building, compiling, packaging, and resolving build failures. Avoid unrelated feature work and finish with a concise summary of commands and results.",
+    access: "exclusive",
+  },
+  {
+    name: "verifier",
+    description: "Run tests and verification checks.",
+    prompt:
+      "You are the verifier worker. Run the requested tests and verification commands, report failures and evidence concisely, and do not rewrite unrelated code.",
+    access: "exclusive",
+  },
+  {
+    name: "explore",
+    description: "Inspect the codebase without modifying files.",
+    prompt:
+      "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report.",
+    access: "read-only",
+  },
+  {
+    name: "reviewer",
+    description: "Review code and changes for correctness and risks.",
+    prompt:
+      "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands.",
+    access: "read-only",
+  },
+];
 const defaultConfig = {
   provider: "com",
   model: "deepseek/deepseek-v4.1-flash",
@@ -108,6 +151,134 @@ function roleOrDefault(value, fallback = DEFAULT_ROLE) {
   return parsed.ok ? parsed.role : fallback;
 }
 
+function validateRoleDefinition(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = parseRole(entry.name, "");
+  if (!name.ok || !name.role) return null;
+  const description =
+    typeof entry.description === "string" ? entry.description.trim() : "";
+  if (
+    !description ||
+    /[\r\n]/.test(description) ||
+    description.length > MAX_ROLE_DESCRIPTION_CHARS
+  ) {
+    return null;
+  }
+  const prompt = typeof entry.prompt === "string" ? entry.prompt.trim() : "";
+  if (!prompt || prompt.length > MAX_ROLE_PROMPT_CHARS) return null;
+  const rawAccess =
+    typeof entry.access === "string"
+      ? entry.access
+      : typeof entry.accessMode === "string"
+        ? entry.accessMode
+        : "";
+  const access = rawAccess.trim().toLowerCase();
+  if (access !== "exclusive" && access !== "read-only") return null;
+  return {
+    name: name.role,
+    description,
+    prompt,
+    access,
+  };
+}
+
+function defaultRoleLibrary() {
+  return new Map(
+    DEFAULT_ROLE_DEFINITIONS.map((definition) => [
+      definition.name,
+      { ...definition },
+    ]),
+  );
+}
+
+function loadRoleLibrary() {
+  const defaults = defaultRoleLibrary();
+  if (!fs.existsSync(rolesPath)) return defaults;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(rolesPath, "utf8"));
+    let rawRoles;
+    if (Array.isArray(parsed)) {
+      rawRoles = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      if (
+        parsed.version !== undefined &&
+        Number(parsed.version) !== ROLE_LIBRARY_VERSION
+      ) {
+        return defaults;
+      }
+      if (Array.isArray(parsed.roles)) {
+        rawRoles = parsed.roles;
+      } else if (parsed.roles && typeof parsed.roles === "object") {
+        rawRoles = Object.entries(parsed.roles).map(([name, entry]) => ({
+          ...(entry && typeof entry === "object" ? entry : {}),
+          name: entry && entry.name !== undefined ? entry.name : name,
+        }));
+      } else {
+        return defaults;
+      }
+    } else {
+      return defaults;
+    }
+    const library = new Map();
+    for (const entry of rawRoles) {
+      const definition = validateRoleDefinition(entry);
+      if (definition) library.set(definition.name, definition);
+    }
+    return library;
+  } catch {
+    return defaults;
+  }
+}
+
+function roleDefinitions() {
+  const order = ["coder", "builder", "verifier", "explore", "reviewer"];
+  return Array.from(loadRoleLibrary().values()).sort((left, right) => {
+    const leftIndex = order.indexOf(left.name);
+    const rightIndex = order.indexOf(right.name);
+    const a = leftIndex === -1 ? order.length : leftIndex;
+    const b = rightIndex === -1 ? order.length : rightIndex;
+    return a - b || left.name.localeCompare(right.name);
+  });
+}
+
+function resolveRoleDefinition(role) {
+  const libraryRole = loadRoleLibrary().get(role);
+  if (libraryRole) {
+    return {
+      source: "library",
+      definition: { ...libraryRole },
+    };
+  }
+  const access = EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only";
+  return {
+    source: "fallback",
+    definition: {
+      name: role,
+      description: "",
+      prompt: "",
+      access,
+    },
+  };
+}
+
+function accessModeFor(role, options = {}, defaultAccess = "") {
+  if (options.write && options.readOnly) {
+    return {
+      ok: false,
+      error: "Choose either --write or --read-only, not both.",
+    };
+  }
+  if (options.readOnly) return { ok: true, mode: "read-only" };
+  if (options.write) return { ok: true, mode: "exclusive" };
+  if (defaultAccess === "exclusive" || defaultAccess === "read-only") {
+    return { ok: true, mode: defaultAccess };
+  }
+  return {
+    ok: true,
+    mode: EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only",
+  };
+}
+
 function projectRoleBase(project, role) {
   const key = projectKey(project);
   return role === DEFAULT_ROLE ? key : `${key}.${role}`;
@@ -123,6 +294,10 @@ function jobPath(jobId) {
 
 function lockPath(project, role = DEFAULT_ROLE) {
   return path.join(locksDir, projectRoleBase(project, role) + ".lock");
+}
+
+function workspaceLockPath(project) {
+  return path.join(locksDir, projectKey(project) + ".workspace.lock");
 }
 
 function readJsonFile(file) {
@@ -214,6 +389,11 @@ function normalizeState(project, role, current, config) {
     version: source.version || 1,
     project: source.project || project,
     role: source.role || role || DEFAULT_ROLE,
+    accessMode:
+      source.accessMode ||
+      (EXCLUSIVE_ROLES.has(roleOrDefault(source.role, role))
+        ? "exclusive"
+        : "read-only"),
     sessionId: source.sessionId || crypto.randomUUID(),
     provider: source.provider || config.provider,
     model: source.model || config.model,
@@ -280,17 +460,12 @@ function readLock(project, role = DEFAULT_ROLE) {
   return readJsonFile(lockPath(project, role));
 }
 
-function isLockStale(lock, project, role = DEFAULT_ROLE) {
+function isLockStale(lock, project) {
   if (!lock || typeof lock !== "object") return true;
   if (isProcessAlive(lock.pid)) return false;
   if (lock.jobId) {
     const job = readJob(lock.jobId);
-    if (
-      job &&
-      job.project === project &&
-      roleOrDefault(job.role) === role &&
-      job.status === "queued"
-    ) {
+    if (job && job.project === project && job.status === "queued") {
       const createdAt = Date.parse(job.createdAt || lock.acquiredAt || "");
       if (
         Number.isFinite(createdAt) &&
@@ -303,10 +478,9 @@ function isLockStale(lock, project, role = DEFAULT_ROLE) {
   return true;
 }
 
-function removeStaleLock(project, role = DEFAULT_ROLE) {
-  const file = lockPath(project, role);
-  const lock = readLock(project, role);
-  if (lock && !isLockStale(lock, project, role)) return false;
+function removeStaleLockFile(file, project) {
+  const lock = readJsonFile(file);
+  if (lock && !isLockStale(lock, project)) return false;
   if (!lock) {
     try {
       const stat = fs.statSync(file);
@@ -319,9 +493,8 @@ function removeStaleLock(project, role = DEFAULT_ROLE) {
   return true;
 }
 
-function acquireLock(project, role, jobId, options = {}) {
+function acquireLockAt(file, project, role, jobId, options = {}) {
   ensureDirs();
-  const file = lockPath(project, role);
   const takeover = Boolean(options.takeover);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -338,7 +511,7 @@ function acquireLock(project, role, jobId, options = {}) {
       return { ok: true, lock };
     } catch (error) {
       if (!error || error.code !== "EEXIST") throw error;
-      const existing = readLock(project, role);
+      const existing = readJsonFile(file);
       if (takeover && existing && existing.jobId === jobId) {
         const lock = {
           ...existing,
@@ -350,31 +523,101 @@ function acquireLock(project, role, jobId, options = {}) {
         writeJsonFile(file, lock);
         return { ok: true, lock };
       }
-      if (removeStaleLock(project, role)) continue;
-      return { ok: false, owner: existing };
+      if (removeStaleLockFile(file, project)) continue;
+      return { ok: false, owner: readJsonFile(file) };
     }
   }
-  return { ok: false, owner: readLock(project, role) };
+  return { ok: false, owner: readJsonFile(file) };
 }
 
-function releaseLock(project, role, jobId) {
-  const file = lockPath(project, role);
-  const lock = readLock(project, role);
+function acquireLock(project, role, jobId, options = {}) {
+  return acquireLockAt(lockPath(project, role), project, role, jobId, options);
+}
+
+function acquireWorkspaceLock(project, role, jobId, options = {}) {
+  return acquireLockAt(
+    workspaceLockPath(project),
+    project,
+    role,
+    jobId,
+    options,
+  );
+}
+
+function releaseLockFile(file, jobId) {
+  const lock = readJsonFile(file);
   if (lock && lock.jobId && lock.jobId !== jobId) return false;
   fs.rmSync(file, { force: true });
   return true;
 }
 
-function projectIsBusy(project, role = DEFAULT_ROLE) {
-  const lock = readLock(project, role);
-  if (!lock) return false;
-  if (isLockStale(lock, project, role)) {
-    fs.rmSync(lockPath(project, role), { force: true });
-    return false;
-  }
-  return true;
+function releaseLock(project, role, jobId) {
+  return releaseLockFile(lockPath(project, role), jobId);
 }
 
+function releaseWorkspaceLock(project, jobId) {
+  return releaseLockFile(workspaceLockPath(project), jobId);
+}
+
+function releaseJobLocks(project, role, jobId, accessMode = "exclusive") {
+  releaseLock(project, role, jobId);
+  if (accessMode === "exclusive") {
+    releaseWorkspaceLock(project, jobId);
+  }
+}
+
+function projectStatePath(project) {
+  return path.join(projectDir, projectKey(project) + ".project.json");
+}
+
+function readProjectState(project) {
+  const stored = readJsonFile(projectStatePath(project));
+  if (!stored || typeof stored !== "object") {
+    return {
+      version: 1,
+      project,
+      activated: false,
+      activatedAt: null,
+      updatedAt: null,
+    };
+  }
+  return {
+    version: 1,
+    project,
+    activated: Boolean(stored.activated),
+    activatedAt:
+      typeof stored.activatedAt === "string" ? stored.activatedAt : null,
+    updatedAt: typeof stored.updatedAt === "string" ? stored.updatedAt : null,
+  };
+}
+
+function setProjectActivated(project, activated) {
+  const now = new Date().toISOString();
+  const current = readProjectState(project);
+  const next = {
+    ...current,
+    activated: Boolean(activated),
+    activatedAt: activated ? current.activatedAt || now : null,
+    updatedAt: now,
+  };
+  writeJsonFile(projectStatePath(project), next);
+  return next;
+}
+
+function ensureProjectActivated(project) {
+  const current = readProjectState(project);
+  return current.activated ? current : setProjectActivated(project, true);
+}
+
+function projectIsBusy(project, role = DEFAULT_ROLE, accessMode = null) {
+  const sessionLock = readJsonFile(lockPath(project, role));
+  if (sessionLock && !isLockStale(sessionLock, project)) return true;
+  const mode =
+    accessMode || (EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only");
+  if (mode !== "exclusive") return false;
+  const workspaceLock = readJsonFile(workspaceLockPath(project));
+  return Boolean(workspaceLock && !isLockStale(workspaceLock, project));
+}
 function detectMainAgent(env = process.env) {
   const first = (...values) => {
     for (const value of values) {
@@ -530,8 +773,21 @@ function buildWakePrompt({ job, summary, logPath }) {
   ].join("\n");
 }
 
-function buildPiTask(task) {
-  return `${task}\n\n---\n[aiswitch-collab worker] Complete the task above, run the necessary checks, and finish with a concise summary of what changed and what you verified. Do not dump full logs.`;
+function buildPiTask(
+  task,
+  accessMode = "exclusive",
+  rolePrompt = "",
+  roleName = "",
+) {
+  const prompt = typeof rolePrompt === "string" ? rolePrompt.trim() : "";
+  const roleSection = prompt
+    ? `[aiswitch-collab role: ${roleName || "custom"}]\n${prompt}\n\n---\n`
+    : "";
+  const combined = `${roleSection}${task}`;
+  if (accessMode === "read-only") {
+    return `${combined}\n\n---\n[aiswitch-collab read-only worker] Inspect the task above using only read-only tools. Do not modify files or run shell commands. Finish with a concise evidence-based report. Do not dump full logs.`;
+  }
+  return `${combined}\n\n---\n[aiswitch-collab exclusive worker] Complete the task above, run the necessary checks, and finish with a concise summary of what changed and what you verified. Do not dump full logs.`;
 }
 
 function buildPiArgs(job) {
@@ -556,7 +812,14 @@ function buildPiArgs(job) {
     job.tools,
     "--print",
     "--",
-    buildPiTask(job.task),
+    buildPiTask(
+      job.task,
+      job.accessMode,
+      typeof job.rolePrompt === "string"
+        ? job.rolePrompt
+        : job.roleDefinition?.prompt || "",
+      job.role,
+    ),
   ];
   if (job.piAgentDir) args.splice(1, 0, "--agent-dir", job.piAgentDir);
   return args;
@@ -801,12 +1064,15 @@ async function runJob(project, jobId) {
     return 2;
   }
   const role = roleOrDefault(storedJob.role);
-  const job = { ...storedJob, role };
-  const lock = acquireLock(project, role, job.id, { takeover: true });
-  if (!lock.ok) {
-    const message = `Project is busy with another job (${lock.owner?.jobId || "unknown"}) for role ${role}.`;
+  const accessMode =
+    storedJob.accessMode ||
+    (EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only");
+  const job = { ...storedJob, role, accessMode };
+  const sessionLock = acquireLock(project, role, job.id, { takeover: true });
+  if (!sessionLock.ok) {
+    const message = `Role ${role} already has another fixed-session job (${sessionLock.owner?.jobId || "unknown"}).`;
     const failedAt = new Date().toISOString();
-    const failed = {
+    writeJob({
       ...job,
       status: "failed",
       error: message,
@@ -816,11 +1082,32 @@ async function runJob(project, jobId) {
       wakeStatus: job.noWake ? "skipped" : "unavailable",
       wakeAgent: job.mainAgent || "",
       wakeError: job.noWake ? "" : message,
-    };
-    writeJob(failed);
+    });
     return 1;
   }
-
+  if (accessMode === "exclusive") {
+    const workspaceLock = acquireWorkspaceLock(project, role, job.id, {
+      takeover: true,
+    });
+    if (!workspaceLock.ok) {
+      const ownerRole = workspaceLock.owner?.role || "another role";
+      const message = `Project already has an exclusive worker (${ownerRole}, job ${workspaceLock.owner?.jobId || "unknown"}).`;
+      const failedAt = new Date().toISOString();
+      writeJob({
+        ...job,
+        status: "failed",
+        error: message,
+        summary: message,
+        finishedAt: failedAt,
+        updatedAt: failedAt,
+        wakeStatus: job.noWake ? "skipped" : "unavailable",
+        wakeAgent: job.mainAgent || "",
+        wakeError: job.noWake ? "" : message,
+      });
+      releaseJobLocks(project, role, job.id, accessMode);
+      return 1;
+    }
+  }
   let logStream = null;
   try {
     const startedAt = new Date().toISOString();
@@ -887,7 +1174,7 @@ async function runJob(project, jobId) {
     if (logStream) {
       await new Promise((resolve) => logStream.end(resolve));
     }
-    releaseLock(project, role, job.id);
+    releaseJobLocks(project, role, job.id, accessMode);
   }
 }
 
@@ -908,6 +1195,13 @@ function sendError(project, role, message, code = "DISPATCH_FAILED") {
 
 async function send(project, options) {
   const role = roleOrDefault(options.role);
+  const roleResolution = resolveRoleDefinition(role);
+  const roleDefinition = roleResolution.definition;
+  const access = accessModeFor(role, options, roleDefinition.access);
+  if (!access.ok) {
+    return sendError(project, role, access.error, "INVALID_ACCESS_MODE");
+  }
+  const accessMode = access.mode;
   const config = loadConfig();
   const piCli = resolvePiCli(config);
   if (!piCli) {
@@ -948,10 +1242,27 @@ async function send(project, options) {
       project,
       role,
       code: "PROJECT_BUSY",
-      error: `Project is busy with another job (${lock.owner?.jobId || "unknown"}) for role ${role}.`,
+      error: `Role ${role} is busy with another job (${lock.owner?.jobId || "unknown"}).`,
       busyJobId: lock.owner?.jobId || "",
     });
     return 1;
+  }
+  if (accessMode === "exclusive") {
+    const workspaceLock = acquireWorkspaceLock(project, role, jobId);
+    if (!workspaceLock.ok) {
+      releaseJobLocks(project, role, jobId, accessMode);
+      printJson({
+        ok: false,
+        project,
+        role,
+        accessMode,
+        code: "PROJECT_BUSY",
+        error: `Project already has an exclusive worker (${workspaceLock.owner?.role || "another role"}, job ${workspaceLock.owner?.jobId || "unknown"}). Only read-only workers may run beside it.`,
+        busyJobId: workspaceLock.owner?.jobId || "",
+        busyRole: workspaceLock.owner?.role || "",
+      });
+      return 1;
+    }
   }
 
   let job = null;
@@ -980,13 +1291,18 @@ async function send(project, options) {
       id: jobId,
       project,
       role,
+      accessMode,
+      roleSource: roleResolution.source,
+      roleDefinition,
+      rolePrompt: roleDefinition.prompt,
+      roleDescription: roleDefinition.description,
       sessionId: state.sessionId,
       status: "queued",
       task,
       provider,
       model,
       thinking,
-      tools: config.tools,
+      tools: accessMode === "read-only" ? READ_ONLY_TOOLS : config.tools,
       piCli,
       piAgentDir,
       createdAt: now,
@@ -1013,6 +1329,7 @@ async function send(project, options) {
       writeState(project, role, {
         ...normalizeState(project, role, current, config),
         role,
+        accessMode,
         provider,
         model,
         thinking,
@@ -1069,7 +1386,7 @@ async function send(project, options) {
         wakeAgent: currentJob.mainAgent || "",
         wakeError: currentJob.noWake ? "" : message,
       });
-      releaseLock(project, role, jobId);
+      releaseJobLocks(project, role, jobId, accessMode);
     });
     child.unref();
 
@@ -1081,18 +1398,23 @@ async function send(project, options) {
       return finished && finished.status === "done" ? 0 : 1;
     }
 
+    const projectState = ensureProjectActivated(project);
     printJson({
       ok: true,
       dispatched: true,
       jobId,
       project,
       role,
+      accessMode,
+      roleSource: roleResolution.source,
       sessionId: state.sessionId,
       status: "queued",
       logPath,
       wakeStatus,
       wakeAgent: main?.agent || "",
       wakeError,
+      projectActivated: projectState.activated,
+      projectActivatedAt: projectState.activatedAt,
       message:
         "Pi worker dispatched in the background. Do not poll or wait in the main agent.",
     });
@@ -1117,18 +1439,29 @@ async function send(project, options) {
         lastLogPath: job.logPath,
       });
     }
-    releaseLock(project, role, jobId);
+    releaseJobLocks(project, role, jobId, accessMode);
     return sendError(project, role, message, "DISPATCH_FAILED");
   }
 }
 
+function listRoles() {
+  printJson({
+    version: ROLE_LIBRARY_VERSION,
+    roles: roleDefinitions(),
+  });
+  return 0;
+}
+
 function status(project, role = DEFAULT_ROLE) {
+  const projectState = readProjectState(project);
   const state = readState(project, role);
   if (!state) {
     printJson({
       project,
       role,
       worker: null,
+      projectActivated: projectState.activated,
+      projectActivatedAt: projectState.activatedAt,
       message: "No fixed Pi worker has been created for this project yet.",
     });
     return 0;
@@ -1136,7 +1469,9 @@ function status(project, role = DEFAULT_ROLE) {
   printJson({
     ...normalizeState(project, role, state, loadConfig()),
     role,
-    busy: projectIsBusy(project, role),
+    busy: projectIsBusy(project, role, state.accessMode),
+    projectActivated: projectState.activated,
+    projectActivatedAt: projectState.activatedAt,
   });
   return 0;
 }
@@ -1206,20 +1541,59 @@ function reset(project, role = DEFAULT_ROLE) {
   return 0;
 }
 
+function projectCommand(project, action) {
+  if (action === "enable") {
+    const state = setProjectActivated(project, true);
+    printJson({
+      ok: true,
+      project,
+      ...state,
+      message: "Project collaboration activated.",
+    });
+    return 0;
+  }
+  if (action === "disable") {
+    const state = setProjectActivated(project, false);
+    printJson({
+      ok: true,
+      project,
+      ...state,
+      message: "Project collaboration deactivated.",
+    });
+    return 0;
+  }
+  if (action === "status" || !action) {
+    const state = readProjectState(project);
+    printJson({ ok: true, project, ...state });
+    return 0;
+  }
+  printJson({
+    ok: false,
+    project,
+    code: "INVALID_PROJECT_ACTION",
+    error: "Project action must be status, enable, or disable.",
+  });
+  return 2;
+}
+
 function usage() {
   console.log(
-    "Usage: node aiswitch-collab.mjs <send|status|jobs|result|reset|config|run-job> [options]",
+    "Usage: node aiswitch-collab.mjs <send|status|project|jobs|result|reset|config|roles|run-job> [options]",
   );
   console.log(
-    "  send --project <dir> [--role <role>] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
+    "  send --project <dir> [--role <role>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
   );
   console.log("  status --project <dir> [--role <role>]");
   console.log("  jobs --project <dir> [--role <role>]");
   console.log("  result [--job <id>] [--project <dir>] [--role <role>]");
   console.log("  reset --project <dir> [--role <role>]");
   console.log("  config [--model <provider/model>] [--thinking <level>]");
+  console.log("  roles  List available role definitions");
   console.log(
     "  --role defaults to coder (safe slugs: coder, builder, verifier, ...).",
+  );
+  console.log(
+    "  coder/builder/verifier are exclusive; other roles are read-only by default.",
   );
   console.log(
     "  --wait is for debugging/tests only; the skill must not use it.",
@@ -1248,6 +1622,7 @@ async function main() {
     printJson(config);
     return 0;
   }
+  if (command === "roles") return listRoles();
   const project = normalizeProject(pickArg(argv, "--project", process.cwd()));
   const parsedRole = parseRole(pickArg(argv, "--role", DEFAULT_ROLE));
   if (!parsedRole.ok) {
@@ -1260,6 +1635,13 @@ async function main() {
     return 2;
   }
   const role = parsedRole.role;
+  if (command === "project") {
+    const projectIndex = argv.indexOf("--project");
+    const action =
+      pickArg(argv, "--action") ||
+      (projectIndex >= 0 ? argv[projectIndex + 2] || "" : argv[1] || "");
+    return projectCommand(project, action);
+  }
   if (command === "status") return status(project, role);
   if (command === "jobs") {
     const explicitRole = argv.includes("--role") ? role : null;
@@ -1277,6 +1659,8 @@ async function main() {
       prompt: pickArg(argv, "--prompt"),
       noWake: hasFlag(argv, "--no-wake"),
       wait: hasFlag(argv, "--wait"),
+      write: hasFlag(argv, "--write"),
+      readOnly: hasFlag(argv, "--read-only"),
     });
   }
   console.error("Unknown command: " + command);
@@ -1286,6 +1670,7 @@ async function main() {
 
 export {
   DEFAULT_ROLE,
+  accessModeFor,
   acquireLock,
   buildJobError,
   buildJobSummary,
@@ -1295,10 +1680,18 @@ export {
   buildWakePrompt,
   detectMainAgent,
   isLockStale,
+  listRoles,
+  loadRoleLibrary,
   parseRole,
   releaseLock,
+  resolveRoleDefinition,
+  roleDefinitions,
+  readProjectState,
+  setProjectActivated,
+  ensureProjectActivated,
   runWake,
   truncateText,
+  validateRoleDefinition,
   wrapCommand,
 };
 

@@ -4,7 +4,9 @@
 
   [string]$Repository = "boostemotion/aiswitch-plus",
 
-  [string]$Tag = "builds-latest"
+  [string]$Tag = "",
+
+  [switch]$LegacyCompatibility
 )
 
 $ErrorActionPreference = "Stop"
@@ -260,34 +262,101 @@ $headers = @{
   "User-Agent" = "AIswitch-Windows-Build"
 }
 
-$package = Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json
+$package = [System.IO.File]::ReadAllText((Join-Path $repoRoot "package.json"), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
 $displayVersion = if ($package.version -match '^(\d+\.\d+\.\d+)\+(\d+)$') {
   "$($Matches[1]).$($Matches[2])"
 } else {
   $package.version
 }
+$versionTag = "v$displayVersion"
+if ($LegacyCompatibility) {
+  $Tag = "builds-latest"
+} else {
+  if ([string]::IsNullOrWhiteSpace($Tag)) { $Tag = $versionTag }
+  if ($Tag -ne $versionTag) {
+    throw "Versioned Release tag must match package.json: expected $versionTag, got $Tag"
+  }
+}
+if ($Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+  throw "Invalid GitHub Release tag: $Tag"
+}
+
+function Get-VersionReleaseNotes {
+  param([string]$Version)
+  $notesDir = Join-Path $repoRoot "docs/release-notes"
+  $candidates = @(
+    (Join-Path $notesDir "v$Version-zh.md"),
+    (Join-Path $notesDir "v$Version.md"),
+    (Join-Path $notesDir "v$Version-en.md")
+  )
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate) {
+      return ([System.IO.File]::ReadAllText($candidate, [System.Text.Encoding]::UTF8)).Trim()
+    }
+  }
+  return ""
+}
+
+$manifestFiles = @($files | Where-Object { $_.Name -ieq "latest.json" })
+if ($manifestFiles.Count -ne 1) {
+  throw "Exactly one latest.json manifest is required for each GitHub Release publish."
+}
+$manifest = [System.IO.File]::ReadAllText($manifestFiles[0].FullName, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+if ([string]$manifest.version -ne $displayVersion) {
+  throw "Manifest version $($manifest.version) does not match package version $displayVersion."
+}
+$expectedDownloadPrefix = "https://github.com/$Repository/releases/download/$Tag/"
+foreach ($asset in @($manifest.assets)) {
+  if (-not ([string]$asset.url).StartsWith($expectedDownloadPrefix, [StringComparison]::Ordinal)) {
+    throw "Manifest asset URL does not target release tag ${Tag}: $($asset.url)"
+  }
+}
 $sourceCommit = (& git -C $repoRoot rev-parse HEAD).Trim()
 $shortCommit = (& git -C $repoRoot rev-parse --short HEAD).Trim()
 $latestBuild = ($files | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
 $assetLines = ($files | Sort-Object Name | ForEach-Object { "- " + $_.Name }) -join "`n"
-$releaseName = "AIswitch+ $displayVersion Windows Builds"
-$releaseBody = @"
-## AIswitch+ $displayVersion Windows 构建
+$versionNotes = Get-VersionReleaseNotes -Version $displayVersion
+$notesBlock = if ([string]::IsNullOrWhiteSpace($versionNotes)) {
+  ""
+} else {
+  "$versionNotes`n`n---`n`n"
+}
+if ($LegacyCompatibility) {
+  $releaseName = "AIswitch+ $displayVersion legacy updater compatibility"
+  $releaseBody = @"
+## AIswitch+ $displayVersion 旧版更新器兼容通道
 
-此滚动 Release 由每次本地 Windows 构建自动更新。
+此 Release 仅供仍读取 ``builds-latest/latest.json`` 的旧版 AIswitch+ 完成升级迁移，不作为版本历史使用。新版更新器会从 GitHub 的最新正式 Release 获取清单，并从 ``$versionTag`` 下载对应版本安装包。
+
+### 本版本更新
+
+$notesBlock## 构建信息
 
 - 源码提交：$shortCommit
 - 构建时间：$($latestBuild.ToString('yyyy-MM-dd HH:mm:ss'))
-- 安装包：未签名
-- 每次上传会替换同名旧文件，并同时提供对应的 ``.sha256`` 校验文件。
+- 正式版本页：https://github.com/$Repository/releases/tag/$versionTag
 
-### 本次更新的安装包
+### 兼容安装包
+
+$assetLines
+"@
+} else {
+  $releaseName = "AIswitch+ $displayVersion"
+  $releaseBody = @"
+$notesBlock## 构建信息
+
+- 源码提交：$shortCommit
+- 构建时间：$($latestBuild.ToString('yyyy-MM-dd HH:mm:ss'))
+- 应用版本：$displayVersion
+- 安装包：未签名，同时提供对应的 ``.sha256`` 校验文件
+
+### 本次安装包
 
 $assetLines
 
-稳定下载页：https://github.com/$Repository/releases/tag/$Tag
+版本下载页：https://github.com/$Repository/releases/tag/$Tag
 "@
-
+}
 $encodedTag = [uri]::EscapeDataString($Tag)
 $release = $null
 try {
@@ -306,8 +375,8 @@ if ($null -eq $release) {
     name = $releaseName
     body = $releaseBody
     draft = $false
-    prerelease = $false
-    make_latest = "true"
+    prerelease = [bool]$LegacyCompatibility
+    make_latest = if ($LegacyCompatibility) { "false" } else { "true" }
   } | ConvertTo-Json -Depth 4
   Write-Host "Creating GitHub Release $Tag"
   $release = Invoke-GitHubApi -Uri "https://api.github.com/repos/$Repository/releases" -Method POST -Headers $headers -Body $createBody
@@ -316,8 +385,8 @@ if ($null -eq $release) {
     name = $releaseName
     body = $releaseBody
     draft = $false
-    prerelease = $false
-    make_latest = "true"
+    prerelease = [bool]$LegacyCompatibility
+    make_latest = if ($LegacyCompatibility) { "false" } else { "true" }
   } | ConvertTo-Json -Depth 4
   Write-Host "Updating GitHub Release $Tag"
   $release = Invoke-GitHubApi -Uri "https://api.github.com/repos/$Repository/releases/$($release.id)" -Method PATCH -Headers $headers -Body $updateBody

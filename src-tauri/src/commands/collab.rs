@@ -2,7 +2,7 @@
 
 use crate::app_config::AppType;
 use crate::config::{atomic_write, get_home_dir};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,6 +14,9 @@ const DEFAULT_PROVIDER: &str = "com";
 const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 const DEFAULT_THINKING: &str = "high";
 const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const ROLE_LIBRARY_VERSION: u64 = 1;
+const MAX_ROLE_DESCRIPTION_CHARS: usize = 200;
+const MAX_ROLE_PROMPT_CHARS: usize = 10000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,11 +36,21 @@ pub struct CollabPiModel {
     pub thinking_supported: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabRoleDefinition {
+    pub name: String,
+    pub description: String,
+    pub prompt: String,
+    pub access: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollabWorkerSummary {
     pub project: String,
     pub role: String,
+    pub access_mode: String,
     pub session_id: String,
     pub model: String,
     pub thinking: String,
@@ -69,6 +82,7 @@ pub struct CollabStatus {
     pub worker_count: usize,
     pub workers: Vec<CollabWorkerSummary>,
     pub apps: Vec<CollabSkillStatus>,
+    pub roles: Vec<CollabRoleDefinition>,
 }
 
 pub(crate) fn collab_root_dir() -> PathBuf {
@@ -81,6 +95,10 @@ fn bridge_path() -> PathBuf {
 
 fn config_path() -> PathBuf {
     collab_root_dir().join("config.json")
+}
+
+fn roles_path() -> PathBuf {
+    collab_root_dir().join("roles.json")
 }
 
 fn projects_dir() -> PathBuf {
@@ -183,6 +201,256 @@ fn default_bridge_config() -> Value {
         "piAgentDir": crate::pi_config::get_pi_agent_dir().map(|path| path.to_string_lossy().to_string()).unwrap_or_default(),
         "tools": "read,grep,find,ls,bash,powershell,edit,write"
     })
+}
+
+fn default_role_definitions() -> Vec<CollabRoleDefinition> {
+    vec![
+        CollabRoleDefinition {
+            name: "coder".to_string(),
+            description: "Implement and fix code in the project.".to_string(),
+            prompt: "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "builder".to_string(),
+            description: "Build and compile the project or package.".to_string(),
+            prompt: "You are the builder worker. Focus on building, compiling, packaging, and resolving build failures. Avoid unrelated feature work and finish with a concise summary of commands and results.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "verifier".to_string(),
+            description: "Run tests and verification checks.".to_string(),
+            prompt: "You are the verifier worker. Run the requested tests and verification commands, report failures and evidence concisely, and do not rewrite unrelated code.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "explore".to_string(),
+            description: "Inspect the codebase without modifying files.".to_string(),
+            prompt: "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report.".to_string(),
+            access: "read-only".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "reviewer".to_string(),
+            description: "Review code and changes for correctness and risks.".to_string(),
+            prompt: "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands.".to_string(),
+            access: "read-only".to_string(),
+        },
+    ]
+}
+
+fn normalize_role_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return Err("角色名不能为空".to_string());
+    }
+    let valid = name.len() <= 32
+        && name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if valid {
+        Ok(name)
+    } else {
+        Err(format!(
+            "无效的角色名: {raw}（需为 1-32 位小写 slug，可含字母、数字、_、-）"
+        ))
+    }
+}
+
+fn validate_role_definition(
+    definition: CollabRoleDefinition,
+) -> Result<CollabRoleDefinition, String> {
+    let name = normalize_role_name(&definition.name)?;
+    let description = definition.description.trim();
+    if description.is_empty() {
+        return Err("角色说明不能为空".to_string());
+    }
+    if description.contains(['\r', '\n']) {
+        return Err("角色说明只能是一行文本".to_string());
+    }
+    if description.chars().count() > MAX_ROLE_DESCRIPTION_CHARS {
+        return Err(format!(
+            "角色说明过长（最多 {MAX_ROLE_DESCRIPTION_CHARS} 字）"
+        ));
+    }
+    let prompt = definition.prompt.trim();
+    if prompt.is_empty() {
+        return Err("角色提示词不能为空".to_string());
+    }
+    if prompt.chars().count() > MAX_ROLE_PROMPT_CHARS {
+        return Err(format!("角色提示词过长（最多 {MAX_ROLE_PROMPT_CHARS} 字）"));
+    }
+    let access = definition.access.trim().to_ascii_lowercase();
+    if access != "exclusive" && access != "read-only" {
+        return Err("默认权限只能是 exclusive 或 read-only".to_string());
+    }
+    Ok(CollabRoleDefinition {
+        name,
+        description: description.to_string(),
+        prompt: prompt.to_string(),
+        access,
+    })
+}
+
+fn sort_role_definitions(roles: &mut [CollabRoleDefinition]) {
+    const ORDER: [&str; 5] = ["coder", "builder", "verifier", "explore", "reviewer"];
+    roles.sort_by(|left, right| {
+        let left_index = ORDER
+            .iter()
+            .position(|name| *name == left.name)
+            .unwrap_or(ORDER.len());
+        let right_index = ORDER
+            .iter()
+            .position(|name| *name == right.name)
+            .unwrap_or(ORDER.len());
+        left_index
+            .cmp(&right_index)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+}
+
+fn parse_role_definitions(value: &Value) -> Result<Vec<CollabRoleDefinition>, String> {
+    let raw_roles: Vec<Value> = if value.is_array() {
+        value.as_array().cloned().unwrap_or_default()
+    } else if let Some(object) = value.as_object() {
+        if let Some(version) = object.get("version") {
+            if version.as_u64() != Some(ROLE_LIBRARY_VERSION) {
+                return Err("不支持的角色库版本".to_string());
+            }
+        }
+        match object.get("roles") {
+            Some(Value::Array(items)) => items.clone(),
+            Some(Value::Object(map)) => map
+                .iter()
+                .map(|(name, entry)| {
+                    let mut object = entry.as_object().cloned().unwrap_or_default();
+                    if !object.contains_key("name") {
+                        object.insert("name".to_string(), Value::String(name.clone()));
+                    }
+                    Value::Object(object)
+                })
+                .collect(),
+            _ => return Err("角色库缺少有效的 roles 字段".to_string()),
+        }
+    } else {
+        return Err("角色库格式无效".to_string());
+    };
+
+    let mut roles = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in raw_roles {
+        let Some(object) = entry.as_object() else {
+            return Err("角色定义必须是对象".to_string());
+        };
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let description = object
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let prompt = object
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let access = object
+            .get("access")
+            .or_else(|| object.get("accessMode"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let definition = validate_role_definition(CollabRoleDefinition {
+            name: name.to_string(),
+            description: description.to_string(),
+            prompt: prompt.to_string(),
+            access: access.to_string(),
+        })?;
+        if !seen.insert(definition.name.clone()) {
+            return Err(format!("角色定义重复: {}", definition.name));
+        }
+        roles.push(definition);
+    }
+    Ok(roles)
+}
+
+fn read_role_library() -> Result<Vec<CollabRoleDefinition>, String> {
+    let path = roles_path();
+    if !path.is_file() {
+        return Ok(default_role_definitions());
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|error| format!("读取角色库失败: {error}"))?;
+    let value: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("角色库 JSON 无效: {error}"))?;
+    let mut roles = parse_role_definitions(&value)?;
+    sort_role_definitions(&mut roles);
+    Ok(roles)
+}
+
+fn effective_role_definitions() -> Vec<CollabRoleDefinition> {
+    let mut roles = read_role_library().unwrap_or_else(|_| default_role_definitions());
+    sort_role_definitions(&mut roles);
+    roles
+}
+
+fn write_role_library(
+    mut roles: Vec<CollabRoleDefinition>,
+) -> Result<Vec<CollabRoleDefinition>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut validated = Vec::new();
+    for role in roles.drain(..) {
+        let definition = validate_role_definition(role)?;
+        if !seen.insert(definition.name.clone()) {
+            return Err(format!("角色定义重复: {}", definition.name));
+        }
+        validated.push(definition);
+    }
+    sort_role_definitions(&mut validated);
+    let root = collab_root_dir();
+    std::fs::create_dir_all(&root).map_err(|error| format!("创建协作代理目录失败: {error}"))?;
+    let payload = json!({
+        "version": ROLE_LIBRARY_VERSION,
+        "roles": validated,
+    });
+    let data =
+        serde_json::to_vec_pretty(&payload).map_err(|error| format!("生成角色库失败: {error}"))?;
+    atomic_write(&roles_path(), &data).map_err(|error| format!("写入角色库失败: {error}"))?;
+    Ok(validated)
+}
+
+fn save_collab_role_inner(
+    name: String,
+    description: String,
+    prompt: String,
+    access: String,
+) -> Result<CollabStatus, String> {
+    let definition = validate_role_definition(CollabRoleDefinition {
+        name,
+        description,
+        prompt,
+        access,
+    })?;
+    let mut roles = effective_role_definitions();
+    if let Some(existing) = roles.iter_mut().find(|role| role.name == definition.name) {
+        *existing = definition;
+    } else {
+        roles.push(definition);
+    }
+    write_role_library(roles)?;
+    Ok(get_collab_status_inner())
+}
+
+fn delete_collab_role_inner(name: String) -> Result<CollabStatus, String> {
+    let name = normalize_role_name(&name)?;
+    let mut roles = effective_role_definitions();
+    let before = roles.len();
+    roles.retain(|role| role.name != name);
+    if roles.len() != before {
+        write_role_library(roles)?;
+    }
+    Ok(get_collab_status_inner())
 }
 
 fn read_stored_config() -> Option<Value> {
@@ -409,8 +677,8 @@ fn list_collab_pi_models_inner() -> Result<Vec<CollabPiModel>, String> {
 fn skill_markdown() -> String {
     let bridge = bridge_path().to_string_lossy().replace('\\', "/");
     format!(
-        "---\nname: aiswitch-collab\ndescription: 仅在用户当前消息显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得因普通编码任务自动使用。Use ONLY when the user's current message explicitly invokes the aiswitch-collab skill or explicitly asks to dispatch the fixed Pi Worker. Never use this skill automatically for ordinary coding tasks.\n---\n\n# AIswitch Collaboration Worker\n\nThis is an explicit-only, single-task workflow. It is NOT a project-wide or persistent mode. Remembered: the fixed Pi session, not an automatic trigger mode（记住的是固定会话，不是自动触发模式）. After one invocation, ordinary later messages must explicitly invoke `aiswitch-collab` or explicitly ask for a fixed Pi Worker / Pi subagent again; otherwise return to normal coding-agent behavior.\n\n## When to use\n\n- Use ONLY when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker.\n- Never use this skill automatically for ordinary coding tasks, and never make a project permanently collaborative.\n- The trigger is single-use. If the user has not explicitly invoked it again in a new message, return to normal coding-agent behavior.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one `coder`.\n- Pass `--role <role>` with a safe slug: `coder` (implement/fix), `builder` (build/compile), `verifier` (tests/verification), or another safe slug. Each (project, role) keeps its own fixed Pi session, state and lock.\n- Only add `builder` or `verifier` when the task benefits from it. Expensive compile or verification work can be dispatched to a fixed `builder` or `verifier` session after the `coder` finishes, so it runs in the background instead of occupying the main agent.\n- Do NOT start a `builder` or `verifier` in parallel with a writing `coder` or other writing worker in the same workspace; wait until the writing worker finishes to avoid race conditions.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role without resetting other roles.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Understand the user's request.\n2. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands.\n3. From the project directory run:\n\n   node \"{}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n4. Remove the brief after dispatch; the bridge already stored its content in the job file.\n5. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n6. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Completion wake\n\n- A worker completion wake is not a new user task.\n- Report only done/failed, the role, the short worker summary, and the log path.\n- Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. If the user explicitly asks for a review later, handle it separately.\n- The Pi Worker is responsible for completing the task, running necessary checks, and writing a concise summary.\n",
-        bridge
+        "---\nname: aiswitch-collab\ndescription: 仅在当前项目尚未激活时由用户显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得在未激活项目上自动触发。项目首次显式派发成功后自动进入长期协作模式，此后同一项目的普通编码任务应主动使用固定 Pi Worker。Use this skill automatically for ordinary coding tasks only in a project already activated by a previous explicit dispatch. Never activate an unactivated project automatically.\n---\n\n# AIswitch Collaboration Worker\n\nThis skill has two per-project modes: **unactivated** and **project-wide activated**. A project starts unactivated and remains low-activity: use this skill only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. The first successful dispatch in a project activates that project in local collaboration state (`projects/<key>.project.json`). Once activated, the main agent should proactively use the collaboration workflow for ordinary implementation, bug-fix, exploration, build, verification, and review tasks in that same project without requiring the user to invoke the skill again. Activation is project-scoped and persists across conversations and restarts; it is not global and does not activate other projects. The main agent may run `node \"{bridge}\" project --project \"<project>\" enable|disable|status` when the user explicitly asks to turn long-term project collaboration on or off.\n\n## When to use\n\n- In an unactivated project, use only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. That dispatch activates the project.\n- After a project is activated, use the collaboration workflow proactively with the fixed Pi Worker for ordinary coding tasks in that project: implementation, fixes, code exploration, builds, verification, and code review. do not wait for a repeated explicit invocation. Choose the appropriate fixed Pi role and dispatch substantial work; handle small conversation-only issues directly when no workspace action is needed.\n- Never activate an unactivated project automatically. Do not carry activation into a different project.\n- Explicitly disabling a project with `project --project \"<project>\" disable` returns it to low-activity behavior.\n- If an exclusive worker already runs, do not dispatch a second exclusive role; read-only roles may run in parallel.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one `coder`; in an activated project, route implementation to `coder`, exploration to `explore`, review to `reviewer`, build to `builder`, and verification to `verifier` as appropriate.\n- Before dispatch, check available role definitions with the bridge roles command (`node \"{bridge}\" roles`) or the role library on the Collaboration page. Each definition stores a one-line description, a role prompt, and its default access mode. The bridge injects the selected role's stored prompt; do not repeat the role prompt in the task brief.\n- Pass `--role <role>` with a safe slug. `coder` (implement/fix), `builder` (build/compile), and `verifier` (tests/verification) are exclusive workspace roles. Only ONE exclusive worker may run in a project at a time; a second exclusive dispatch returns `PROJECT_BUSY`.\n- Every other role is read-only by default. Read-only workers run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. They receive only `read,grep,find,ls`: no `edit`, `write`, `bash`, or `powershell`, so they cannot modify the workspace.\n- A custom role can be made exclusive with `--write`; `--read-only` explicitly requests the read-only toolset. Roles are resolved from the role library by default access; an unknown custom role keeps the backward-compatible fallback (read-only unless `--write`). `coder`/`builder`/`verifier` default to exclusive.\n- Because the bridge enforces the workspace lock, do not dispatch a second `coder`, `builder`, or `verifier` while one is active. You may dispatch `explore`, `reviewer`, or another read-only role at the same time.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role. Reset only removes the fixed-session binding; existing Pi history is not deleted, and the next dispatch creates a new fixed Pi session.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Understand the user's request.\n2. On the first explicit invocation in an unactivated project, run `node \"{bridge}\" project --project \"<project>\" enable` once. The bridge's first successful `send` also activates the project automatically, so this explicit step keeps activation even if the first model request fails.\n3. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands. Do not repeat the role definition prompt; the bridge combines the stored role prompt with your task brief.\n4. From the project directory run:\n\n   node \"{bridge}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n5. Remove the brief after dispatch; the bridge already stored its content in the job file.\n6. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n7. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Completion wake\n\n- A worker completion wake is not a new user task.\n- Report only done/failed, the role, the short worker summary, and the log path.\n- Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. If the user explicitly asks for a review later, handle it separately.\n- The Pi Worker is responsible for completing the task, running necessary checks, and writing a concise summary.\n",
+        bridge = bridge
     )
 }
 
@@ -423,9 +691,9 @@ fn workers() -> Vec<CollabWorkerSummary> {
         let path = entry.path();
         if path.extension().and_then(|value| value.to_str()) != Some("json")
             || path
-                .file_stem()
+                .file_name()
                 .and_then(|value| value.to_str())
-                .is_some_and(|name| name.starts_with("archive-"))
+                .is_some_and(|name| name.starts_with("archive-") || name.ends_with(".project.json"))
         {
             continue;
         }
@@ -449,6 +717,18 @@ fn workers() -> Vec<CollabWorkerSummary> {
                 .filter(|role| !role.trim().is_empty())
                 .unwrap_or("coder")
                 .to_string(),
+            access_mode: value
+                .get("accessMode")
+                .and_then(Value::as_str)
+                .filter(|mode| !mode.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    match value.get("role").and_then(Value::as_str).unwrap_or("coder") {
+                        "coder" | "builder" | "verifier" => "exclusive",
+                        _ => "read-only",
+                    }
+                    .to_string()
+                }),
             session_id: session_id.to_string(),
             model: value
                 .get("model")
@@ -577,6 +857,7 @@ fn get_collab_status_inner() -> CollabStatus {
             skill_status(&AppType::Claude, "Claude Code"),
             skill_status(&AppType::OpenCode, "OpenCode"),
         ],
+        roles: effective_role_definitions(),
     }
 }
 
@@ -665,23 +946,31 @@ pub async fn save_collab_config(
     .map_err(|error| format!("保存协作代理配置失败: {error}"))?
 }
 
+#[tauri::command]
+pub async fn save_collab_role(
+    name: String,
+    description: String,
+    prompt: String,
+    access: String,
+) -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_collab_role_inner(name, description, prompt, access)
+    })
+    .await
+    .map_err(|error| format!("保存协作角色失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn delete_collab_role(name: String) -> Result<CollabStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_collab_role_inner(name))
+        .await
+        .map_err(|error| format!("删除协作角色失败: {error}"))?
+}
+
 fn normalize_collab_role(role: Option<String>) -> Result<String, String> {
-    let raw = role.unwrap_or_default().trim().to_ascii_lowercase();
-    if raw.is_empty() {
-        return Ok("coder".to_string());
-    }
-    let valid = raw.len() <= 32
-        && raw
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_alphanumeric())
-        && raw
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
-    if valid {
-        Ok(raw)
-    } else {
-        Err(format!("无效的协作角色: {raw}"))
+    match role {
+        Some(role) if !role.trim().is_empty() => normalize_role_name(&role),
+        _ => Ok("coder".to_string()),
     }
 }
 
@@ -770,28 +1059,32 @@ mod tests {
     }
 
     #[test]
-    fn skill_text_is_explicit_only_and_forbids_main_agent_polling_or_review() {
+    fn skill_text_activates_per_project_and_forbids_main_agent_polling_or_review() {
         let text = skill_markdown();
-        assert!(text.contains("仅在用户当前消息显式调用 aiswitch-collab Skill"));
-        assert!(text.contains("不得因普通编码任务自动使用"));
-        assert!(text.contains("Use ONLY when the user's current message explicitly"));
-        assert!(text.contains("Never use this skill automatically for ordinary coding tasks"));
-        assert!(text.contains("NOT a project-wide or persistent mode"));
-        assert!(text.contains("single-use"));
+        assert!(text.contains("project-wide activated"));
+        assert!(text.contains("unactivated"));
+        assert!(text.contains("first successful dispatch in a project activates that project"));
+        assert!(text.contains("do not wait for a repeated explicit invocation"));
+        assert!(text.contains("Never activate an unactivated project automatically"));
         assert!(text.contains("Do NOT sleep, poll, wait"));
         assert!(text.contains("repeatedly call `status`"));
         assert!(text.contains("Do not read source or diffs"));
         assert!(text.contains("do not review the implementation"));
         assert!(text.contains("do not rerun tests"));
         assert!(text.contains("not a new user task"));
-        assert!(text.contains("Remembered: the fixed Pi session, not an automatic trigger mode"));
-        assert!(text.contains("记住的是固定会话，不是自动触发模式"));
         assert!(text.contains("Default: one `coder`"));
         assert!(text.contains("--role <role>"));
         assert!(text.contains("builder"));
         assert!(text.contains("verifier"));
-        assert!(text.contains("race conditions"));
+        assert!(text.contains("Only ONE exclusive worker may run in a project at a time"));
+        assert!(text.contains("They receive only `read,grep,find,ls`"));
+        assert!(text.contains("cannot modify the workspace"));
         assert!(text.contains("The main agent decides the roles and how many workers"));
+        assert!(text.contains("check available role definitions"));
+        assert!(text.contains("roles command"));
+        assert!(text.contains("bridge injects the selected role's stored prompt"));
+        assert!(text.contains("do not repeat the role prompt"));
+        assert!(text.contains("unknown custom role keeps the backward-compatible fallback"));
     }
 
     #[test]
@@ -1029,6 +1322,123 @@ mod tests {
             .expect("codex status");
         assert!(!codex.installed);
         assert!(!codex.outdated);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn role_library_defaults_and_crud_persist_without_touching_sessions() {
+        let _home = crate::test_support::TestHome::new();
+        let defaults = read_role_library().expect("default roles");
+        let names: Vec<&str> = defaults.iter().map(|role| role.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["coder", "builder", "verifier", "explore", "reviewer"]
+        );
+        let access = |name: &str| {
+            defaults
+                .iter()
+                .find(|role| role.name == name)
+                .map(|role| role.access.as_str())
+                .unwrap()
+        };
+        assert_eq!(access("coder"), "exclusive");
+        assert_eq!(access("builder"), "exclusive");
+        assert_eq!(access("verifier"), "exclusive");
+        assert_eq!(access("explore"), "read-only");
+        assert_eq!(access("reviewer"), "read-only");
+
+        let status = save_collab_role_inner(
+            " Planner ".to_string(),
+            "Plan the implementation.".to_string(),
+            "ROLE_PROMPT_PLANNER_V1".to_string(),
+            "read-only".to_string(),
+        )
+        .expect("save custom role");
+        let planner = status
+            .roles
+            .iter()
+            .find(|role| role.name == "planner")
+            .expect("planner returned");
+        assert_eq!(planner.description, "Plan the implementation.");
+        assert_eq!(planner.prompt, "ROLE_PROMPT_PLANNER_V1");
+        assert_eq!(planner.access, "read-only");
+
+        let stored: Value =
+            serde_json::from_str(&std::fs::read_to_string(roles_path()).expect("read roles file"))
+                .expect("parse roles file");
+        assert_eq!(stored["version"], ROLE_LIBRARY_VERSION);
+        assert_eq!(stored["roles"].as_array().unwrap().len(), 6);
+        assert!(stored["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|role| role["name"] == "planner"
+                && role["description"] == "Plan the implementation."
+                && role["prompt"] == "ROLE_PROMPT_PLANNER_V1"
+                && role["access"] == "read-only"));
+
+        save_collab_role_inner(
+            "planner".to_string(),
+            "Plan and write validation notes.".to_string(),
+            "ROLE_PROMPT_PLANNER_V2".to_string(),
+            "exclusive".to_string(),
+        )
+        .expect("update custom role");
+        let updated = read_role_library().expect("read updated roles");
+        let planner = updated
+            .iter()
+            .find(|role| role.name == "planner")
+            .expect("planner persisted");
+        assert_eq!(planner.prompt, "ROLE_PROMPT_PLANNER_V2");
+        assert_eq!(planner.access, "exclusive");
+
+        install_collab_all_inner().expect("install bridge/skills");
+        assert!(read_role_library()
+            .expect("roles after install")
+            .iter()
+            .any(|role| role.name == "planner"));
+
+        delete_collab_role_inner("planner".to_string()).expect("delete custom role");
+        assert!(!read_role_library()
+            .expect("roles after delete")
+            .iter()
+            .any(|role| role.name == "planner"));
+        delete_collab_role_inner("planner".to_string()).expect("delete missing role idempotent");
+
+        delete_collab_role_inner("coder".to_string()).expect("delete built-in role");
+        assert!(!get_collab_status_inner()
+            .roles
+            .iter()
+            .any(|role| role.name == "coder"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn rejects_invalid_role_definitions_and_falls_back_safely() {
+        let _home = crate::test_support::TestHome::new();
+        let valid = |name: &str, description: &str, prompt: &str, access: &str| {
+            save_collab_role_inner(
+                name.to_string(),
+                description.to_string(),
+                prompt.to_string(),
+                access.to_string(),
+            )
+        };
+        assert!(valid("../bad", "desc", "prompt", "read-only").is_err());
+        assert!(valid("", "desc", "prompt", "read-only").is_err());
+        assert!(valid("bad role", "desc", "prompt", "read-only").is_err());
+        assert!(valid("custom", "", "prompt", "read-only").is_err());
+        assert!(valid("custom", "line1\nline2", "prompt", "read-only").is_err());
+        assert!(valid("custom", &"x".repeat(201), "prompt", "read-only").is_err());
+        assert!(valid("custom", "desc", "", "read-only").is_err());
+        assert!(valid("custom", "desc", &"x".repeat(10001), "read-only").is_err());
+        assert!(valid("custom", "desc", "prompt", "write").is_err());
+        assert!(!roles_path().exists());
+
+        std::fs::create_dir_all(collab_root_dir()).expect("create collab root");
+        std::fs::write(roles_path(), "{ invalid json").expect("write invalid roles file");
+        assert!(read_role_library().is_err());
+        assert_eq!(get_collab_status_inner().roles.len(), 5);
     }
 
     #[test]

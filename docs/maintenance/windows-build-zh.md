@@ -25,12 +25,12 @@ pnpm build:installer:msi
 
 `build:bundle` 使用 `tauri bundle` 读取已有 Release EXE，只生成安装器；源码、前端资源或 Rust 代码变化后必须先运行 `build:installer`，否则安装包仍包含上一份二进制。实测同一份二进制重新生成 NSIS 安装器约 17 秒；同时生成 NSIS 与 MSI 约 26 秒。
 
-所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布到滚动 GitHub Release：
+所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布两个通道：
 
-<https://github.com/boostemotion/aiswitch-plus/releases/tag/builds-latest>
+- 正式通道使用版本标签 `v<显示版本>`（例如 `v4.0.53.4`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
+- 兼容通道继续更新 `builds-latest`，但将其标记为预发布兼容镜像，供仍使用旧更新地址的已安装客户端升级迁移。新版更新器读取 `https://github.com/boostemotion/aiswitch-plus/releases/latest/download/latest.json`，再按清单中的版本标签下载正式 Release 资产。
 
-发布使用固定标签 `builds-latest`，同名安装包就地替换，同时上传 `<文件名>.sha256`。该标签不匹配正式版本使用的 `v*` 规则，因此不会触发仓库中需要全平台签名资产的 Release workflow。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。
-
+发布脚本会先创建或更新正式 Release 并将其设为 Latest，再更新兼容镜像；安装包、`<文件名>.sha256` 和 `latest.json` 会一起上传。兼容清单里的下载地址必须指向 `builds-latest`，正式清单里的下载地址必须指向当前 `v<显示版本>`；版本或地址不匹配时脚本会在上传前失败。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。
 脚本接受 `-Jobs`、`-CodegenUnits` 和 `-VcVars` 覆盖默认值。直接调用时可用：
 
 ```powershell
@@ -179,7 +179,7 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 ## 同步与发布
 
-源码提交推送至 `origin/main`；上游更新从 `upstream` 获取，保留共同祖先。`origin` 只保留 `main`，旧实验分支不再发布；历史提交仍保存在本地 refs 中，但不作为新版构建依赖。Windows 构建默认更新 `builds-latest` 滚动 Release；正式版本 tag、签名资产和多平台 GitHub Release workflow 仍是独立发布流程。
+源码提交推送至 `origin/main`；上游更新从 `upstream` 获取，保留共同祖先。`origin` 只保留 `main`，旧实验分支不再发布；历史提交仍保存在本地 refs 中，但不作为新版构建依赖。Windows 构建默认发布独立 `v<显示版本>` Release，并同步更新 `builds-latest` 预发布兼容镜像；签名资产和多平台 GitHub Release workflow 仍是独立发布流程。
 
 ## 程序安装位置流程
 

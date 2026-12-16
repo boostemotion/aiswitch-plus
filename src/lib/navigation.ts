@@ -36,6 +36,7 @@ export type SettingsSection =
   | "enhance"
   | "notifications"
   | "rtk"
+  | "billionContext"
   | "about";
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
@@ -47,6 +48,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "enhance",
   "notifications",
   "rtk",
+  "billionContext",
   "about",
 ];
 
