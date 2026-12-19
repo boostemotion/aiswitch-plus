@@ -112,8 +112,7 @@ pub use managed_home::*;
 mod history_transfer;
 pub use history_transfer::*;
 mod plugin_storage;
-pub(crate) use plugin_storage::{__cmd__get_plugin_storage_status, __cmd__migrate_plugin_storage};
-pub use plugin_storage::{get_plugin_storage_status, migrate_plugin_storage};
+pub use plugin_storage::*;
 
 mod tool_diagnostics;
 pub use tool_diagnostics::*;
@@ -148,3 +147,7 @@ pub(crate) use misc::tool_process::{
     run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use misc::tool_version::local_tool_version;
+
+// Shared CLI policy for native runtime callers outside the commands module.
+pub(crate) use misc::tool_discovery::{agy_installation_is_runnable, CliLookupError};
+pub(crate) use misc::tool_process::{locate_cli_for_cc_switch_typed, CommandDeadline};

@@ -7,11 +7,11 @@ describe("upstream release check", () => {
   it("compares the official release with the upstream baseline", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ tag_name: "v4.0.54", body: "## 新增\n- 新功能" }),
+      json: async () => ({ tag_name: "v4.0.59", body: "## 新增\n- 新功能" }),
     });
     vi.stubGlobal("fetch", fetchMock);
     await expect(checkUpstreamUpdate()).resolves.toEqual({
-      version: "4.0.54",
+      version: "4.0.59",
       available: true,
       notes: "## 新增\n- 新功能",
     });
@@ -25,11 +25,11 @@ describe("upstream release check", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ tag_name: "v4.0.53" }),
+        json: async () => ({ tag_name: "v4.0.58" }),
       }),
     );
     await expect(checkUpstreamUpdate()).resolves.toEqual({
-      version: "4.0.53",
+      version: "4.0.58",
       available: false,
       notes: "",
     });

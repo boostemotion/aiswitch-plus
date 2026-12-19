@@ -8,6 +8,7 @@ import type {
   OpenRouterModelsResponse,
 } from "./openRouterModels";
 import type { FetchedModel } from "./api/model-fetch";
+import type { ModelInfoDevCatalog, ModelInfoDevModel } from "./modelInfoDev";
 
 /**
  * 一个模型的已知参数，供表单在用户从拉取列表里选中模型时补全空着的字段。
@@ -42,8 +43,8 @@ export interface KnownModelMetadata {
 }
 
 /**
- * 参数来自哪里：供应商模型列表、同地址预设或 Pi、models.dev、OpenRouter。
- * 补全提示里告诉用户。
+ * 参数来自哪里：供应商模型列表、同地址预设或 Pi、模型目录（models.dev / modelinfo.dev）、
+ * 本地目录、OpenCode 历史与 OpenRouter。
  */
 export type ModelMetadataSource =
   | "provider"
@@ -53,6 +54,7 @@ export type ModelMetadataSource =
   | "opencode-default"
   | "builtin"
   | "models-dev"
+  | "modelinfo-dev"
   | "openrouter";
 
 export interface ResolvedModelMetadata extends KnownModelMetadata {
@@ -258,6 +260,115 @@ function indexModelsDev(data: ModelsDevResponse): ModelsDevIndex {
   const index = { providers, byId, byNormalizedId, vendors };
   indexCache.set(data, index);
   return index;
+}
+
+interface ModelInfoDevIndex {
+  byId: Map<string, ModelInfoDevModel>;
+  byLowerId: Map<string, ModelInfoDevModel>;
+  byNormalizedId: Map<string, ModelInfoDevModel[]>;
+}
+
+const modelInfoIndexCache = new WeakMap<
+  ModelInfoDevCatalog,
+  ModelInfoDevIndex
+>();
+
+function isActiveModelInfo(model: ModelInfoDevModel): boolean {
+  const status = model.info?.status?.toLowerCase();
+  return status !== "deprecated" && status !== "retired";
+}
+
+function indexModelInfoDev(catalog: ModelInfoDevCatalog): ModelInfoDevIndex {
+  const cached = modelInfoIndexCache.get(catalog);
+  if (cached) return cached;
+
+  const byId = new Map<string, ModelInfoDevModel>();
+  const byLowerId = new Map<string, ModelInfoDevModel>();
+  const byNormalizedId = new Map<string, ModelInfoDevModel[]>();
+
+  for (const model of catalog.models) {
+    if (!model || typeof model.id !== "string" || !model.id) continue;
+    const existing = byId.get(model.id);
+    if (
+      !existing ||
+      (!isActiveModelInfo(existing) && isActiveModelInfo(model))
+    ) {
+      byId.set(model.id, model);
+    }
+    const lower = model.id.toLowerCase();
+    const existingLower = byLowerId.get(lower);
+    if (
+      !existingLower ||
+      (!isActiveModelInfo(existingLower) && isActiveModelInfo(model))
+    ) {
+      byLowerId.set(lower, model);
+    }
+    const normalized = normalizeModelsDevModelId(model.id);
+    if (normalized) {
+      const list = byNormalizedId.get(normalized) ?? [];
+      list.push(model);
+      byNormalizedId.set(normalized, list);
+    }
+  }
+
+  const index = { byId, byLowerId, byNormalizedId };
+  modelInfoIndexCache.set(catalog, index);
+  return index;
+}
+
+function findInModelInfoDev(
+  index: ModelInfoDevIndex,
+  modelId: string,
+): ModelInfoDevModel | undefined {
+  const exact = index.byId.get(modelId);
+  if (exact) return exact;
+  const lower = index.byLowerId.get(modelId.toLowerCase());
+  if (lower) return lower;
+  const normalized = normalizeModelsDevModelId(modelId);
+  const candidates = index.byNormalizedId.get(normalized);
+  if (!candidates?.length) return undefined;
+  return candidates.find(isActiveModelInfo) ?? candidates[0];
+}
+
+const MODELINFO_STANDARD_MODALITIES = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "pdf",
+]);
+
+function normalizeModelInfoModalities(value: unknown): string[] | undefined {
+  const list = stringList(value);
+  if (!list) return undefined;
+  const normalized = [
+    ...new Set(
+      list
+        .map((item) => (item === "document" ? "pdf" : item))
+        .filter((item) => MODELINFO_STANDARD_MODALITIES.has(item)),
+    ),
+  ];
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function metadataFromModelInfoDev(
+  model: ModelInfoDevModel,
+  _baseUrl: string,
+): KnownModelMetadata {
+  let contextWindow =
+    positiveInteger(model.limits?.context) ??
+    positiveInteger(model.limits?.input);
+  return {
+    contextWindow,
+    maxOutputTokens: positiveInteger(model.limits?.output),
+    reasoning:
+      typeof model.reasoning?.supported === "boolean"
+        ? model.reasoning.supported
+        : undefined,
+    reasoningEfforts: stringList(model.reasoning?.efforts),
+    inputModalities: normalizeModelInfoModalities(model.modalities?.input),
+    outputModalities: normalizeModelInfoModalities(model.modalities?.output),
+  };
 }
 
 /** 正整数（接受数字字符串，表单里的窗口常存成字符串）；其余返回 undefined。 */
@@ -490,12 +601,11 @@ function metadataFromOpenRouter(model: OpenRouterModel): KnownModelMetadata {
  * 1. 供应商 `/models` 直接返回的模型参数（同一地址最可靠的实时值）；
  * 2. 同地址预设或本机 Pi 里已经核实过的那一行（同一个模型各家部署的窗口差很多，
  *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
- * 3. models.dev 里按地址认出的同一家供应商；
- * 4. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
- *    中转站绝大多数与原厂一致）；认出了供应商也照样用它补供应商条目里没写的字段；
- * 5. 本地精确模型目录；
- * 6. OpenCode 本地历史里已经实际使用过的思考档位；
- * 7. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
+ * 3. 当前选定的目录数据源（models.dev / modelinfo.dev 二选一）；models.dev 先按地址认供应商，
+ *    再回落原厂条目，modelinfo.dev 按模型 ID 查厂商条目；
+ * 4. 本地精确模型目录；
+ * 5. OpenCode 本地历史里已经实际使用过的思考档位；
+ * 6. OpenRouter 公开目录，只在前面都没有上下文窗口时补总窗口，不使用其输出上限。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -513,6 +623,7 @@ export function resolveModelMetadata(
     historyMetadata?: KnownModelMetadata;
     /** OpenCode 对当前 SDK 格式生成的默认思考档位。 */
     defaultMetadata?: KnownModelMetadata;
+    modelInfoDev?: ModelInfoDevCatalog;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -574,6 +685,14 @@ export function resolveModelMetadata(
 
   if (options.defaultMetadata) {
     add("opencode-default", options.defaultMetadata);
+  }
+
+  if (options.modelInfoDev) {
+    const index = indexModelInfoDev(options.modelInfoDev);
+    const model = findInModelInfoDev(index, id);
+    if (model) {
+      add("modelinfo-dev", metadataFromModelInfoDev(model, options.baseUrl));
+    }
   }
 
   if (options.openRouterModels) {

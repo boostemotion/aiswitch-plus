@@ -4,13 +4,12 @@
 
 ## 版本与更新通道
 
-- **AIswitch+ 自身更新**：只读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release 的 `releases/latest/download/latest.json`，每个版本独立发布到 `v<版本>` Release，按“上游三段版本 + Plus 修订位”比较（例如 `4.0.53.2` 高于 `4.0.53.1`）。Windows 安装版支持应用内下载、SHA256 校验和安装并重启，自动下载开关与已下载/下载中状态在“设置 → 关于”显示；便携版和非 Windows 平台打开本产品发布页手动更新。
-- **上游 CC Switch 跟进**：只检查 `farion1231/cc-switch` 最新正式版并与底座 `4.0.53` 比较，提供手动检查、最新版本提示和“打开上游发布页”。它只用于提醒人工决定是否合并底座，不安装上游 CC Switch，也不影响 AIswitch+ 自身更新。
+- **AIswitch+ 自身更新**：只读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release 的 `releases/latest/download/latest.json`，每个版本独立发布到 `v<版本>` Release，按“上游三段版本 + Plus 修订位”比较（例如 `4.0.58.2` 高于 `4.0.58.1`）。Windows 安装版支持应用内下载、SHA256 校验和安装并重启，自动下载开关与已下载/下载中状态在“设置 → 关于”显示；便携版和非 Windows 平台打开本产品发布页手动更新。
+- **上游 CC Switch 跟进**：只检查 `farion1231/cc-switch` 最新正式版并与底座 `4.0.58` 比较，提供手动检查、最新版本提示和“打开上游发布页”。它只用于提醒人工决定是否合并底座，不安装上游 CC Switch，也不影响 AIswitch+ 自身更新。
 - 两个通道在“设置 → 关于”中为独立区块，标题、按钮、状态与入口明确区分。
 
 ## 会话历史与模型能力
 
-- **思考档位展示**：代理请求日志记录并展示 `reasoning.effort`、`reasoning_effort`、Claude `output_config.effort`/thinking budget、Gemini thinking level、Antigravity `@effort-*` 等来源；本地会话同步补齐 Codex `turn_context.effort`、OpenCode `model.variant`、Pi / Oh My Pi `thinkingLevel`，Claude Code 通过 `api-request.params.output_config.effort` 与回复关联。用户可看到记录的思考档位；未知档位保持为空，不猜测。
 - **模型能力自动匹配**：从供应商 `/models`、同地址预设、Pi `thinkingLevelMap`、OpenCode 历史 variant、models.dev、本地模型目录和 OpenRouter 公开目录补齐上下文窗口、最大输出、推理/图片能力与思考档位；只补空白或把支持项打开，保留手填值与明确关闭状态。OpenCode 模型详情可直接编辑 V2 `capabilities.reasoning.effort`；Pi 编辑已有模型时，启用推理或已有合法 `thinkingLevelMap` 都会显示可编辑档位。
 
 ## 协作代理
@@ -50,7 +49,7 @@
 
 ## 直接继承官方
 
-新版侧栏、供应商配置与预设、官方账号中心、MCP、Skills、Prompts、用量、备份、WebDAV/S3 等沿用官方。聚合模式沿用官方 Stack：选哪家发哪家，不自动故障转移，AIswitch+ 需保持运行。详见[聚合指南](./guides/aggregation-mode-guide-zh.md)。
+新版侧栏、供应商配置与预设、官方账号中心、MCP、Skills、Prompts、用量（含 4.0.58 请求日志逐请求思考强度）、备份、WebDAV/S3 等沿用官方。聚合模式沿用官方 Stack：选哪家发哪家，不自动故障转移，AIswitch+ 需保持运行。详见[聚合指南](./guides/aggregation-mode-guide-zh.md)。
 
 ## 明确尚未迁回
 

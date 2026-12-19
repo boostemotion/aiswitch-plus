@@ -22,7 +22,12 @@ import { setSessionFixtures, setSettings } from "../msw/state";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
+const copyTextMock = vi.fn();
 const platform = vi.hoisted(() => ({ mac: false, windows: false }));
+
+vi.mock("@/lib/clipboard", () => ({
+  copyText: (...args: unknown[]) => copyTextMock(...args),
+}));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -167,6 +172,7 @@ describe("SessionManagerPage", () => {
     vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
+    copyTextMock.mockReset().mockResolvedValue(undefined);
     platform.mac = false;
     platform.windows = false;
     window.localStorage.clear();
@@ -175,10 +181,6 @@ describe("SessionManagerPage", () => {
       EXPANDED_KEY,
       JSON.stringify(["/mock/codex", "/mock/claude", UNKNOWN_PROJECT_DIR_KEY]),
     );
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
 
     const now = Date.now();
     const sessions: SessionMeta[] = [
@@ -268,75 +270,6 @@ describe("SessionManagerPage", () => {
     vi.useRealTimers();
   });
 
-  it("opens the targeted Pi session from a fixed-worker jump", async () => {
-    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
-      status: "available",
-    });
-    const source = "/mock/pi/sessions/project/target-session.jsonl";
-    setSessionFixtures(
-      [
-        {
-          providerId: "pi",
-          sessionId: "target-session",
-          title: "Fixed Pi Session",
-          projectDir: "d:/mock/pi-project",
-          sourcePath: source,
-          lastActiveAt: Date.now(),
-        },
-        {
-          providerId: "pi",
-          sessionId: "other-session",
-          title: "Other Pi Session",
-          projectDir: "/mock/pi-project",
-          sourcePath: "/mock/pi/sessions/project/other-session.jsonl",
-          lastActiveAt: Date.now() - HOUR,
-        },
-        {
-          providerId: "codex",
-          sessionId: "codex-session-1",
-          title: "Alpha Session",
-          projectDir: "/mock/codex",
-          sourcePath: "/mock/codex/needle.jsonl",
-          lastActiveAt: Date.now() - HOUR,
-        },
-      ],
-      {
-        [`pi:${source}`]: [
-          {
-            role: "user",
-            content: "",
-            turnId: "t1",
-            blocks: [{ type: "text", text: "fixed session question" }],
-          },
-          {
-            role: "assistant",
-            content: "",
-            turnId: "t1",
-            blocks: [{ type: "text", text: "fixed session reply" }],
-          },
-        ],
-      },
-    );
-    renderPage("codex", {
-      sessionTarget: {
-        appId: "pi",
-        sessionId: "target-session",
-        projectDir: "D:\\mock\\pi-project",
-      },
-    });
-
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "Fixed Pi Session",
-      }),
-    ).toBeInTheDocument();
-    expect(await screen.findAllByText("fixed session question")).toHaveLength(
-      2,
-    );
-    discovery.mockRestore();
-  });
-
   it("shows Oh My Pi sessions from its app and in the all-apps filter", async () => {
     setSessionFixtures(
       [
@@ -396,6 +329,16 @@ describe("SessionManagerPage", () => {
     // 应用按钮写全称和数量
     expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
       "Codex3",
+    );
+  });
+
+  it("starts on all apps when opened without an app filter", async () => {
+    renderPage("all");
+
+    await screen.findByRole("button", { name: "Alpha Session" });
+    expect(screen.getByText("Claude Session")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
+      "全部应用",
     );
   });
 
@@ -908,67 +851,39 @@ describe("SessionManagerPage", () => {
     launch.mockRestore();
   });
 
-  it("launches the resume command in the preferred terminal on Windows", async () => {
-    platform.windows = true;
-    setSettings({ preferredTerminal: "powershell" });
+  it("copies the resume command via the clipboard helper when macOS terminal launch fails", async () => {
+    platform.mac = true;
+    setSettings({ preferredTerminal: "iterm2" });
     const launch = vi
       .spyOn(sessionsApi, "launchTerminal")
-      .mockResolvedValue(true);
+      .mockRejectedValue(new Error("iTerm2 not installed"));
     renderPage("codex");
     await screen.findByText("Alpha Session");
     openRow("Alpha Session");
 
-    const resume = await screen.findByRole("button", {
-      name: /在 .* 中恢复$/,
-    });
-    fireEvent.click(resume);
+    fireEvent.click(await screen.findByRole("button", { name: /中恢复$/ }));
 
     await waitFor(() =>
-      expect(launch).toHaveBeenCalledWith({
-        command: "codex resume codex-session-1",
-        cwd: "/mock/codex",
-      }),
-    );
-    expect(toastSuccessMock).toHaveBeenCalled();
-    launch.mockRestore();
-  });
-
-  it("copies the portable resume command in the session reader", async () => {
-    platform.windows = true;
-    renderPage("codex");
-    await screen.findByText("Alpha Session");
-    openRow("Alpha Session");
-
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: "更多恢复方式",
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole("menuitem", {
-        name: /复制「进入目录并恢复」命令/,
-      }),
-    );
-    await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      expect(copyTextMock).toHaveBeenCalledWith(
         buildCdResumeCommand("/mock/codex", "codex resume codex-session-1"),
       ),
     );
+    expect(toastErrorMock).toHaveBeenCalled();
+    launch.mockRestore();
   });
 
-  it("copies the portable resume command directly from a session row", async () => {
-    platform.windows = true;
+  it("copies the resume command where one-click resume is unavailable", async () => {
     renderPage("codex");
     await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
 
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "复制「Alpha Session」的恢复命令",
+      await screen.findByRole("button", {
+        name: "复制「进入目录并恢复」命令",
       }),
     );
-
     await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      expect(copyTextMock).toHaveBeenCalledWith(
         buildCdResumeCommand("/mock/codex", "codex resume codex-session-1"),
       ),
     );
@@ -1001,93 +916,6 @@ describe("SessionManagerPage", () => {
       expect(screen.queryByText("Alpha Session")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("Beta Session")).toBeInTheDocument();
-  });
-
-  it("warns that OpenCode SQLite sessions are permanently deleted", async () => {
-    const now = Date.now();
-    setSessionFixtures(
-      [
-        {
-          providerId: "opencode",
-          sessionId: "ses_v2_sqlite",
-          title: "OpenCode SQLite",
-          projectDir: null,
-          createdAt: now - HOUR,
-          lastActiveAt: now - HOUR,
-          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
-          resumeCommand: "opencode --session ses_v2_sqlite",
-        },
-      ],
-      {},
-    );
-    renderPage("opencode");
-    await screen.findByText("OpenCode SQLite");
-    openRow("OpenCode SQLite");
-    await screen.findByRole("heading", { level: 1, name: "OpenCode SQLite" });
-
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "OpenCode SQLite 的更多操作",
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: "删除…" }),
-    );
-
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "OpenCode 的 SQLite 会话会被永久删除，无法恢复。",
-    );
-    expect(dialog).toHaveTextContent(
-      "通过 OpenCode 官方删除流程永久删除，不会进入废纸篓。",
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-  });
-
-  it("distinguishes mixed OpenCode file and SQLite deletes", async () => {
-    const now = Date.now();
-    setSessionFixtures(
-      [
-        {
-          providerId: "opencode",
-          sessionId: "ses_v2_sqlite",
-          title: "OpenCode SQLite",
-          projectDir: null,
-          createdAt: now - HOUR,
-          lastActiveAt: now - HOUR,
-          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
-        },
-        {
-          providerId: "opencode",
-          sessionId: "ses_legacy_file",
-          title: "OpenCode Legacy",
-          projectDir: null,
-          createdAt: now - 2 * HOUR,
-          lastActiveAt: now - 2 * HOUR,
-          sourcePath: "C:/mock/opencode/storage/message/ses_legacy_file",
-        },
-      ],
-      {},
-    );
-    renderPage("opencode");
-    await screen.findByText("OpenCode SQLite");
-
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "选择 OpenCode SQLite" }),
-    );
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "选择 OpenCode Legacy" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "删除 2 个会话…" }));
-
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(
-      "文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。",
-    );
-    expect(dialog).toHaveTextContent(
-      "旧版文件会话会移入废纸篓；SQLite 会话会被永久删除。",
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   });
 
   it("selects several sessions and deletes them in one batch", async () => {
@@ -1237,5 +1065,227 @@ describe("SessionManagerPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "退出选择" }));
     expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
+  });
+
+  it("opens the targeted Pi session from a fixed-worker jump", async () => {
+    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
+      status: "available",
+    });
+    const source = "/mock/pi/sessions/project/target-session.jsonl";
+    setSessionFixtures(
+      [
+        {
+          providerId: "pi",
+          sessionId: "target-session",
+          title: "Fixed Pi Session",
+          projectDir: "d:/mock/pi-project",
+          sourcePath: source,
+          lastActiveAt: Date.now(),
+        },
+        {
+          providerId: "pi",
+          sessionId: "other-session",
+          title: "Other Pi Session",
+          projectDir: "/mock/pi-project",
+          sourcePath: "/mock/pi/sessions/project/other-session.jsonl",
+          lastActiveAt: Date.now() - HOUR,
+        },
+        {
+          providerId: "codex",
+          sessionId: "codex-session-1",
+          title: "Alpha Session",
+          projectDir: "/mock/codex",
+          sourcePath: "/mock/codex/needle.jsonl",
+          lastActiveAt: Date.now() - HOUR,
+        },
+      ],
+      {
+        [`pi:${source}`]: [
+          {
+            role: "user",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "fixed session question" }],
+          },
+          {
+            role: "assistant",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "fixed session reply" }],
+          },
+        ],
+      },
+    );
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "pi",
+        sessionId: "target-session",
+        projectDir: "D:\\mock\\pi-project",
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Fixed Pi Session",
+      }),
+    ).toBeInTheDocument();
+    expect(await screen.findAllByText("fixed session question")).toHaveLength(
+      2,
+    );
+    discovery.mockRestore();
+  });
+
+  it("launches the resume command in the preferred terminal on Windows", async () => {
+    platform.windows = true;
+    setSettings({ preferredTerminal: "powershell" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /在 .* 中恢复$/,
+    });
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({
+        command: "codex resume codex-session-1",
+        cwd: "/mock/codex",
+      }),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+    launch.mockRestore();
+  });
+
+  it("copies the portable resume command in the session reader", async () => {
+    platform.windows = true;
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "更多恢复方式",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: /复制「进入目录并恢复」命令/,
+      }),
+    );
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith(
+        buildCdResumeCommand("/mock/codex", "codex resume codex-session-1"),
+      ),
+    );
+  });
+
+  it("copies the portable resume command directly from a session row", async () => {
+    platform.windows = true;
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "复制「Alpha Session」的恢复命令",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith(
+        buildCdResumeCommand("/mock/codex", "codex resume codex-session-1"),
+      ),
+    );
+  });
+
+  it("warns that OpenCode SQLite sessions are permanently deleted", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "opencode",
+          sessionId: "ses_v2_sqlite",
+          title: "OpenCode SQLite",
+          projectDir: null,
+          createdAt: now - HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
+          resumeCommand: "opencode --session ses_v2_sqlite",
+        },
+      ],
+      {},
+    );
+    renderPage("opencode");
+    await screen.findByText("OpenCode SQLite");
+    openRow("OpenCode SQLite");
+    await screen.findByRole("heading", { level: 1, name: "OpenCode SQLite" });
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "OpenCode SQLite 的更多操作",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "删除…" }),
+    );
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "OpenCode 的 SQLite 会话会被永久删除，无法恢复。",
+    );
+    expect(dialog).toHaveTextContent(
+      "通过 OpenCode 官方删除流程永久删除，不会进入废纸篓。",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  });
+
+  it("distinguishes mixed OpenCode file and SQLite deletes", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "opencode",
+          sessionId: "ses_v2_sqlite",
+          title: "OpenCode SQLite",
+          projectDir: null,
+          createdAt: now - HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "sqlite:C:/mock/opencode.db:ses_v2_sqlite",
+        },
+        {
+          providerId: "opencode",
+          sessionId: "ses_legacy_file",
+          title: "OpenCode Legacy",
+          projectDir: null,
+          createdAt: now - 2 * HOUR,
+          lastActiveAt: now - 2 * HOUR,
+          sourcePath: "C:/mock/opencode/storage/message/ses_legacy_file",
+        },
+      ],
+      {},
+    );
+    renderPage("opencode");
+    await screen.findByText("OpenCode SQLite");
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择 OpenCode SQLite" }),
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择 OpenCode Legacy" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "删除 2 个会话…" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。",
+    );
+    expect(dialog).toHaveTextContent(
+      "旧版文件会话会移入废纸篓；SQLite 会话会被永久删除。",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   });
 });

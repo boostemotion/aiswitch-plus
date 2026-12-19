@@ -46,7 +46,10 @@ vi.mock("@/components/sessions/reader/SessionMarkdown", () => ({
 }));
 
 import { AboutSection } from "@/components/settings/AboutSection";
-import { UPSTREAM_RELEASES_URL } from "@/lib/upstreamUpdate";
+import {
+  UPSTREAM_BASELINE_VERSION,
+  UPSTREAM_RELEASES_URL,
+} from "@/lib/upstreamUpdate";
 
 describe("upstream release notes", () => {
   it("shows the retrieved version and notes below the about information", async () => {
@@ -68,7 +71,13 @@ describe("upstream release notes", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/boostemotion\/aiswitch-plus/)).toBeInTheDocument();
     expect(screen.getByText(/farion1231\/cc-switch/)).toBeInTheDocument();
-    expect(screen.getByText(/Baseline v4\.0\.53/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        new RegExp(
+          `Baseline v${UPSTREAM_BASELINE_VERSION.replace(/\./g, "\\.")}`,
+        ),
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Latest v4\.0\.23/)).toBeInTheDocument();
     expect(
       screen.getByText(/never installs upstream CC Switch/),

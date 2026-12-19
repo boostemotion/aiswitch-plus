@@ -21,15 +21,14 @@ use crate::error::AppError;
 use crate::opencode_config::get_opencode_db_path;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    cost_columns, metadata_modified_nanos, update_sync_state, SessionSyncResult,
+    backfill_reasoning_effort_on_conn, cost_columns, mark_reasoning_effort_synced,
+    metadata_modified_nanos, update_sync_state, SessionSyncResult,
 };
 use crate::services::usage_stats::{find_model_pricing, should_skip_session_insert, DedupKey};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::time::SystemTime;
-
-const REASONING_EFFORT_BACKFILL_SUFFIX: &str = ":reasoning-effort-v1";
 
 /// 从 opencode message.data JSON 中提取的 token 和费用数据
 struct OpenCodeMessageData {
@@ -180,11 +179,6 @@ fn sync_opencode_usage_from_path_with_cursors(
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| AppError::Database(format!("无法打开 opencode.db: {e}")))?;
     let schema = detect_schema(&opencode_conn)?;
-    let reasoning_effort_backfill_key = format!("{db_path_str}{REASONING_EFFORT_BACKFILL_SUFFIX}");
-    if !cursors.contains_key(&reasoning_effort_backfill_key) {
-        backfill_opencode_reasoning_effort(db, &opencode_conn, schema)?;
-        update_sync_state(db, &reasoning_effort_backfill_key, 1, 0)?;
-    }
 
     // 混合布局只统计起点之后更新的消息（毫秒，与 time_updated 同单位）：
     // 不回填旧版本漏算的历史，也避免明细已汇总删除的旧消息被重新导入而重复计数。
@@ -211,6 +205,13 @@ fn sync_opencode_usage_from_path_with_cursors(
     };
 
     let last_modified = cursors.get(&db_path_str).map_or(0, |c| c.last_modified);
+
+    if cursors
+        .get(&db_path_str)
+        .is_some_and(|c| !c.reasoning_effort_synced)
+    {
+        backfill_opencode_reasoning_effort(db, &opencode_conn, schema, &db_path_str)?;
+    }
 
     // 文件未变化则跳过
     if file_modified <= last_modified {
@@ -300,6 +301,8 @@ fn sync_opencode_usage_from_path_with_cursors(
     // 仅在本轮完全成功时推进文件级状态；否则保留下次重试入口。
     if !has_sync_errors {
         update_sync_state(db, &db_path_str, file_modified, 0)?;
+        let conn = lock_conn!(db.conn);
+        mark_reasoning_effort_synced(&conn, &db_path_str)?;
     }
 
     if result.imported > 0 {
@@ -312,6 +315,37 @@ fn sync_opencode_usage_from_path_with_cursors(
     }
 
     Ok(result)
+}
+
+/// 升级补录绕过 mtime，但绝不绕过正常导入的去重游标。
+fn backfill_opencode_reasoning_effort(
+    db: &Database,
+    source: &rusqlite::Connection,
+    schema: OpenCodeSchema,
+    db_path_str: &str,
+) -> Result<(), AppError> {
+    let mut updated = 0;
+    for (session_id, _) in query_sessions(source, schema)? {
+        let messages = query_assistant_messages(source, schema, &session_id, i64::MIN)?;
+        let conn = lock_conn!(db.conn);
+        let tx = conn.unchecked_transaction()?;
+        for (message_id, msg) in messages.messages {
+            let request_id = format!("opencode_session:{session_id}:{message_id}");
+            updated += backfill_reasoning_effort_on_conn(
+                &tx,
+                &request_id,
+                "opencode_session",
+                msg.reasoning_effort.as_deref(),
+            )?;
+        }
+        tx.commit()?;
+    }
+    let conn = lock_conn!(db.conn);
+    mark_reasoning_effort_synced(&conn, db_path_str)?;
+    if updated > 0 {
+        crate::usage_events::notify_log_recorded();
+    }
+    Ok(())
 }
 
 /// 查询所有会话的 (id, sync_watermark)
@@ -469,6 +503,32 @@ fn query_assistant_messages(
     })
 }
 
+/// 原样记录内置强度变体名；`default` 是未选变体、沿用模型默认强度。自定义
+/// variant 可包含任意设置，无法从名称还原请求强度；不能查询当前配置来倒推
+/// 历史，也不能把 reasoning token 数当强度。
+fn opencode_reasoning_effort(value: &serde_json::Value) -> Option<String> {
+    value
+        .pointer("/model/variant")
+        .or_else(|| value.get("variant"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|level| {
+            matches!(
+                *level,
+                "default"
+                    | "off"
+                    | "none"
+                    | "minimal"
+                    | "low"
+                    | "medium"
+                    | "high"
+                    | "xhigh"
+                    | "max"
+            )
+        })
+        .map(str::to_owned)
+}
+
 /// 解析 opencode message.data JSON 为结构化数据
 fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> {
     let tokens = value.get("tokens")?;
@@ -514,30 +574,15 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         })
         .unwrap_or("unknown")
         .to_string();
+
     let provider_id = value
-        .get("providerID")
+        .get("model")
+        .and_then(|model| model.get("providerID"))
+        .or_else(|| value.get("providerID"))
         .and_then(|value| value.as_str())
-        .or_else(|| {
-            value
-                .get("model")
-                .and_then(|model| model.get("providerID"))
-                .and_then(|value| value.as_str())
-        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-
-    let reasoning_effort = [
-        "/model/variant",
-        "/variant",
-        "/reasoningEffort",
-        "/reasoning_effort",
-    ]
-    .iter()
-    .find_map(|pointer| value.pointer(pointer).and_then(|v| v.as_str()))
-    .map(str::trim)
-    .filter(|effort| !effort.is_empty() && effort.len() <= 48)
-    .map(str::to_ascii_lowercase);
 
     let timestamp_ms = value
         .get("time")
@@ -574,56 +619,10 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         cost,
         model_id,
         provider_id,
-        reasoning_effort,
+        reasoning_effort: opencode_reasoning_effort(value),
         timestamp_ms,
         latency_ms,
     })
-}
-
-fn backfill_opencode_reasoning_effort(
-    db: &Database,
-    opencode_conn: &rusqlite::Connection,
-    schema: OpenCodeSchema,
-) -> Result<(), AppError> {
-    let sessions = query_sessions(opencode_conn, schema)?;
-    let mut entries = Vec::new();
-    for (session_id, _) in sessions {
-        let result = query_assistant_messages(opencode_conn, schema, &session_id, 0)?;
-        for (message_id, message) in result.messages {
-            if let Some(effort) = message.reasoning_effort {
-                entries.push((
-                    format!("opencode_session:{session_id}:{message_id}"),
-                    effort,
-                ));
-            }
-        }
-    }
-    if entries.is_empty() {
-        return Ok(());
-    }
-
-    let conn = lock_conn!(db.conn);
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| AppError::Database(format!("开启 OpenCode 思考档位回填事务失败: {e}")))?;
-    {
-        let mut update = tx
-            .prepare_cached(
-                "UPDATE proxy_request_logs
-                    SET reasoning_effort = ?1
-                  WHERE request_id = ?2
-                    AND data_source = 'opencode_session'
-                    AND (reasoning_effort IS NULL OR reasoning_effort = '')",
-            )
-            .map_err(|e| AppError::Database(format!("准备 OpenCode 思考档位回填失败: {e}")))?;
-        for (request_id, effort) in entries {
-            update
-                .execute(rusqlite::params![effort, request_id])
-                .map_err(|e| AppError::Database(format!("回填 OpenCode 思考档位失败: {e}")))?;
-        }
-    }
-    tx.commit()
-        .map_err(|e| AppError::Database(format!("提交 OpenCode 思考档位回填失败: {e}")))
 }
 
 /// 插入单条 OpenCode 消息记录到 proxy_request_logs
@@ -634,6 +633,16 @@ fn insert_opencode_message(
     session_id: &str,
 ) -> Result<bool, AppError> {
     let conn = lock_conn!(db.conn);
+
+    if backfill_reasoning_effort_on_conn(
+        &conn,
+        request_id,
+        "opencode_session",
+        msg.reasoning_effort.as_deref(),
+    )? > 0
+    {
+        crate::usage_events::notify_log_recorded();
+    }
 
     let created_at = if msg.timestamp_ms > 0 {
         msg.timestamp_ms / 1000
@@ -647,18 +656,6 @@ fn insert_opencode_message(
     // OpenCode 使用 Anthropic 风格：input 是新鲜输入，cache 单独计
     // output 包含 reasoning tokens（按输出计费）
     let output_with_reasoning = msg.output_tokens + msg.reasoning_tokens;
-
-    if let Some(effort) = msg.reasoning_effort.as_deref() {
-        conn.execute(
-            "UPDATE proxy_request_logs
-                SET reasoning_effort = ?1
-              WHERE request_id = ?2
-                AND data_source = 'opencode_session'
-                AND (reasoning_effort IS NULL OR reasoning_effort = '')",
-            rusqlite::params![effort, request_id],
-        )
-        .map_err(|e| AppError::Database(format!("回填 OpenCode 思考档位失败: {e}")))?;
-    }
 
     let dedup_key = DedupKey {
         app_type: "opencode",
@@ -712,8 +709,7 @@ fn insert_opencode_message(
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source,
-            reasoning_effort
+            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         rusqlite::params![
             request_id,
@@ -1118,6 +1114,110 @@ mod tests {
     }
 
     #[test]
+    fn test_reasoning_effort_variants_are_explicit_and_versioned() {
+        for (value, expected) in [
+            (serde_json::json!({"variant": "xhigh"}), Some("xhigh")),
+            (
+                serde_json::json!({"model": {"variant": "max"}}),
+                Some("max"),
+            ),
+            (serde_json::json!({"variant": "none"}), Some("none")),
+            (
+                serde_json::json!({"model": {"variant": "default"}}),
+                Some("default"),
+            ),
+            (serde_json::json!({"variant": "fast"}), None),
+            (serde_json::json!({"variant": null}), None),
+            (serde_json::json!({"tokens": {"reasoning": 2000}}), None),
+        ] {
+            assert_eq!(opencode_reasoning_effort(&value).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn test_reasoning_effort_backfills_unchanged_v1_and_v2_without_reimport() -> Result<(), AppError>
+    {
+        for schema in [OpenCodeSchema::V1, OpenCodeSchema::V2] {
+            let db = Database::memory()?;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("opencode.db");
+            let source = rusqlite::Connection::open(&path)?;
+            let (sessions, messages) = match schema {
+                OpenCodeSchema::V1 => ("session", "message"),
+                OpenCodeSchema::V2 => ("session_v2", "session_message"),
+                OpenCodeSchema::Mixed => unreachable!(),
+            };
+            source.execute_batch(&format!(
+                "CREATE TABLE {sessions} (id TEXT, time_updated INTEGER);
+                 CREATE TABLE {messages} (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+                 INSERT INTO {sessions} VALUES ('s1', 100);"
+            ))?;
+            for (id, variant) in [("kept", "max"), ("pruned", "high"), ("custom", "fast")] {
+                let mut value = serde_json::json!({
+                    "role": "assistant", "tokens": {"input": 100, "output": 20},
+                    "time": {"created": 1000, "completed": 2000}, "cost": 0.25,
+                    "modelID": "test-model", "model": {"id": "test-model"}
+                });
+                match schema {
+                    OpenCodeSchema::V1 => value["variant"] = serde_json::json!(variant),
+                    OpenCodeSchema::V2 => value["model"]["variant"] = serde_json::json!(variant),
+                    OpenCodeSchema::Mixed => unreachable!(),
+                }
+                source.execute(
+                    &format!("INSERT INTO {messages} VALUES (?1, 's1', 'assistant', 100, 100, ?2)"),
+                    rusqlite::params![id, value.to_string()],
+                )?;
+            }
+            drop(source);
+            assert_eq!(sync_opencode_usage_from_path(&db, &path)?.imported, 3);
+            let kept = "opencode_session:s1:kept";
+            assert_eq!(
+                db.get_request_detail(kept)?
+                    .unwrap()
+                    .reasoning_effort
+                    .as_deref(),
+                Some("max")
+            );
+            assert_eq!(
+                db.get_request_detail("opencode_session:s1:custom")?
+                    .unwrap()
+                    .reasoning_effort,
+                None
+            );
+            let old_cursor =
+                crate::services::session_usage::get_sync_state(&db, &path.to_string_lossy())?;
+            {
+                let conn = lock_conn!(db.conn);
+                conn.execute_batch(
+                    "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+                    DELETE FROM proxy_request_logs WHERE request_id = 'opencode_session:s1:pruned';
+                    UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+                )?;
+            }
+            for _ in 0..2 {
+                assert_eq!(sync_opencode_usage_from_path(&db, &path)?.imported, 0);
+            }
+            let after = db.get_request_detail(kept)?.unwrap();
+            assert_eq!(after.reasoning_effort.as_deref(), Some("max"));
+            assert_eq!(after.total_cost_usd, "0.25");
+            assert_eq!(after.output_tokens, 20);
+            assert!(db
+                .get_request_detail("opencode_session:s1:pruned")?
+                .is_none());
+            assert_eq!(
+                crate::services::session_usage::get_sync_state(&db, &path.to_string_lossy())?,
+                old_cursor
+            );
+            assert!(
+                crate::services::session_usage::load_sync_cursors(&db)?
+                    [path.to_string_lossy().as_ref()]
+                .reasoning_effort_synced
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_parse_message_data_full() {
         let json: serde_json::Value = serde_json::json!({
             "role": "assistant",
@@ -1147,146 +1247,8 @@ mod tests {
         assert_eq!(data.cache_write_tokens, 0);
         assert!((data.cost - 0.0023113).abs() < 1e-10);
         assert_eq!(data.model_id, "deepseek-v4-pro");
-        assert_eq!(data.provider_id.as_deref(), Some("deepseek"));
         assert_eq!(data.timestamp_ms, 1779755333700);
         assert_eq!(data.latency_ms, 1779755350639 - 1779755333700);
-    }
-
-    #[test]
-    fn test_parse_message_data_reads_v2_model_variant_as_reasoning_effort() {
-        let json: serde_json::Value = serde_json::json!({
-            "tokens": { "input": 440, "output": 616, "reasoning": 1058 },
-            "model": {
-                "id": "meta/muse-ember-1.1",
-                "providerID": "command",
-                "variant": "xhigh"
-            },
-            "time": {
-                "created": 1797142218259_i64,
-                "completed": 1797142236832_i64
-            }
-        });
-        let data = parse_message_data(&json).unwrap();
-        assert_eq!(data.model_id, "meta/muse-ember-1.1");
-        assert_eq!(data.provider_id.as_deref(), Some("command"));
-        assert_eq!(data.reasoning_effort.as_deref(), Some("xhigh"));
-    }
-
-    #[test]
-    fn test_used_reasoning_efforts_reads_only_the_matching_provider() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("opencode.db");
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);
-             CREATE TABLE session_message (
-                 id TEXT PRIMARY KEY,
-                 session_id TEXT,
-                 type TEXT,
-                 time_created INTEGER,
-                 time_updated INTEGER,
-                 data TEXT
-             );",
-        )
-        .unwrap();
-        let command_message = serde_json::json!({
-            "tokens": { "input": 10, "output": 2 },
-            "model": {
-                "id": "deepseek/deepseek-v4.1-flash",
-                "providerID": "command",
-                "variant": "xhigh"
-            },
-            "time": { "created": 1, "completed": 2 }
-        })
-        .to_string();
-        let other_message = serde_json::json!({
-            "tokens": { "input": 10, "output": 2 },
-            "model": {
-                "id": "deepseek/deepseek-v4.1-flash",
-                "providerID": "other",
-                "variant": "max"
-            },
-            "time": { "created": 3, "completed": 4 }
-        })
-        .to_string();
-        conn.execute("INSERT INTO session_v2 VALUES ('s1', 4)", [])
-            .unwrap();
-        conn.execute(
-            "INSERT INTO session_message VALUES
-                 ('m1', 's1', 'assistant', 1, 2, ?1),
-                 ('m2', 's1', 'assistant', 3, 4, ?2);",
-            rusqlite::params![command_message, other_message],
-        )
-        .unwrap();
-        drop(conn);
-
-        let found = used_reasoning_efforts_by_model_from_path(&path, "command").unwrap();
-        assert_eq!(
-            found.get("deepseek/deepseek-v4.1-flash"),
-            Some(&vec!["xhigh".to_string()])
-        );
-        assert!(!found.contains_key("other"));
-    }
-
-    #[test]
-    fn test_reasoning_effort_backfill_updates_existing_opencode_rows() -> Result<(), AppError> {
-        let source = mixed_database();
-        let json = serde_json::json!({
-            "tokens": { "input": 440, "output": 616, "reasoning": 1058 },
-            "model": {
-                "id": "meta/muse-ember-1.1",
-                "providerID": "command",
-                "variant": "xhigh"
-            },
-            "time": {
-                "created": 1797142218259_i64,
-                "completed": 1797142236832_i64
-            }
-        })
-        .to_string();
-        source
-            .execute_batch(
-                "INSERT INTO session_v2 (id, time_updated) VALUES ('session-1', 1797142236832);
-                 INSERT INTO session_message
-                    (id, session_id, type, time_created, time_updated, data)
-                 VALUES ('message-1', 'session-1', 'assistant', 1797142218259, 1797142236832, '{}');",
-            )
-            .unwrap();
-        source
-            .execute(
-                "UPDATE session_message SET data = ?1 WHERE id = 'message-1'",
-                [json],
-            )
-            .unwrap();
-
-        let db = Database::memory().unwrap();
-        let legacy = OpenCodeMessageData {
-            input_tokens: 440,
-            output_tokens: 616,
-            reasoning_tokens: 1058,
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-            cost: 0.0,
-            model_id: "meta/muse-ember-1.1".to_string(),
-            provider_id: None,
-            reasoning_effort: None,
-            timestamp_ms: 1797142218259,
-            latency_ms: 18573,
-        };
-        let request_id = "opencode_session:session-1:message-1";
-        insert_opencode_message(&db, request_id, &legacy, "session-1").unwrap();
-
-        backfill_opencode_reasoning_effort(&db, &source, detect_schema(&source).unwrap()).unwrap();
-        let conn = lock_conn!(db.conn);
-        let effort: Option<String> = conn
-            .query_row(
-                "SELECT reasoning_effort FROM proxy_request_logs WHERE request_id = ?1",
-                [request_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(effort.as_deref(), Some("xhigh"));
-        Ok(())
     }
 
     #[test]

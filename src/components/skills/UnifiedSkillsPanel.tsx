@@ -969,7 +969,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const loadOk = !isLoading && !isError;
   const selectionActive = selected.size > 0;
 
-  // 统一页头刷新 / 检查更新按钮（对齐 PluginsPage）
+  // 统一页头刷新 / 检查更新按钮
   const headerRefresh =
     view === "installed" ? (
       <HoverTip

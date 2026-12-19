@@ -2,11 +2,19 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
+import {
+  modelInfoDevQueryOptions,
+  type ModelInfoDevCatalog,
+} from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions, type ModelsDevResponse } from "@/lib/modelsDev";
 import {
   openRouterModelsQueryOptions,
   type OpenRouterModelsResponse,
 } from "@/lib/openRouterModels";
+import {
+  MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  pricingSyncConfigQueryOptions,
+} from "@/lib/modelsDevAutoSync";
 import {
   metadataFromFetchedModel,
   resolveModelMetadata,
@@ -16,6 +24,11 @@ import {
   type ResolvedModelMetadata,
 } from "@/lib/modelMetadata";
 import type { FetchedModel } from "@/lib/api/model-fetch";
+import {
+  normalizeModelCatalogSource,
+  type ModelCatalogSource,
+  type ModelsDevSyncState,
+} from "@/types/usage";
 import { useLatestRef } from "./useLatestRef";
 
 const FILLED_TOAST_ID = "model-metadata-filled";
@@ -24,34 +37,68 @@ const FILLED_TOAST_ID = "model-metadata-filled";
  * 表单从拉取列表里选中模型后，调 `fill(modelId, apply)` 补这一行空着的参数。
  *
  * `apply(metadata)` 把参数补进当时仍是这个模型的那一行并提交，返回是否真的改动
- * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的 models.dev），
- * models.dev 数据晚到时再一次，所以调用方先提交「改模型 ID」，`apply` 读最新的
+ * 了字段。它会被调用最多两次：当场一次（同地址预设 + 已缓存的目录数据），
+ * 远程目录数据晚到时再一次，所以调用方先提交「改模型 ID」，`apply` 读最新的
  * 行、确认模型没被用户改掉、只补空字段。有改动时由这里提示用户核对；同一轮里
  * 补了几个模型（批量添加、两次先后到达）只合并成一条提示。从选择弹窗加入的模型
  * 传 `silent`：弹窗里已经显示过这些参数，不再提示。
  *
- * `prefetch` 为真（已经拉过模型列表）时提前下载 models.dev，和价格导入共用同
- * 一份查询缓存；离线或下载失败时只用预设里的值，不打扰用户。
+ * `prefetch` 为真（已经拉过模型列表）时只预取当前选定的数据源（models.dev 或
+ * modelinfo.dev 二选一），和价格导入共用同一份查询缓存；离线或下载失败时只用
+ * 预设里的值，不打扰用户。
  */
 export function useModelMetadataFill({
   baseUrl,
   presets,
   prefetch,
-  fetchedModels,
+  fetchedModels = [],
 }: {
   baseUrl: string;
   presets: () => readonly PresetModelSource[];
   prefetch: boolean;
-  fetchedModels: readonly FetchedModel[];
+  fetchedModels?: readonly FetchedModel[];
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 只下载不订阅：表单不读这份数据，数据到了也不必重渲染。
+
+  const cachedCatalogSource = useCallback(() => {
+    const state = queryClient.getQueryData<ModelsDevSyncState>(
+      MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+    );
+    return state ? normalizeModelCatalogSource(state.config.source) : undefined;
+  }, [queryClient]);
+
+  const resolveActiveSource = useCallback(async (): Promise<
+    ModelCatalogSource | undefined
+  > => {
+    const cached = cachedCatalogSource();
+    if (cached) return cached;
+    try {
+      await queryClient.fetchQuery(pricingSyncConfigQueryOptions);
+      return cachedCatalogSource();
+    } catch {
+      // 读取配置失败时只使用预设，不能假定用户选了默认目录。
+      return undefined;
+    }
+  }, [cachedCatalogSource, queryClient]);
+
+  // 只下载当前数据源不订阅：表单不读这份数据，数据到了也不必重渲染。
   useEffect(() => {
     if (!prefetch) return;
-    void queryClient.prefetchQuery(modelsDevQueryOptions);
+    let active = true;
     void queryClient.prefetchQuery(openRouterModelsQueryOptions);
-  }, [prefetch, queryClient]);
+    void resolveActiveSource().then((source) => {
+      if (!active || !source || source !== cachedCatalogSource()) return;
+      if (source === "modelinfo.dev") {
+        void queryClient.prefetchQuery(modelInfoDevQueryOptions);
+      } else {
+        void queryClient.prefetchQuery(modelsDevQueryOptions);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [cachedCatalogSource, prefetch, queryClient, resolveActiveSource]);
 
   const baseUrlRef = useLatestRef(baseUrl);
   const presetsRef = useLatestRef(presets);
@@ -78,38 +125,68 @@ export function useModelMetadataFill({
         const fromOpenCodeDefault = batch.sources.has("opencode-default");
         const fromBuiltin = batch.sources.has("builtin");
         const fromModelsDev = batch.sources.has("models-dev");
+        const fromModelInfoDev = batch.sources.has("modelinfo-dev");
         const fromOpenRouter = batch.sources.has("openrouter");
         batch.models.clear();
         batch.sources.clear();
-        const sourceLabels = [
-          ...(fromProvider
-            ? [
-                t("providerForm.modelMetadataSourceProvider", {
-                  defaultValue: "供应商模型列表",
-                }),
-              ]
-            : []),
-          ...(fromPreset
-            ? [
-                t("providerForm.modelMetadataSourcePreset", {
-                  defaultValue: "预设",
-                }),
-              ]
-            : []),
-          ...(fromPi ? ["Pi"] : []),
-          ...(fromOpenCodeHistory ? ["OpenCode 历史"] : []),
-          ...(fromOpenCodeDefault ? ["OpenCode"] : []),
-          ...(fromBuiltin
-            ? [
-                t("providerForm.modelMetadataSourceBuiltin", {
-                  defaultValue: "内置模型目录",
-                }),
-              ]
-            : []),
-          ...(fromModelsDev ? ["models.dev"] : []),
-          ...(fromOpenRouter ? ["OpenRouter"] : []),
-        ];
-        const source = sourceLabels.join(" / ");
+        const hasExtraSource =
+          fromProvider ||
+          fromPi ||
+          fromOpenCodeHistory ||
+          fromOpenCodeDefault ||
+          fromBuiltin ||
+          fromOpenRouter;
+        const hasBothRemoteCatalogs = fromModelInfoDev && fromModelsDev;
+        const remoteSource = fromModelInfoDev
+          ? "modelinfo.dev"
+          : fromModelsDev
+            ? "models.dev"
+            : null;
+        let source: string;
+        if (!hasExtraSource && !hasBothRemoteCatalogs) {
+          source =
+            fromPreset && remoteSource
+              ? t("providerForm.modelMetadataSourceBoth", {
+                  source: remoteSource,
+                  defaultValue: `预设和 ${remoteSource}`,
+                })
+              : fromPreset
+                ? t("providerForm.modelMetadataSourcePreset", {
+                    defaultValue: "预设",
+                  })
+                : (remoteSource ?? "models.dev");
+        } else {
+          const sourceLabels = [
+            ...(fromProvider
+              ? [
+                  t("providerForm.modelMetadataSourceProvider", {
+                    defaultValue: "供应商模型列表",
+                  }),
+                ]
+              : []),
+            ...(fromPreset
+              ? [
+                  t("providerForm.modelMetadataSourcePreset", {
+                    defaultValue: "预设",
+                  }),
+                ]
+              : []),
+            ...(fromPi ? ["Pi"] : []),
+            ...(fromOpenCodeHistory ? ["OpenCode 历史"] : []),
+            ...(fromOpenCodeDefault ? ["OpenCode"] : []),
+            ...(fromBuiltin
+              ? [
+                  t("providerForm.modelMetadataSourceBuiltin", {
+                    defaultValue: "内置模型目录",
+                  }),
+                ]
+              : []),
+            ...(fromModelInfoDev ? ["modelinfo.dev"] : []),
+            ...(fromModelsDev ? ["models.dev"] : []),
+            ...(fromOpenRouter ? ["OpenRouter"] : []),
+          ];
+          source = sourceLabels.join(" / ");
+        }
         toast.info(
           models.length === 1
             ? t("providerForm.modelMetadataFilled", {
@@ -155,15 +232,17 @@ export function useModelMetadataFill({
       const reportedMetadata = options?.reportedMetadata
         ? { ...fetchedMetadata, ...options.reportedMetadata }
         : fetchedMetadata;
-      const resolve = (
-        modelsDev?: ModelsDevResponse,
-        openRouterModels?: OpenRouterModelsResponse,
-      ) =>
+      const resolve = (catalog?: {
+        modelsDev?: ModelsDevResponse;
+        modelInfoDev?: ModelInfoDevCatalog;
+        openRouterModels?: OpenRouterModelsResponse;
+      }) =>
         resolveModelMetadata(modelId, {
           baseUrl: options?.baseUrl || baseUrlRef.current,
           presets: presetsRef.current(),
-          modelsDev,
-          openRouterModels,
+          modelsDev: catalog?.modelsDev,
+          modelInfoDev: catalog?.modelInfoDev,
+          openRouterModels: catalog?.openRouterModels,
           reportedMetadata,
           fallbackMetadata: options?.fallbackMetadata,
           historyMetadata: options?.historyMetadata,
@@ -175,32 +254,32 @@ export function useModelMetadataFill({
         }
       };
 
-      let modelsDev = queryClient.getQueryData(modelsDevQueryOptions.queryKey);
+      const cachedSource = cachedCatalogSource();
+      let modelsDev =
+        cachedSource === "models.dev"
+          ? queryClient.getQueryData(modelsDevQueryOptions.queryKey)
+          : undefined;
+      let modelInfoDev =
+        cachedSource === "modelinfo.dev"
+          ? queryClient.getQueryData(modelInfoDevQueryOptions.queryKey)
+          : undefined;
       let openRouterModels = queryClient.getQueryData(
         openRouterModelsQueryOptions.queryKey,
       );
-      const cachedMetadata = resolve(modelsDev, openRouterModels);
-      run(cachedMetadata);
 
-      const applyCurrent = () => {
-        if (modelsDev === undefined && openRouterModels === undefined) return;
-        run(resolve(modelsDev, openRouterModels));
-      };
+      const applyCurrent = () =>
+        run(
+          resolve({
+            modelsDev,
+            modelInfoDev,
+            openRouterModels,
+          }),
+        );
+      applyCurrent();
 
-      if (modelsDev === undefined) {
-        void queryClient
-          .fetchQuery(modelsDevQueryOptions)
-          .then((data) => {
-            modelsDev = data;
-            applyCurrent();
-          })
-          .catch(() => {
-            // 离线或 models.dev 不可用：继续尝试 OpenRouter 或保留已有值。
-          });
-      }
-
-      // OpenRouter 只提供上下文窗口。已有可信窗口时无需再下载它。
-      if (openRouterModels === undefined && !cachedMetadata?.contextWindow) {
+      const fetchOpenRouterIfNeeded = () => {
+        if (openRouterModels !== undefined) return;
+        if (resolve({ modelsDev, modelInfoDev })?.contextWindow) return;
         void queryClient
           .fetchQuery(openRouterModelsQueryOptions)
           .then((data) => {
@@ -208,10 +287,43 @@ export function useModelMetadataFill({
             applyCurrent();
           })
           .catch(() => {
-            // 离线或 OpenRouter 不可用：保留 models.dev / 预设补过的值。
+            // 离线或 OpenRouter 不可用：保留其他目录与预设补过的值。
           });
+      };
+
+      if (modelsDev || modelInfoDev) {
+        fetchOpenRouterIfNeeded();
+        return;
       }
+
+      void resolveActiveSource()
+        .then(async (source) => {
+          if (!source || source !== cachedCatalogSource()) return;
+          if (source === "modelinfo.dev") {
+            modelInfoDev = await queryClient.fetchQuery(
+              modelInfoDevQueryOptions,
+            );
+          } else {
+            modelsDev = await queryClient.fetchQuery(modelsDevQueryOptions);
+          }
+          // 下载期间用户可能已切到另一家目录。旧数据可以缓存，不能填入表单。
+          if (source === cachedCatalogSource()) {
+            applyCurrent();
+            fetchOpenRouterIfNeeded();
+          }
+        })
+        .catch(() => {
+          fetchOpenRouterIfNeeded();
+        });
     },
-    [baseUrlRef, fetchedModels, notify, presetsRef, queryClient],
+    [
+      baseUrlRef,
+      cachedCatalogSource,
+      fetchedModels,
+      notify,
+      presetsRef,
+      queryClient,
+      resolveActiveSource,
+    ],
   );
 }

@@ -1,6 +1,6 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-13。当前源码版本严格对齐官方 `4.0.53`，主分支 `main`。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2026-12-19。当前源码基于官方 `4.0.58` 主线，主分支 `main`，Plus 修订版本以 `package.json` 与 `Cargo.toml` 为准。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
 ## 2026-12-12 多核安装包构建
 
@@ -27,7 +27,7 @@ pnpm build:installer:msi
 
 所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布两个通道：
 
-- 正式通道使用版本标签 `v<显示版本>`（例如 `v4.0.53.4`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
+- 正式通道使用版本标签 `v<显示版本>`（例如 `v4.0.58.1`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
 - 兼容通道继续更新 `builds-latest`，但将其标记为预发布兼容镜像，供仍使用旧更新地址的已安装客户端升级迁移。新版更新器读取 `https://github.com/boostemotion/aiswitch-plus/releases/latest/download/latest.json`，再按清单中的版本标签下载正式 Release 资产。
 
 发布脚本会先创建或更新正式 Release 并将其设为 Latest，再更新兼容镜像；安装包、`<文件名>.sha256` 和 `latest.json` 会一起上传。兼容清单里的下载地址必须指向 `builds-latest`，正式清单里的下载地址必须指向当前 `v<显示版本>`；版本或地址不匹配时脚本会在上传前失败。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。

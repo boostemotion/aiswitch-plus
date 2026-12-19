@@ -373,6 +373,9 @@ pub struct RequestLogDetail {
     pub request_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// Codex 加价档位：`fast` / `long_context`，逗号分隔
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pricing_tier: Option<String>,
     pub cost_multiplier: String,
     pub input_tokens: u32,
     pub output_tokens: u32,
@@ -401,77 +404,69 @@ pub struct RequestLogDetail {
     pub pricing_model: Option<String>,
 }
 
-/// 把 28 列的查询结果映射为 `RequestLogDetail`。
+/// 把 29 列的查询结果映射为 `RequestLogDetail`。
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 28 列：
+/// 调用方的 SELECT **必须**按以下顺序返回 29 列：
 /// `request_id, provider_id, provider_name, app_type, model, request_model,
-///  reasoning_effort, cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
+///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
 ///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
 ///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
 ///  first_token_ms, duration_ms, status_code, error_message, created_at,
-///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..)`
+///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..),
+///  reasoning_effort, pricing_tier`
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
-fn infer_reasoning_effort_from_model(model: &str) -> Option<String> {
-    if let Some((_, effort)) = model.rsplit_once("@effort-") {
-        return Some(effort.to_string());
-    }
-    [
-        "-tiered-minimal",
-        "-tiered-low",
-        "-tiered-medium",
-        "-tiered-high",
-        "-tiered-xhigh",
-    ]
-    .into_iter()
-    .find_map(|suffix| {
-        model
-            .ends_with(suffix)
-            .then(|| suffix["-tiered-".len()..].to_string())
-    })
-}
-
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    let model: String = row.get(4)?;
-    let request_model: Option<String> = row.get(5)?;
-    let reasoning_effort = row.get::<_, Option<String>>(6)?.or_else(|| {
-        request_model
-            .as_deref()
-            .and_then(infer_reasoning_effort_from_model)
-            .or_else(|| infer_reasoning_effort_from_model(&model))
-    });
-    Ok(RequestLogDetail {
+    Ok(with_legacy_pricing_tier(RequestLogDetail {
         request_id: row.get(0)?,
         provider_id: row.get(1)?,
         provider_name: row.get(2)?,
         app_type: row.get(3)?,
-        model,
-        request_model,
-        reasoning_effort,
+        model: row.get(4)?,
+        request_model: row.get(5)?,
         cost_multiplier: row
-            .get::<_, Option<String>>(7)?
+            .get::<_, Option<String>>(6)?
             .unwrap_or_else(|| "1".to_string()),
-        input_tokens: row.get::<_, i64>(8)? as u32,
-        output_tokens: row.get::<_, i64>(9)? as u32,
-        cache_read_tokens: row.get::<_, i64>(10)? as u32,
-        cache_creation_tokens: row.get::<_, i64>(11)? as u32,
-        input_cost_usd: row.get(12)?,
-        output_cost_usd: row.get(13)?,
-        cache_read_cost_usd: row.get(14)?,
-        cache_creation_cost_usd: row.get(15)?,
-        total_cost_usd: row.get(16)?,
-        is_streaming: row.get::<_, i64>(17)? != 0,
-        latency_ms: row.get::<_, i64>(18)? as u64,
-        first_token_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
-        duration_ms: row.get::<_, Option<i64>>(20)?.map(|v| v as u64),
-        status_code: row.get::<_, i64>(21)? as u16,
-        error_message: row.get(22)?,
-        created_at: row.get(23)?,
-        data_source: row.get(24)?,
-        pricing_model: row.get(25)?,
-        input_token_semantics: row.get::<_, i64>(26)?,
-        fresh_input_tokens: row.get::<_, i64>(27)? as u32,
-    })
+        input_tokens: row.get::<_, i64>(7)? as u32,
+        output_tokens: row.get::<_, i64>(8)? as u32,
+        cache_read_tokens: row.get::<_, i64>(9)? as u32,
+        cache_creation_tokens: row.get::<_, i64>(10)? as u32,
+        input_cost_usd: row.get(11)?,
+        output_cost_usd: row.get(12)?,
+        cache_read_cost_usd: row.get(13)?,
+        cache_creation_cost_usd: row.get(14)?,
+        total_cost_usd: row.get(15)?,
+        is_streaming: row.get::<_, i64>(16)? != 0,
+        latency_ms: row.get::<_, i64>(17)? as u64,
+        first_token_ms: row.get::<_, Option<i64>>(18)?.map(|v| v as u64),
+        duration_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
+        status_code: row.get::<_, i64>(20)? as u16,
+        error_message: row.get(21)?,
+        created_at: row.get(22)?,
+        data_source: row.get(23)?,
+        pricing_model: row.get(24)?,
+        input_token_semantics: row.get::<_, i64>(25)?,
+        fresh_input_tokens: row.get::<_, i64>(26)? as u32,
+        reasoning_effort: row.get(27)?,
+        pricing_tier: row.get(28)?,
+    }))
+}
+
+/// 档位列出现之前导入的 Codex 会话行没有标签，按同样的条件补出来：会话导入的倍率
+/// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
+/// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
+fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
+        let fast = detail.cost_multiplier.parse::<f64>().ok() == Some(2.0);
+        detail.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
+            &detail.app_type,
+            &detail.model,
+            fast,
+            detail.input_tokens,
+        )
+        .map(str::to_string);
+    }
+    detail
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
@@ -2303,12 +2298,13 @@ impl Database {
         let logs_fresh_input = fresh_input_sql("l");
         let sql = format!(
             "SELECT l.request_id, l.provider_id, {logs_pname} as provider_name, l.app_type, l.model,
-                    l.request_model, l.reasoning_effort, l.cost_multiplier,
+                    l.request_model, l.cost_multiplier,
                     l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens,
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              {where_clause}
@@ -2348,12 +2344,13 @@ impl Database {
         let detail_fresh_input = fresh_input_sql("l");
         let detail_sql = format!(
             "SELECT l.request_id, l.provider_id, {detail_pname} as provider_name, l.app_type, l.model,
-                    l.request_model, l.reasoning_effort, l.cost_multiplier,
+                    l.request_model, l.cost_multiplier,
                     l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens,
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              WHERE l.request_id = ?"
@@ -2395,13 +2392,13 @@ impl Database {
         let fresh_input = fresh_input_sql("");
         let base_sql = format!(
             "SELECT request_id, provider_id, NULL AS provider_name, app_type, model, request_model,
-                        reasoning_effort, cost_multiplier,
+                        cost_multiplier,
                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                         input_cost_usd, output_cost_usd, cache_read_cost_usd,
                         cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
                         first_token_ms, duration_ms, status_code, error_message, created_at,
                         data_source, pricing_model, input_token_semantics,
-                        {fresh_input} AS fresh_input_tokens
+                        {fresh_input} AS fresh_input_tokens, reasoning_effort, pricing_tier
              FROM proxy_request_logs
              WHERE CAST(total_cost_usd AS REAL) <= 0
                AND (input_tokens > 0 OR output_tokens > 0
@@ -2998,6 +2995,15 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         model_id: cleaned,
         allow_prefix_match: true,
     }]);
+    // Some gateways shorten a vendor-named model behind the vendor namespace
+    // (TokenPlus `minimax/m3.1-flash` for `minimax-m3.1-flash`). Cleaning drops the
+    // namespace, so rejoin it as an exact-only fallback.
+    if let Some(joined) = rejoin_vendor_shorthand(model_id) {
+        queue.push_back(PricingCandidate {
+            model_id: joined,
+            allow_prefix_match: false,
+        });
+    }
 
     while let Some(candidate) = queue.pop_front() {
         let allow_prefix_match = candidate.allow_prefix_match;
@@ -3033,6 +3039,15 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         if let Some(stripped) = strip_reasoning_effort_suffix(&candidate) {
             push_derived(&mut queue, stripped);
         }
+        // Fireworks spells version dots as `p` (`accounts/fireworks/models/glm-5p3`,
+        // `deepseek-v4p1-flash`); try the dotted name the pricing table uses. Exact-only,
+        // so a missing dotted row never borrows a longer sibling's price by prefix.
+        if let Some(dotted) = fireworks_version_dots(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: dotted,
+                allow_prefix_match: false,
+            });
+        }
         // AGY's built-in subagents (such as browser) and native generations report
         // Gemini Flash thinking-level endpoints as `gemini-<ver>-flash-tiered`.
         // Keep the raw ID and any exact custom price; otherwise fall back only to an
@@ -3044,11 +3059,12 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
                 allow_prefix_match: false,
             });
         }
-        // AGY records some Hydrogen generations as `gemini-4-hydrogen-tiered[-<effort>]`.
-        // FIFO keeps exact variant prices ahead of this exact-only base estimate.
-        if candidate == "gemini-4-hydrogen-tiered" {
+        // AGY's `flash` / `pro` subagents record `gemini-4-hydrogen-tiered-<effort>` and
+        // `gemini-helium-tiered-<effort>`. FIFO keeps exact variant prices ahead of this
+        // exact-only base estimate.
+        if let Some(base) = known_tiered_base(&candidate) {
             queue.push_back(PricingCandidate {
-                model_id: "gemini-4-hydrogen".to_string(),
+                model_id: base.to_string(),
                 allow_prefix_match: false,
             });
         }
@@ -3265,7 +3281,7 @@ fn strip_statistics_tiered_suffix(model_id: &str) -> Option<&str> {
     let tail = model_id.rsplit_once('/').map_or(model_id, |(_, r)| r);
     let lower_tail = tail.to_ascii_lowercase();
     let normalized_tail = strip_known_model_namespace(&lower_tail).unwrap_or(lower_tail);
-    let is_known_tiered = normalized_tail == "gemini-4-hydrogen-tiered"
+    let is_known_tiered = known_tiered_base(&normalized_tail).is_some()
         || strip_gemini_flash_tiered_suffix(&normalized_tail).is_some();
     is_known_tiered.then_some(stripped)
 }
@@ -3286,6 +3302,15 @@ fn reasoning_tier_merge_targets(model_id: &str) -> Vec<&str> {
     targets
 }
 
+/// Base model of AGY's `-tiered` IDs that carry no `-flash` (exact IDs only).
+fn known_tiered_base(model_id: &str) -> Option<&'static str> {
+    match model_id {
+        "gemini-4-hydrogen-tiered" => Some("gemini-4-hydrogen"),
+        "gemini-helium-tiered" => Some("gemini-helium"),
+        _ => None,
+    }
+}
+
 fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
     let version = model_id
         .strip_prefix("gemini-")?
@@ -3295,6 +3320,45 @@ fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
             .split('.')
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
     .then(|| format!("gemini-{version}-flash"))
+}
+
+/// Vendor namespaces whose gateways drop the vendor name from the model
+/// (`minimax/m3.1-flash`), while the pricing rows keep it (`minimax-m3.1-flash`).
+const VENDOR_SHORTHAND_NAMESPACES: &[&str] = &["minimax"];
+
+fn rejoin_vendor_shorthand(model_id: &str) -> Option<String> {
+    let (namespace, rest) = model_id.trim().rsplit_once('/')?;
+    let vendor = namespace.rsplit('/').next()?.trim().to_ascii_lowercase();
+    if !VENDOR_SHORTHAND_NAMESPACES.contains(&vendor.as_str()) {
+        return None;
+    }
+    let rest = rest.trim();
+    if rest.is_empty() || rest.to_ascii_lowercase().starts_with(&vendor) {
+        return None;
+    }
+    Some(clean_model_id_for_pricing(&format!("{vendor}-{rest}")))
+}
+
+/// `glm-5p3` -> `glm-5.3`: replaces each `p` sitting between two digits.
+fn fireworks_version_dots(model_id: &str) -> Option<String> {
+    let bytes = model_id.as_bytes();
+    let mut changed = false;
+    let dotted: String = model_id
+        .char_indices()
+        .map(|(i, ch)| {
+            let is_version_dot = ch == 'p'
+                && i > 0
+                && bytes[i - 1].is_ascii_digit()
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+            if is_version_dot {
+                changed = true;
+                '.'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    changed.then_some(dotted)
 }
 
 fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
@@ -3310,8 +3374,9 @@ fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
 fn should_try_pricing_prefix_match(model_id: &str) -> bool {
     if matches!(
         model_id,
-        "gemini-4-hydrogen-tiered" | "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
-    ) || strip_gemini_flash_tiered_suffix(model_id).is_some()
+        "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
+    ) || known_tiered_base(model_id).is_some()
+        || strip_gemini_flash_tiered_suffix(model_id).is_some()
     {
         return false;
     }
