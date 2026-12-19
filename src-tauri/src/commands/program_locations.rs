@@ -105,7 +105,7 @@ pub(crate) fn remove_managed_program(tool: &str, expected: &str) -> Result<(), S
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err("托管程序目录类型已变化，拒绝删除".into());
         }
-        let package = super::tool_spec(tool)
+        super::tool_spec(tool)
             .npm_package
             .ok_or_else(|| format!("{tool} 没有关联的 npm 包"))?;
         let manifest: serde_json::Value = serde_json::from_slice(
@@ -113,7 +113,7 @@ pub(crate) fn remove_managed_program(tool: &str, expected: &str) -> Result<(), S
                 .map_err(|e| format!("无法验证托管程序包: {e}"))?,
         )
         .map_err(|e| format!("无法解析托管程序包信息: {e}"))?;
-        if !manifest_package_matches(&manifest, package) {
+        if !manifest_package_matches(tool, &manifest) {
             return Err("托管程序目录中的 npm 包名不匹配，拒绝删除".into());
         }
         fs::remove_dir_all(&target).map_err(|e| format!("无法删除托管程序目录: {e}"))?;
@@ -128,8 +128,14 @@ pub(crate) fn remove_managed_program(tool: &str, expected: &str) -> Result<(), S
     }
 }
 
-fn manifest_package_matches(manifest: &serde_json::Value, expected: &str) -> bool {
-    manifest.get("name").and_then(|value| value.as_str()) == Some(expected)
+fn manifest_package_matches(tool: &str, manifest: &serde_json::Value) -> bool {
+    let Some(name) = manifest.get("name").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    if tool == "opencode" {
+        return matches!(name, "@opencode/cli" | "opencode-ai");
+    }
+    super::tool_spec(tool).npm_package == Some(name)
 }
 
 pub(crate) fn program_dir_for_display(tool: &str) -> Option<String> {
@@ -251,11 +257,30 @@ pub(crate) fn selected_target(_base: &str, _tool: &str) -> Result<PathBuf, Strin
 }
 
 #[cfg(target_os = "windows")]
+fn npm_package_path_in_root(tool: &str, root: &Path) -> Option<PathBuf> {
+    if tool == "opencode" {
+        let v2 = root.join("@opencode/cli");
+        if v2.join("package.json").is_file() {
+            return Some(v2);
+        }
+        let v1 = root.join("opencode-ai");
+        if v1.join("package.json").is_file() {
+            return Some(v1);
+        }
+        // 新安装默认使用 OpenCode 2；首次安装前包还不存在时也按 V2 校验目标路径。
+        return Some(v2);
+    }
+    Some(root.join(super::tool_spec(tool).npm_package?))
+}
+
+#[cfg(target_os = "windows")]
 fn npm_package_path(tool: &str) -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let package = super::tool_spec(tool).npm_package?;
+    if super::tool_spec(tool).npm_package.is_none() {
+        return None;
+    }
     let output = Command::new("cmd.exe")
         .args(["/D", "/C", "npm root -g"])
         .env("PATH", super::effective_path_string())
@@ -271,7 +296,7 @@ fn npm_package_path(tool: &str) -> Option<PathBuf> {
     if root.is_empty() || !Path::new(&root).is_absolute() {
         return None;
     }
-    Some(PathBuf::from(root).join(package))
+    npm_package_path_in_root(tool, Path::new(&root))
 }
 
 #[cfg(target_os = "windows")]
@@ -534,14 +559,45 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_requires_the_expected_npm_package_name() {
-        let matching = serde_json::json!({ "name": "@scope/tool" });
+    fn manifest_packages_accept_opencode_two_and_legacy_names() {
+        let v2 = serde_json::json!({ "name": "@opencode/cli" });
+        let v1 = serde_json::json!({ "name": "opencode-ai" });
         let wrong = serde_json::json!({ "name": "another-package" });
         let missing = serde_json::json!({});
 
-        assert!(manifest_package_matches(&matching, "@scope/tool"));
-        assert!(!manifest_package_matches(&wrong, "@scope/tool"));
-        assert!(!manifest_package_matches(&missing, "@scope/tool"));
+        assert!(manifest_package_matches("opencode", &v2));
+        assert!(manifest_package_matches("opencode", &v1));
+        assert!(!manifest_package_matches("opencode", &wrong));
+        assert!(!manifest_package_matches("opencode", &missing));
+        assert!(manifest_package_matches(
+            "codex",
+            &serde_json::json!({ "name": "@openai/codex" })
+        ));
+        assert!(!manifest_package_matches("codex", &v2));
+    }
+
+    #[test]
+    fn opencode_package_choice_prefers_v2_then_falls_back_to_v1() {
+        let root = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            npm_package_path_in_root("opencode", root.path()).unwrap(),
+            root.path().join("@opencode/cli")
+        );
+
+        fs::create_dir_all(root.path().join("opencode-ai")).unwrap();
+        fs::write(root.path().join("opencode-ai/package.json"), "{}").unwrap();
+        assert_eq!(
+            npm_package_path_in_root("opencode", root.path()).unwrap(),
+            root.path().join("opencode-ai")
+        );
+
+        fs::create_dir_all(root.path().join("@opencode/cli")).unwrap();
+        fs::write(root.path().join("@opencode/cli/package.json"), "{}").unwrap();
+        assert_eq!(
+            npm_package_path_in_root("opencode", root.path()).unwrap(),
+            root.path().join("@opencode/cli")
+        );
     }
 
     #[test]

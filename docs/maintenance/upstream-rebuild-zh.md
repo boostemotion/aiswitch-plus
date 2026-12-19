@@ -19,6 +19,8 @@ Plus 继续保留产品名 `AIswitch+`、`com.aiswitch.desktop`、本仓库发�
 
 **思考强度已转由官方实现**：此前 `4.0.53` 阶段自建的请求日志思考强度采集、数据库字段与界面展示已全部改用官方 4.0.58 版本，AIswitch+ 不再维护第二套统计逻辑。数据库继续保留 `SCHEMA_VERSION = 32` 与 `v31 → v32` 幂等迁移，因为已安装的 AIswitch+ `4.0.53.x` 用户数据库已经是 v32，这样可同时兼容已有用户和官方 v31 数据库。OpenCode 历史 thinking variant 读取仅用于模型编辑器的图形化档位自动检测，不属于用量统计。
 
+**Windows OpenCode 2 自动更新保留**：上游 4.0.58 将 Windows 上的 OpenCode 2.x 全部判为手动更新；AIswitch+ 仅对可验证的 npm / pnpm / Bun / Yarn / Vite+ 全局包安装开放自动更新，未知或独立安装仍保持手动。程序位置迁移同时识别 `@opencode/cli`（优先）与旧 `opencode-ai`，首次安装自定义目录使用 OpenCode 2 包，AIswitch+ 执行的升级结束后会重新迁移并保持 C 盘 npm 入口到 D 盘目录的 Junction。
+
 ## 2026-12-13 跟进 4.0.53
 
 合并官方 `v4.0.53` 主线提交至 `8f0a0e4d0`，共 35 个上游提交。上游这一轮新增官方账号逐卡管理、按供应商覆盖上游流式模式、未纳管 MCP 发现与选择导入、Grok Build 官方 `config.toml` 编辑、会话章节视图、Claude 套餐名复用、Codex 0.177 供应商 ID/恢复行为兼容、Codex 自管 MCP 保留、Codex Fast 与长上下文计价、Scoop 工具升级和多处代理兼容修复。

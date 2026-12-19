@@ -148,7 +148,7 @@ pub(super) fn custom_program_install_command(tool: &str, target: &str) -> Result
             "codex" => "npm i -g @openai/codex@latest",
             "gemini" => "npm i -g @google/gemini-cli@latest",
             "grok" => "npm i -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok",
-            "opencode" => "npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai",
+            "opencode" => "npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
             "openclaw" => "npm i -g openclaw@latest",
             "pi" => "npm i -g @earendil-works/pi-coding-agent@latest",
             "mcode" => "npm i -g @minimax-ai/code@latest --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
@@ -3063,16 +3063,24 @@ pub(super) fn opencode_update_is_manual(env: &str, installation: Option<(&Path, 
                 .is_none()
         });
     }
-    env == "windows"
-        || (env == "linux"
-            && installation.is_some_and(|(entry, real)| {
-                let is_system_path = |path: &Path| {
-                    let path = path.to_string_lossy();
-                    path.starts_with("/usr/bin/") || path.starts_with("/usr/lib/")
-                };
-                (is_system_path(entry) || is_system_path(real))
-                    && !real.to_string_lossy().contains("/node_modules/")
-            }))
+    if env == "windows" {
+        // Windows OpenCode 2 is auto-updatable only when ownership is proven
+        // by a supported global package manager. Standalone/unknown copies
+        // still require their own installer.
+        return installation.is_none_or(|(entry, real)| {
+            npm_global_package("opencode", entry, real, true).is_none()
+                && alternate_global_manifest("opencode", entry, real).is_none()
+        });
+    }
+    env == "linux"
+        && installation.is_some_and(|(entry, real)| {
+            let is_system_path = |path: &Path| {
+                let path = path.to_string_lossy();
+                path.starts_with("/usr/bin/") || path.starts_with("/usr/lib/")
+            };
+            (is_system_path(entry) || is_system_path(real))
+                && !real.to_string_lossy().contains("/node_modules/")
+        })
 }
 
 fn volta_owned_update_command(tool: &str, manager: &Path, local: Option<&str>) -> Option<String> {
@@ -3938,6 +3946,71 @@ mod tests {
                 Path::new("/home/test/.local/lib/node_modules/@opencode/cli/bin/opencode")
             ))
         ));
+    }
+
+    #[test]
+    fn windows_opencode_two_auto_updates_only_for_verified_package_managers() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path();
+        let package = prefix.join("node_modules/@opencode/cli");
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@opencode/cli","version":"2.5.1"}"#,
+        )
+        .unwrap();
+        let real = package.join("bin/opencode.exe");
+        std::fs::write(&real, b"MZ\x90\x00").unwrap();
+        let real = real.canonicalize().unwrap();
+        let launcher = prefix.join("opencode.cmd");
+        std::fs::write(&launcher, "@echo off\r\n").unwrap();
+
+        assert!(!opencode_update_is_manual(
+            "windows",
+            Some((&launcher, &real))
+        ));
+
+        let standalone = prefix.join("standalone/opencode.exe");
+        std::fs::create_dir_all(standalone.parent().unwrap()).unwrap();
+        std::fs::write(&standalone, b"MZ\x90\x00").unwrap();
+        let standalone = standalone.canonicalize().unwrap();
+        assert!(opencode_update_is_manual(
+            "windows",
+            Some((&standalone, &standalone))
+        ));
+
+        #[cfg(target_os = "windows")]
+        {
+            std::fs::write(prefix.join("npm.cmd"), "").unwrap();
+            let install = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                real,
+                version: Some("2.5.1".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "npm".into(),
+                is_path_default: true,
+            };
+            let UpdateCommand::Anchored(command) = resolve_update_command("opencode", &[install])
+            else {
+                panic!("verified Windows OpenCode 2 npm install should auto-update");
+            };
+            assert!(command.contains("@opencode/cli@latest"), "{command}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn custom_opencode_program_install_uses_the_v2_package() {
+        let command = custom_program_install_command("opencode", r"D:\AI\opencode\program")
+            .expect("OpenCode custom program install command");
+        assert!(command.contains("@opencode/cli@latest"), "{command}");
+        assert!(
+            command.contains("--allow-scripts=@opencode/cli"),
+            "{command}"
+        );
+        assert!(!command.contains("opencode-ai@"), "{command}");
     }
 
     #[cfg(unix)]
