@@ -3156,39 +3156,41 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "opencode" && !isAnyOmoCategory && (!isNativeOpencode || isStructuredNativeOpencode) && (
-            <OpenCodeFormFields
-              providerId={opencodeForm.opencodeProviderKey}
-              allowBuiltinDefaults={
-                canKeepExistingOpencodeOverride || isStructuredNativeOpencode
-              }
-              required={{
-                npm: !canInheritOpencodeDefinition,
-                models: !canInheritOpencodeDefinition,
-              }}
-              errorFor={errorFor}
-              onModelIdIssue={onModelIdIssue}
-              npm={opencodeForm.opencodeNpm}
-              onNpmChange={opencodeForm.handleOpencodeNpmChange}
-              apiKey={opencodeForm.opencodeApiKey}
-              onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
-              category={category}
-              shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
-              websiteUrl={opencodeWebsiteUrl}
-              isPartner={isOpencodePartner}
-              partnerPromotionKey={opencodePartnerPromotionKey}
-              baseUrl={opencodeForm.opencodeBaseUrl}
-              onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
-              headers={opencodeForm.opencodeHeaders}
-              onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
-              models={opencodeForm.opencodeModels}
-              onModelsChange={opencodeForm.handleOpencodeModelsChange}
-              extraOptions={opencodeForm.opencodeExtraOptions}
-              onExtraOptionsChange={
-                opencodeForm.handleOpencodeExtraOptionsChange
-              }
-            />
-          )}
+          {appId === "opencode" &&
+            !isAnyOmoCategory &&
+            (!isNativeOpencode || isStructuredNativeOpencode) && (
+              <OpenCodeFormFields
+                providerId={opencodeForm.opencodeProviderKey}
+                allowBuiltinDefaults={
+                  canKeepExistingOpencodeOverride || isStructuredNativeOpencode
+                }
+                required={{
+                  npm: !canInheritOpencodeDefinition,
+                  models: !canInheritOpencodeDefinition,
+                }}
+                errorFor={errorFor}
+                onModelIdIssue={onModelIdIssue}
+                npm={opencodeForm.opencodeNpm}
+                onNpmChange={opencodeForm.handleOpencodeNpmChange}
+                apiKey={opencodeForm.opencodeApiKey}
+                onApiKeyChange={opencodeForm.handleOpencodeApiKeyChange}
+                category={category}
+                shouldShowApiKeyLink={shouldShowOpencodeApiKeyLink}
+                websiteUrl={opencodeWebsiteUrl}
+                isPartner={isOpencodePartner}
+                partnerPromotionKey={opencodePartnerPromotionKey}
+                baseUrl={opencodeForm.opencodeBaseUrl}
+                onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
+                headers={opencodeForm.opencodeHeaders}
+                onHeadersChange={opencodeForm.handleOpencodeHeadersChange}
+                models={opencodeForm.opencodeModels}
+                onModelsChange={opencodeForm.handleOpencodeModelsChange}
+                extraOptions={opencodeForm.opencodeExtraOptions}
+                onExtraOptionsChange={
+                  opencodeForm.handleOpencodeExtraOptionsChange
+                }
+              />
+            )}
 
           {appId === "opencode" &&
             (category === "omo" || category === "omo-slim") && (

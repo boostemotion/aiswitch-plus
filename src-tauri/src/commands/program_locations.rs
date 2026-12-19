@@ -278,9 +278,7 @@ fn npm_package_path(tool: &str) -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    if super::tool_spec(tool).npm_package.is_none() {
-        return None;
-    }
+    super::tool_spec(tool).npm_package?;
     let output = Command::new("cmd.exe")
         .args(["/D", "/C", "npm root -g"])
         .env("PATH", super::effective_path_string())

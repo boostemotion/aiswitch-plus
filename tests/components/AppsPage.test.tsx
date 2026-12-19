@@ -56,27 +56,28 @@ describe("AppsPage layout, grouping and diagnostics", () => {
   );
 
   it("shows managed and Junction-resolved program locations", async () => {
-    mocks.getToolInstallationReports.mockImplementation(async (tools: string[]) =>
-      tools.map((tool) => {
-        return report(tool, {
-          managed_program_dir: tool === "pi" ? "D:\\AI\\PI\\program" : null,
-          resolved_default_path:
-            tool === "grok" ? "D:\\AI\\grok\\bin\\grok.exe" : null,
-          installs: [
-            {
-              path:
-                tool === "pi"
-                  ? "C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd"
-                  : "C:\\Users\\me\\.grok\\bin\\grok.exe",
-              version: "1.0.0",
-              runnable: true,
-              error: null,
-              source: "system",
-              is_path_default: true,
-            },
-          ],
-        });
-      }),
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) => {
+          return report(tool, {
+            managed_program_dir: tool === "pi" ? "D:\\AI\\PI\\program" : null,
+            resolved_default_path:
+              tool === "grok" ? "D:\\AI\\grok\\bin\\grok.exe" : null,
+            installs: [
+              {
+                path:
+                  tool === "pi"
+                    ? "C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd"
+                    : "C:\\Users\\me\\.grok\\bin\\grok.exe",
+                version: "1.0.0",
+                runnable: true,
+                error: null,
+                source: "system",
+                is_path_default: true,
+              },
+            ],
+          });
+        }),
     );
     await renderApps();
     expect(card("Pi").getByTitle("D:\\AI\\PI\\program")).toBeInTheDocument();

@@ -1091,7 +1091,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(enabled.result.status).toBe(0);
     expect(enabled.json.activated).toBe(true);
-    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(true);
+    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(
+      true,
+    );
 
     const disabled = runBridge(
       root,
@@ -1112,12 +1114,10 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(sent.json.projectActivated).toBe(true);
     const finished = await waitForTerminal(root, project, sent.json.jobId);
     expect(finished.job.status).toBe("done");
-    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(true);
-    const status = runBridge(
-      root,
-      ["status", "--project", project],
-      env,
+    expect(JSON.parse(fs.readFileSync(projectState, "utf8")).activated).toBe(
+      true,
     );
+    const status = runBridge(root, ["status", "--project", project], env);
     expect(status.json.projectActivated).toBe(true);
   });
 

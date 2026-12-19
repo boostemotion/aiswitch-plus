@@ -48,8 +48,7 @@ pub(crate) fn is_commandcode_endpoint(raw: &str) -> bool {
     let Ok(url) = Url::parse(raw.trim()) else {
         return false;
     };
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.host_str().is_some_and(|host| is_commandcode_host(host))
+    if !matches!(url.scheme(), "http" | "https") || !url.host_str().is_some_and(is_commandcode_host)
     {
         return false;
     }

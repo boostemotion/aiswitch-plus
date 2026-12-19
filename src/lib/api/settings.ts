@@ -77,13 +77,6 @@ export interface CodexHistoryImportPreview {
   importableSessionCount: number;
 }
 
-export interface AgyDesktopStatus {
-  supported: boolean;
-  installed: boolean;
-  version: string | null;
-  installPath: string | null;
-}
-
 export type InstallMethod =
   | "curl"
   | "homebrew"
