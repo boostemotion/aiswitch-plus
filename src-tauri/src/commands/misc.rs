@@ -3787,6 +3787,8 @@ mod tests {
             resolved_default_path: resolved_default_location_path(&locations),
             managed_program_dir: None,
             installs: locations,
+            #[cfg(target_os = "macos")]
+            desktop_installed: false,
             is_wsl: false,
         };
         let overview_json = serde_json::to_value(overview).unwrap();
