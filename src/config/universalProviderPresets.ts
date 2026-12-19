@@ -1,7 +1,7 @@
 /**
  * 统一供应商（Universal Provider）预设配置
  *
- * 统一供应商是跨应用共享的配置，修改后会自动同步到 Claude、Codex、Gemini 三个应用。
+ * 统一供应商是跨应用共享的配置，修改后会自动同步到已启用的应用。
  * 适用于 NewAPI 等支持多种协议的 API 网关。
  */
 
@@ -57,6 +57,10 @@ const NEWAPI_DEFAULT_MODELS: UniversalProviderModels = {
     model: "gpt-5.6-sol",
     api: "openai-completions",
   },
+  opencode: {
+    model: "gpt-5.6-sol",
+    api: "openai-completions",
+  },
   hermes: {
     model: "gpt-5.6-sol",
     apiMode: "chat_completions",
@@ -75,6 +79,7 @@ export const universalProviderPresets: UniversalProviderPreset[] = [
       codex: true,
       gemini: true,
       pi: false,
+      opencode: false,
       hermes: false,
     },
     defaultModels: NEWAPI_DEFAULT_MODELS,
@@ -92,6 +97,7 @@ export const universalProviderPresets: UniversalProviderPreset[] = [
       codex: true,
       gemini: true,
       pi: false,
+      opencode: false,
       hermes: false,
     },
     defaultModels: NEWAPI_DEFAULT_MODELS,

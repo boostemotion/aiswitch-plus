@@ -13,9 +13,10 @@
 ## Version / 版本 / バージョン
 
 - Fork documentation: AIswitch+
-- Fork notes updated: 2026-11-24
+- Fork notes updated: 2026-12-18
 - General chapters retain upstream documentation; historical examples may refer to older releases.
-- [AIswitch+ feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_ZH.md)
+- [AIswitch+ Windows feature inventory and limitations (中文)](../AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md)
+- [AIswitch+ Linux adaptation scope (规划, 中文)](../AISWITCH_PLUS_FEATURES_LINUX_ZH.md)
 - [Windows build instructions (中文)](../maintenance/windows-build-zh.md)
 - [AIswitch+ releases](https://github.com/boostemotion/aiswitch-plus/releases)
 

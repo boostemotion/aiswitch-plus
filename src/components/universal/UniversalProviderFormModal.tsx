@@ -56,6 +56,7 @@ export function UniversalProviderFormModal({
   const [codexEnabled, setCodexEnabled] = useState(true);
   const [geminiEnabled, setGeminiEnabled] = useState(true);
   const [piEnabled, setPiEnabled] = useState(false);
+  const [opencodeEnabled, setOpencodeEnabled] = useState(false);
   const [hermesEnabled, setHermesEnabled] = useState(false);
 
   // 模型配置
@@ -83,6 +84,7 @@ export function UniversalProviderFormModal({
       setCodexEnabled(Boolean(provided.apps.codex));
       setGeminiEnabled(Boolean(provided.apps.gemini));
       setPiEnabled(Boolean(provided.apps.pi));
+      setOpencodeEnabled(Boolean(provided.apps.opencode));
       setHermesEnabled(Boolean(provided.apps.hermes));
       setModels(provided.models || {});
 
@@ -104,6 +106,7 @@ export function UniversalProviderFormModal({
       setCodexEnabled(defaultPreset.defaultApps.codex);
       setGeminiEnabled(defaultPreset.defaultApps.gemini);
       setPiEnabled(defaultPreset.defaultApps.pi);
+      setOpencodeEnabled(defaultPreset.defaultApps.opencode);
       setHermesEnabled(defaultPreset.defaultApps.hermes);
       setModels(deepClone(defaultPreset.defaultModels));
     }
@@ -119,6 +122,7 @@ export function UniversalProviderFormModal({
         setCodexEnabled(preset.defaultApps.codex);
         setGeminiEnabled(preset.defaultApps.gemini);
         setPiEnabled(preset.defaultApps.pi);
+        setOpencodeEnabled(preset.defaultApps.opencode);
         setHermesEnabled(preset.defaultApps.hermes);
         setModels(deepClone(preset.defaultModels));
       }
@@ -129,7 +133,7 @@ export function UniversalProviderFormModal({
   // 更新模型配置
   const updateModel = useCallback(
     (
-      app: "claude" | "codex" | "gemini" | "pi" | "hermes",
+      app: "claude" | "codex" | "gemini" | "pi" | "opencode" | "hermes",
       field: string,
       value: string,
     ) => {
@@ -214,6 +218,24 @@ requires_openai_auth = true`;
       models: [{ id: model, name: model, input: ["text", "image"] }],
     };
   }, [piEnabled, name, baseUrl, apiKey, models.pi]);
+  // 计算 OpenCode 配置 JSON 预览
+  const opencodeConfigJson = useMemo(() => {
+    if (!opencodeEnabled) return null;
+    const model = models.opencode?.model || "gpt-5.6-sol";
+    const api = models.opencode?.api || "openai-completions";
+    const npm =
+      api === "anthropic-messages"
+        ? "@ai-sdk/anthropic"
+        : api === "openai-responses"
+          ? "@ai-sdk/openai"
+          : "@ai-sdk/openai-compatible";
+    return {
+      npm,
+      name,
+      options: { baseURL: baseUrl, apiKey },
+      models: { [model]: { name: model } },
+    };
+  }, [opencodeEnabled, name, baseUrl, apiKey, models.opencode]);
 
   // 计算 Hermes 配置 JSON 预览
   const hermesConfigJson = useMemo(() => {
@@ -247,6 +269,7 @@ requires_openai_auth = true`;
             codex: codexEnabled,
             gemini: geminiEnabled,
             pi: piEnabled,
+            opencode: opencodeEnabled,
             hermes: hermesEnabled,
           },
           models,
@@ -266,6 +289,7 @@ requires_openai_auth = true`;
         codex: codexEnabled,
         gemini: geminiEnabled,
         pi: piEnabled,
+        opencode: opencodeEnabled,
         hermes: hermesEnabled,
       };
       provider.models = models;
@@ -286,6 +310,7 @@ requires_openai_auth = true`;
     codexEnabled,
     geminiEnabled,
     piEnabled,
+    opencodeEnabled,
     hermesEnabled,
     models,
     selectedPreset,
@@ -312,6 +337,7 @@ requires_openai_auth = true`;
             codex: codexEnabled,
             gemini: geminiEnabled,
             pi: piEnabled,
+            opencode: opencodeEnabled,
             hermes: hermesEnabled,
           },
           models,
@@ -331,6 +357,7 @@ requires_openai_auth = true`;
         codex: codexEnabled,
         gemini: geminiEnabled,
         pi: piEnabled,
+        opencode: opencodeEnabled,
         hermes: hermesEnabled,
       };
       provider.models = models;
@@ -350,6 +377,7 @@ requires_openai_auth = true`;
     codexEnabled,
     geminiEnabled,
     piEnabled,
+    opencodeEnabled,
     hermesEnabled,
     models,
     selectedPreset,
@@ -577,6 +605,16 @@ requires_openai_auth = true`;
             </div>
             <div className="flex items-center justify-between rounded-lg border p-3">
               <div className="flex items-center gap-2">
+                <ProviderIcon icon="opencode" name="OpenCode" size={20} />
+                <span className="font-medium">OpenCode</span>
+              </div>
+              <Switch
+                checked={opencodeEnabled}
+                onCheckedChange={setOpencodeEnabled}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div className="flex items-center gap-2">
                 <ProviderIcon icon="hermes" name="Hermes" size={20} />
                 <span className="font-medium">Hermes Agent</span>
               </div>
@@ -734,6 +772,40 @@ requires_openai_auth = true`;
             </div>
           )}
 
+          {/* OpenCode 模型 */}
+          {opencodeEnabled && (
+            <div className="space-y-3 rounded-lg border p-4">
+              <div className="flex items-center gap-2 font-medium">
+                <ProviderIcon icon="opencode" name="OpenCode" size={16} />
+                OpenCode
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {t("universalProvider.model", { defaultValue: "模型" })}
+                  </Label>
+                  <Input
+                    value={models.opencode?.model || ""}
+                    onChange={(e) =>
+                      updateModel("opencode", "model", e.target.value)
+                    }
+                    placeholder="gpt-5.6-sol"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">API</Label>
+                  <Input
+                    value={models.opencode?.api || ""}
+                    onChange={(e) =>
+                      updateModel("opencode", "api", e.target.value)
+                    }
+                    placeholder="openai-completions"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Hermes 模型 */}
           {hermesEnabled && (
             <div className="space-y-3 rounded-lg border p-4">
@@ -775,6 +847,7 @@ requires_openai_auth = true`;
             codexEnabled ||
             geminiEnabled ||
             piEnabled ||
+            opencodeEnabled ||
             hermesEnabled) && (
             <div className="space-y-4">
               <Label>
@@ -845,6 +918,21 @@ requires_openai_auth = true`;
                   </div>
                   <JsonEditor
                     value={JSON.stringify(piConfigJson, null, 2)}
+                    onChange={() => {}}
+                    height={180}
+                    darkMode={isDarkMode}
+                  />
+                </div>
+              )}
+
+              {opencodeConfigJson && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <ProviderIcon icon="opencode" name="OpenCode" size={16} />
+                    OpenCode
+                  </div>
+                  <JsonEditor
+                    value={JSON.stringify(opencodeConfigJson, null, 2)}
                     onChange={() => {}}
                     height={180}
                     darkMode={isDarkMode}

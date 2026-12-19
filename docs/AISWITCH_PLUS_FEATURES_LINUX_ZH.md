@@ -1,0 +1,40 @@
+# AIswitch+ Linux 适配清单（规划）
+
+当前 AIswitch+ 实际只构建、维护和发布 Windows 版。本文件记录 Linux 版后续移植时的功能保留范围和明确取舍，不代表 Linux 版已经实现或发布。
+
+> 平台总览：[特色清单索引](./AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色功能清单](./AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md)
+
+## 上游 Linux 基础
+
+后续 Linux 版直接继承 CC Switch 官方 Linux 能力，不重复实现基础功能：
+
+- 官方支持 x86_64 和 ARM64，提供 AppImage、deb、rpm；要求 glibc 2.35+ 和 WebKitGTK 4.1，适用于 Ubuntu 22.04+、Debian 12+ 和较新的 Fedora；RHEL / Rocky / Alma 8–9 暂不支持，官方不提供 Flatpak。
+- 供应商配置与预设、官方账号中心、Stack 聚合、MCP、Skills、Prompts、用量、备份、WebDAV/S3 和结构化会话阅读器沿用官方。
+- 官方 Stack 聚合仍为“选哪家发哪家”，不自动故障转移，AIswitch+ 需保持运行。
+- 上游 Linux 版在 Wayland + NVIDIA、较新 WebKitGTK / Mesa 等环境下仍有兼容问题，移植后需要实机验证。
+
+## 计划保留的 AIswitch+ 增强
+
+- **版本与更新**：保留 AIswitch+ 自身版本检查和上游 CC Switch 跟进提醒，并在“设置 → 关于”中分开显示。Linux 发布后，AppImage 可做原地自更新；deb/rpm 只做版本提示并交给系统包管理器或打开 Releases 页面。
+- **模型能力自动匹配**：从供应商接口、预设、Pi、OpenCode、models.dev、本地目录和 OpenRouter 等来源自动补齐上下文窗口、最大输出、推理/识图能力和思考档位，保留手填值与明确关闭状态。请求日志思考强度使用官方 4.0.58 原生能力。
+- **会话历史与废纸篓**：保留 Codex 历史 ZIP 导入导出及可见性修复、文件会话废纸篓和 OpenCode V1/V2 官方命令删除；路径改用 Linux 的 XDG / 默认配置目录，其他原生存储按各自能力处理。
+- **可移植恢复命令**：从会话列表和阅读器复制或直接打开“进入项目目录并恢复会话”的命令；Linux 使用 POSIX shell 语法，不使用 Windows 的 `Set-Location` 和 PowerShell 环境变量写法。
+- **YOLO**：保留 Claude Code / Codex 的单独或一键开关、状态检查、自动备份和最近备份保留，备份位置按 Linux 配置目录调整。
+- **完成通知**：保留 Codex、Claude Code、OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成/错误通知、测试通知、增量扫描和去重；通知方式改用 Linux 桌面通知。
+- **协作代理**：保留项目级激活、为 Codex / Claude Code / OpenCode 安装更新或卸载 Skill、固定 Pi Worker、角色定义库、同一项目单写者硬锁、只读角色并行、异步派发与安全唤醒，以及页面中的模型/思考档位配置和会话联动；路径和唤醒命令改用 Linux / POSIX 形式，不再使用 Windows 隐藏控制台参数。
+- **RTK 与 Billion-context**：保留设置页、版本/路径检测、安装和各 Agent 开关；配置目录、命令参数和后台调用按 Linux 环境适配，行为仍以实际检测结果为准。
+- **统一供应商复用**：保留 Claude、Codex、Gemini、Pi、OpenCode、Hermes 共用 API 地址和 Key、各应用独立保存模型和协议，以及自定义供应商复制到其他应用。
+- **工具日志与检测**：保留工具安装/更新日志，以及 Oh My Pi 等程序的 PATH、用户目录和受管程序目录检测，路径规则改为 Linux 约定（如 `~/.local/bin`、`$XDG_DATA_HOME`）。
+- **品牌与安装形式**：保留 AIswitch+ 名称和图标，使用 Linux 的 `.desktop`、AppImage、deb、rpm 和 Linux 应用标识。
+
+## Linux 不移植的 Windows 专属部分
+
+- **首次安装程序位置选择、程序整体迁移及升级后位置保持**：deb/rpm 由系统包管理器决定安装位置，AppImage 放在哪里由用户决定；把 `/home` 单独挂到其他磁盘即可解决数据位置问题。
+- **CLI 数据目录迁移（含 Hermes Local/Roaming 整体迁移）**：普通用户不需要；高级用户如需外置盘，可使用挂载、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、bind mount 或符号链接。
+- **插件目录 Junction 迁移**：Linux 使用默认配置目录或普通符号链接即可，不提供 Junction 式迁移功能。
+- **Windows 隐藏控制台和 `CREATE_NO_WINDOW`**：Linux 子进程默认不弹控制台，后台调用直接写日志并管理标准输入输出即可。
+- **Windows 安装器与安装身份**：不移植 NSIS/MSI、`com.aiswitch.desktop` 安装身份、Windows 安装版应用内安装并重启流程，以及 PowerShell 专属命令写法。
+
+## 实现前边界
+
+Linux 版尚未构建、测试或发布；正式提供前需要分别验证 AppImage/deb/rpm、X11/Wayland、桌面通知、各 Agent 配置路径、后台进程管理以及从上游同步后的回归测试。

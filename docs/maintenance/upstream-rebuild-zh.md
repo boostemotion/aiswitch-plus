@@ -187,7 +187,7 @@ MSVC 工具实际存在，先前找不到 `cl.exe` 是新终端未加载开发�
 - 应用页默认建议 `D:\AI`，程序目标为 `<根目录>\<工具名>\program`；Oh My Pi 使用官方 Binary 安装器，补充其 Windows 默认原生入口检测。
 - 检测到 Pi、Oh My Pi、OpenCode 或 Antigravity 的部分目录嵌套会导致程序或数据入口失效时，拒绝对应的单独迁移。该检查只覆盖仍保留迁移入口的已识别路径，不是通用整体迁移或进程锁。
 - 本机手动整理 Pi、DeepSeek 的 npm Junction，使其直接指向各自 D 盘程序目录；npm 共享缓存调整到 `D:\DevTools\npm-cache`。这些是本机操作，不能作为产品功能或其他机器状态的证明。
-- 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收。2026-12-11 起 MiniMax Code、Kimi Code、DeepSeek Harness 不再包含应用增强迁移目标。目录功能现状统一维护在[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。
+- 整体安装、整体迁移、失败回滚和升级位置保持仍需按工具适配并验收。2026-12-11 起 MiniMax Code、Kimi Code、DeepSeek Harness 不再包含应用增强迁移目标。目录功能现状统一维护在[Windows 特色清单](../AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md)。
 
 ## 2026-11-01 跟进 4.0.23
 

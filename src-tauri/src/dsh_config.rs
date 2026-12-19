@@ -1307,6 +1307,9 @@ fn native_provider(
     config: &Value,
     credentials_text: &str,
 ) -> Result<(String, Value), AppError> {
+    let mut normalized_config = config.clone();
+    crate::commandcode_compat::apply(&crate::app_config::AppType::Dsh, &mut normalized_config);
+    let config = &normalized_config;
     let mut credentials_next = credentials_text.to_owned();
     let native = {
         validate_provider(id, config)?;
@@ -1811,6 +1814,31 @@ mod tests {
         assert_eq!(model("test-model")["input"], json!(["text", "image"]));
         assert!(model("pdf-only").get("input").is_none());
         assert!(model("pdf-only").get("modalities").is_none());
+    }
+
+    #[test]
+    fn commandcode_route_gets_prompt_cache_key_compat() {
+        let config = json!({
+            "name": "Command Code",
+            "api": "openai-completions",
+            "options": {
+                "baseURL": "https://api.commandcode.ai/provider/v1",
+                "apiKey": "test-value"
+            },
+            "models": {
+                "deepseek/deepseek-v4.1-flash": {
+                    "name": "DeepSeek V4.1 Flash",
+                    "limit": {"context": 1000000, "output": 100000}
+                }
+            }
+        });
+
+        let (_, native) = native_provider("com", &config, "").unwrap();
+        assert_eq!(native["compat"]["promptCacheKeyMode"], json!("enabled"));
+        assert_eq!(
+            native["baseURL"],
+            json!("https://api.commandcode.ai/provider/v1")
+        );
     }
 
     #[test]

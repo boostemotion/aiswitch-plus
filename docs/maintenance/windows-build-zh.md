@@ -187,4 +187,4 @@ cmd /d /c "call D:\DevTools\aiswitch\vs-build-tools\VC\Auxiliary\Build\vcvars64.
 
 应用列表将默认命令实际可执行文件解析 Junction 后显示；因此显示的 D 盘路径可能与仍保留在 C 盘的命令入口不同。升级和卸载仍以原命令入口及后端安装探测结果为准。
 
-升级流程尝试记录和恢复托管程序位置，但各工具官方更新器尚未完成端到端验收；不要假定更新后路径一定保持。MiniMax Code、Kimi Code 目前没有首次安装选址入口。程序选址与数据迁移是两个步骤，不构成整体迁移；详细范围及危险布局防护见[特色清单](../AISWITCH_PLUS_FEATURES_ZH.md)。
+升级流程尝试记录和恢复托管程序位置，但各工具官方更新器尚未完成端到端验收；不要假定更新后路径一定保持。MiniMax Code、Kimi Code 目前没有首次安装选址入口。程序选址与数据迁移是两个步骤，不构成整体迁移；详细范围及危险布局防护见[Windows 特色清单](../AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md)。

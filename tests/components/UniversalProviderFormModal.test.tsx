@@ -41,7 +41,14 @@ const makeProvider = (id: string, apiKey: string): UniversalProvider => ({
   providerType: "newapi",
   baseUrl: "https://api.example.com",
   apiKey,
-  apps: { claude: true, codex: true, gemini: true, pi: false, hermes: false },
+  apps: {
+    claude: true,
+    codex: true,
+    gemini: true,
+    pi: false,
+    opencode: false,
+    hermes: false,
+  },
   models: {},
 });
 
@@ -99,5 +106,33 @@ describe("UniversalProviderFormModal state reset", () => {
       />,
     );
     expect(apiKeyInput()).toHaveAttribute("type", "password");
+  });
+
+  it("shows the OpenCode model field and preview when enabled", () => {
+    const provider: UniversalProvider = {
+      ...makeProvider("p-oc", "sk-oc"),
+      apps: {
+        claude: false,
+        codex: false,
+        gemini: false,
+        pi: false,
+        opencode: true,
+        hermes: false,
+      },
+      models: {
+        opencode: { model: "oc-model", api: "openai-completions" },
+      },
+    };
+    const { container } = render(
+      <UniversalProviderFormModal
+        isOpen
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        editingProvider={provider}
+      />,
+    );
+
+    expect(container.querySelector('input[value="oc-model"]')).not.toBeNull();
+    expect(container.textContent).toContain("@ai-sdk/openai-compatible");
   });
 });

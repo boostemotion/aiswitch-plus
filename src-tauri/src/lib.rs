@@ -17,6 +17,7 @@ mod codex_history_transfer;
 mod codex_home;
 mod codex_rollout_file;
 mod codex_state_db;
+mod commandcode_compat;
 mod commands;
 mod config;
 mod copilot_config;

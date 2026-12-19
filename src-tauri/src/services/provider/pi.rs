@@ -60,18 +60,18 @@ pub(super) fn add(
         )));
     }
 
+    let live_config = live_config_with_commandcode_compat(&provider.settings_config);
     let native_inserted = if add_to_live {
-        crate::pi_config::insert_pi_provider(&provider.id, &provider.settings_config)?
+        crate::pi_config::insert_pi_provider(&provider.id, &live_config)?
     } else {
         false
     };
 
     if let Err(error) = state.db.save_provider(&app_type, &provider) {
         if native_inserted {
-            if let Err(rollback) = crate::pi_config::remove_pi_provider_if_matches(
-                &provider.id,
-                &provider.settings_config,
-            ) {
+            if let Err(rollback) =
+                crate::pi_config::remove_pi_provider_if_matches(&provider.id, &live_config)
+            {
                 return Err(AppError::Config(format!(
                     "failed to save Pi provider: {error}; native rollback failed: {rollback}"
                 )));
@@ -134,15 +134,14 @@ pub(super) fn update(
         return super::pi_family::rename(state, &app_type, &original_id, &provider);
     }
 
+    let live_config = live_config_with_commandcode_compat(&provider.settings_config);
     let previous_native =
-        crate::pi_config::replace_pi_provider_if_present(&original_id, &provider.settings_config)?;
+        crate::pi_config::replace_pi_provider_if_present(&original_id, &live_config)?;
     if let Err(error) = state.db.save_provider(&app_type, &provider) {
         if let Some(previous_native) = previous_native.as_ref() {
-            if let Err(rollback) = crate::pi_config::replace_pi_provider(
-                &original_id,
-                &provider.settings_config,
-                previous_native,
-            ) {
+            if let Err(rollback) =
+                crate::pi_config::replace_pi_provider(&original_id, &live_config, previous_native)
+            {
                 return Err(AppError::Config(format!(
                     "failed to save Pi provider: {error}; native rollback failed: {rollback}"
                 )));
@@ -219,8 +218,15 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
     }
 
     ProviderService::validate_provider_settings(&app_type, &provider)?;
-    crate::pi_config::insert_pi_provider(id, &provider.settings_config)?;
+    let live_config = live_config_with_commandcode_compat(&provider.settings_config);
+    crate::pi_config::insert_pi_provider(id, &live_config)?;
     Ok(SwitchResult::default())
+}
+
+fn live_config_with_commandcode_compat(config: &Value) -> Value {
+    let mut live = config.clone();
+    crate::commandcode_compat::apply(&AppType::Pi, &mut live);
+    live
 }
 
 fn sync_native_locked(
@@ -718,6 +724,24 @@ mod tests {
                 .map(|script| script.code.as_str()),
             Some("return {}")
         );
+    }
+
+    #[test]
+    #[serial]
+    fn commandcode_chat_completions_gets_session_affinity_in_live_config() {
+        let _agent = TestAgentDir::new();
+        let state = state();
+        let mut provider = input("deepseek/deepseek-v4.1-flash");
+        provider.settings_config["baseUrl"] = json!("https://api.commandcode.ai/provider/v1");
+        provider.settings_config["api"] = json!("openai-completions");
+
+        ProviderService::add(&state, AppType::Pi, provider, true)
+            .expect("add CommandCode provider");
+
+        let native = crate::pi_config::read_pi_native_provider("cc-switch-test")
+            .expect("read Pi provider")
+            .expect("Pi provider exists");
+        assert_eq!(native["compat"]["sendSessionAffinityHeaders"], json!(true));
     }
 
     #[test]

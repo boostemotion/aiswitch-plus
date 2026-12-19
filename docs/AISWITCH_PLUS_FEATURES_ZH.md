@@ -1,60 +1,26 @@
 # AIswitch+ v4 特色功能清单
 
-本文件不维护固定版本号；实际版本以 `package.json`、Git 标签、Releases 和安装包为准。以 CC Switch 官方新版界面与功能为底座，只通过独立模块保留必要增强；官方已有能力直接继承，不重复实现第二套界面或服务。
+本文件不维护固定版本号；实际版本以 `package.json`、Git 标签、Releases 和安装包为准。AIswitch+ 以 CC Switch 官方新版界面与功能为底座，只通过独立模块保留必要增强；官方已有能力直接继承，不重复实现第二套界面或服务。
 
-## 版本与更新通道
+## 平台清单
 
-- **AIswitch+ 自身更新**：只读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release 的 `releases/latest/download/latest.json`，每个版本独立发布到 `v<版本>` Release，按“上游三段版本 + Plus 修订位”比较（例如 `4.0.58.2` 高于 `4.0.58.1`）。Windows 安装版支持应用内下载、SHA256 校验和安装并重启，自动下载开关与已下载/下载中状态在“设置 → 关于”显示；便携版和非 Windows 平台打开本产品发布页手动更新。
-- **上游 CC Switch 跟进**：只检查 `farion1231/cc-switch` 最新正式版并与底座 `4.0.58` 比较，提供手动检查、最新版本提示和“打开上游发布页”。它只用于提醒人工决定是否合并底座，不安装上游 CC Switch，也不影响 AIswitch+ 自身更新。
-- 两个通道在“设置 → 关于”中为独立区块，标题、按钮、状态与入口明确区分。
+| 平台 | 当前状态 | 特色清单 |
+| --- | --- | --- |
+| Windows | 当前实际构建、维护和发布 | [Windows 特色功能清单](./AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) |
+| Linux | 规划中，尚未构建或发布；基于上游官方 Linux 支持适配 | [Linux 适配清单](./AISWITCH_PLUS_FEATURES_LINUX_ZH.md) |
 
-## 会话历史与模型能力
+## 通用原则
 
-- **模型能力自动匹配**：从供应商 `/models`、同地址预设、Pi `thinkingLevelMap`、OpenCode 历史 variant、models.dev、本地模型目录和 OpenRouter 公开目录补齐上下文窗口、最大输出、推理/图片能力与思考档位；只补空白或把支持项打开，保留手填值与明确关闭状态。OpenCode 模型详情可直接编辑 V2 `capabilities.reasoning.effort`；Pi 编辑已有模型时，启用推理或已有合法 `thinkingLevelMap` 都会显示可编辑档位。
+- 两个更新通道分开：AIswitch+ 自身更新只读取本仓库 GitHub Release；上游 CC Switch 跟进只提醒人工合并底座，不安装上游软件。
+- 官方已有能力直接继承：供应商配置与预设、官方账号中心、Stack 聚合、MCP、Skills、Prompts、用量（含 4.0.58 请求日志逐请求思考强度）、备份、WebDAV/S3 和结构化会话阅读器。
+- 聚合继续使用官方 Stack：选哪家发哪家，不自动故障转移，AIswitch+ 需保持运行。
+- 独立插件市场不恢复，插件安装、卸载、启停由各 Agent 官方 CLI 负责。
+- 旧版账号文件导入/预览/去重、加密目录、列表管理及手动健康检查不恢复；官方 OAuth 账号中心不能代替独立文件账号管理。
 
-## 协作代理
+## 平台差异
 
-- **项目级激活**：项目初始为未激活（低积极性），仅在用户当前消息显式调用 `aiswitch-collab` 或明确要求协作代理 / 派 Pi 子代理 / 固定 Pi Worker 时启用。首次显式调用或首次成功派发会在 `projects/<key>.project.json` 持久化 `activated: true`；此后同一项目内的普通编码、修复、探索、构建、验证和审查任务由主 Agent 主动派发给固定 Pi Worker，无需再次显式调用。激活只作用于当前项目，不影响其他项目；可通过 `project --project <dir> enable|disable|status` 管理。主 Agent 派发后立即结束回合，不 sleep、不轮询、不等待、不自行实现、不审核 diff、不重复测试。
-- **主代理接入**：侧栏「协作代理」页面为 Codex、Claude Code、OpenCode 安装、更新或单独卸载 `aiswitch-collab` Skill；自动比较磁盘桥接器与 Skill 文件和内嵌内容，过期显示“需更新”并提供更新入口。
-- **固定 Pi Worker 与硬性权限限制**：默认 `coder`，主 Agent 可按任务增加 `builder`（构建/编译）或 `verifier`（测试/验证）；每个 `(project, role)` 拥有独立固定 Pi `sessionId`、state 和日志。协作代理页面维护持久角色定义库（`roles.json`），每个定义仅含安全角色名、一行说明、角色提示词和默认权限（`exclusive` / `read-only`），内置 `coder`、`builder`、`verifier`、`explore`、`reviewer`；用户可增删改并持久化。派发时桥接器解析角色定义，将提示词与权限快照存入 job，并把角色提示词与任务简报合并发送给 Pi，因此派发后编辑角色库不会影响进行中的任务。`coder`、`builder`、`verifier` 默认独占，同一项目同时只允许一个独占工作区 Worker，第二个独占派发直接返回 `PROJECT_BUSY`；只读角色默认可并行，并获得硬编码的 `read,grep,find,ls` 工具集，不具备 `edit/write/bash/powershell`。权限始终由桥接器强制执行，角色定义（含提示词或额外字段）不能绕过独占锁或只读工具限制；未知自定义角色保持原有显式回退（只读，除非 `--write`），同一固定会话也不能重叠派发。
-- **异步派发与唤醒**：`send` 把任务简报存入 job、更新 state 并启动隐藏后台 `run-job` 后立即返回；Pi 后台执行并写入完整 `logs/`，完成或失败后按主 Agent 环境反向唤醒原会话。Codex 使用 `codex queue --thread <id> --message <text> --resume` 安全入队，Claude / OpenCode 使用独立 argv；唤醒只传递短 summary、日志路径和“只汇报 done/failed、不读源码/diff、不审核、不重跑测试”的约束。唤醒失败、超时或未检测到主会话单独记录为失败/不可用，不覆盖任务完成状态。
-- **页面与配置**：可选择并保存 Pi 的 provider/model 与思考档位（下一任务继续原 session-id 但使用新配置）；页面内可查看、添加、编辑和删除角色定义，并明确权限由桥接器强制执行；固定会话按项目分组，显示每个角色的“独占可写/执行”或“只读并行”权限、模型、最近状态、唤醒结果与摘要，并支持跳转 Pi 会话历史。“更换固定会话”只解除该角色的会话绑定，下次派发创建新 Pi 会话，旧 Pi 历史仍保留。Skill 让主 Agent 先查看可用角色定义并写简洁任务简报，不重复角色提示词（由桥接器注入）。Windows 下后台 Node / Pi / 唤醒子进程均隐藏控制台；AIswitch+ 关闭后 Worker 仍可由主 Agent 的 Shell 调用。
-
-## 六项保留功能
-
-| 功能                   | 入口                                                       | 当前范围                                                                                                                                                       |
-| ---------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 程序位置与数据目录迁移 | 应用页首次安装程序位置；设置 → 应用增强 → CLI 数据目录迁移 | Windows 下部分工具可选首次安装程序位置；多种 CLI 支持单独迁移数据目录；Hermes 支持程序、Home、Desktop 状态等整体迁移。**不保证所有工具的一键整体安装或迁移**。 |
-| Codex 历史导入导出     | 设置 → 应用增强；会话页导出所选                            | ZIP 导出、预览、选择性导入、冲突与哈希校验、mtime 保留、普通及压缩 rollout 兼容；附带历史可见性修复与可移植恢复命令。                                          |
-| 会话废纸篓             | 会话页 → 废纸篓                                            | 文件会话先移入产品废纸篓，恢复前再次校验；OpenCode V1/V2 SQLite 会话通过官方命令永久删除并清理关联记录。                                                       |
-| YOLO                   | 设置 → 应用增强                                            | Claude / Codex 独立或一键开启、状态检查、聚焦刷新、修改前备份和最近 10 份保留。                                                                                |
-| 完成通知               | 设置 → 通知监控                                            | 按 Agent 追踪 Codex、Claude Code、OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成/错误通知、测试通知、增量扫描和去重；Pi 系只跟踪主会话。                       |
-| 插件目录迁移           | 设置 → 应用增强                                            | 仅保留 Claude Code / Codex `plugins` 目录 Junction 迁移与改迁；插件安装、卸载、启停由官方 CLI 负责，不提供独立插件市场。                                       |
-
-### 边界摘要
-
-- 迁移与程序安装位置是两个独立操作，不会自动迁移程序、会话、附件和缓存；迁移前退出对应工具。
-- Codex Desktop 索引不由废纸篓完整清理；Antigravity、MiniMax Code、Kimi Code、DeepSeek Harness 等需在原生工具删除的记录不支持产品废纸篓。
-- 所有条目永久删除成功后关闭弹窗；部分失败保留失败项和选择状态以便重试。
-
-## 其他保留增强
-
-- AIswitch+ 品牌、图标和 Windows 安装身份 `com.aiswitch.desktop`。
-- 工具安装/更新日志：保留最近 100 条，支持刷新、打开目录和清空；日志失败不改变操作结果。
-- 统一供应商复用：Claude、Codex、Gemini、Pi、Hermes 可共享 API 地址与 Key，并分别保存模型和协议；自定义供应商可复制到其他应用。
-- Oh My Pi 检测：Windows 下检查 PATH、默认原生目录、配置数据根的 `program` 子目录及受管程序目录。
-- RTK：设置 → RTK 状态仪表盘展示安装版本、命令输出节省统计和各 Agent 接入状态；支持 Claude Code、Codex、OpenCode、Antigravity、Pi、Oh My Pi，Windows 后台调用隐藏控制台，统计为估算值。OpenCode / Antigravity 使用 RTK 官方插件，关闭时重命名入口保留内容、重新开启时恢复；已存在不明文件或配置位置不一致时拒绝覆盖。
-- Billion-context：设置 → Billion-context 通过官方 `bili` CLI 检测版本与路径、Windows 隐藏控制台 npm 全局安装，并按 Agent 调用 `bili plugin install/remove` 管理 Claude Code、Codex、OpenCode、Pi、Oh My Pi、DeepSeek Harness、Kimi Code、Hermes Agent、ZCode 和 WorkBuddy 的原生插件；状态通过 `bili plugin list` 结合各 Agent 配置目录环境变量读取，操作互斥并在变更后校验实际状态。该页面只安装原生插件，不修改模型供应商配置；Codex 与 WorkBuddy 的模型流量路由仍需 bili 代理/启动器，Antigravity 暂不支持。
-- 可移植会话恢复命令、工具日志、YOLO、完成通知等增强均不修改官方核心协议；官方 Stack 聚合、供应商预设、Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity、MiniMax Code、账号中心、MCP、Skills、Prompts、账单用量、同步和结构化会话阅读器继续沿用官方。
-
-## 直接继承官方
-
-新版侧栏、供应商配置与预设、官方账号中心、MCP、Skills、Prompts、用量（含 4.0.58 请求日志逐请求思考强度）、备份、WebDAV/S3 等沿用官方。聚合模式沿用官方 Stack：选哪家发哪家，不自动故障转移，AIswitch+ 需保持运行。详见[聚合指南](./guides/aggregation-mode-guide-zh.md)。
-
-## 明确尚未迁回
-
-1. Windows Antigravity 官方账号能力已由上游 4.0.48 补齐应用内 Google 登录，但真实 Windows 账号、额度与切换仍需实机验收。
-2. 旧版账号文件导入/预览/去重、加密目录、列表管理及手动健康检查不恢复；官方 OAuth 账号中心不能代替独立文件账号管理。
+- Windows 保留目录迁移、Junction、首次安装位置选择、Windows 隐藏控制台和安装版应用内更新等平台能力。
+- Linux 不移植 Windows 位置迁移、Junction 和安装器逻辑，保留跨平台的会话、模型、通知、协作和工具集成能力。
 
 ## 验证与文档入口
 

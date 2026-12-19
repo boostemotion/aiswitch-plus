@@ -859,6 +859,8 @@ pub struct UniversalProviderApps {
     #[serde(default)]
     pub pi: bool,
     #[serde(default)]
+    pub opencode: bool,
+    #[serde(default)]
     pub hermes: bool,
 }
 
@@ -913,6 +915,18 @@ pub struct PiModelConfig {
     pub api: Option<String>,
 }
 
+/// OpenCode 统一供应商模型配置
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UniversalOpenCodeModelConfig {
+    /// 模型名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// OpenCode 使用的上游协议
+    /// （openai-completions / openai-responses / anthropic-messages）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+}
+
 /// Hermes 模型配置
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HermesModelConfig {
@@ -936,6 +950,8 @@ pub struct UniversalProviderModels {
     pub gemini: Option<GeminiModelConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pi: Option<PiModelConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<UniversalOpenCodeModelConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hermes: Option<HermesModelConfig>,
 }
@@ -1175,7 +1191,7 @@ requires_openai_auth = true"#
             .and_then(|config| config.api.clone())
             .unwrap_or_else(|| "openai-completions".to_string());
 
-        let settings_config = serde_json::json!({
+        let mut settings_config = serde_json::json!({
             "name": self.name,
             "baseUrl": self.base_url,
             "apiKey": self.api_key,
@@ -1186,9 +1202,57 @@ requires_openai_auth = true"#
                 "input": ["text", "image"]
             }]
         });
+        crate::commandcode_compat::apply(&crate::app_config::AppType::Pi, &mut settings_config);
 
         Some(Provider {
             id: format!("universal-pi-{}", self.id),
+            name: self.name.clone(),
+            settings_config,
+            website_url: self.website_url.clone(),
+            category: Some("aggregator".to_string()),
+            created_at: self.created_at,
+            sort_index: self.sort_index,
+            notes: self.notes.clone(),
+            meta: self.meta.clone(),
+            icon: self.icon.clone(),
+            icon_color: self.icon_color.clone(),
+            in_failover_queue: false,
+        })
+    }
+
+    /// 生成 OpenCode 供应商配置
+    pub fn to_opencode_provider(&self) -> Option<Provider> {
+        if !self.apps.opencode {
+            return None;
+        }
+
+        let models = self.models.opencode.as_ref();
+        let model = models
+            .and_then(|config| config.model.clone())
+            .unwrap_or_else(|| "gpt-5.6-sol".to_string());
+        let api = models
+            .and_then(|config| config.api.clone())
+            .unwrap_or_else(|| "openai-completions".to_string());
+        let npm = match api.as_str() {
+            "anthropic-messages" => "@ai-sdk/anthropic",
+            "openai-responses" => "@ai-sdk/openai",
+            _ => "@ai-sdk/openai-compatible",
+        };
+
+        let mut opencode_models = serde_json::Map::new();
+        opencode_models.insert(model.clone(), serde_json::json!({ "name": model }));
+        let settings_config = serde_json::json!({
+            "npm": npm,
+            "name": self.name,
+            "options": {
+                "baseURL": self.base_url,
+                "apiKey": self.api_key,
+            },
+            "models": opencode_models,
+        });
+
+        Some(Provider {
+            id: format!("universal-opencode-{}", self.id),
             name: self.name.clone(),
             settings_config,
             website_url: self.website_url.clone(),
@@ -1217,7 +1281,7 @@ requires_openai_auth = true"#
             .and_then(|config| config.api_mode.clone())
             .unwrap_or_else(|| "chat_completions".to_string());
 
-        let settings_config = serde_json::json!({
+        let mut settings_config = serde_json::json!({
             "name": self.name,
             "base_url": self.base_url,
             "api_key": self.api_key,
@@ -1228,6 +1292,7 @@ requires_openai_auth = true"#
                 "supports_vision": true
             }]
         });
+        crate::commandcode_compat::apply(&crate::app_config::AppType::Hermes, &mut settings_config);
 
         Some(Provider {
             id: format!("universal-hermes-{}", self.id),
@@ -1459,7 +1524,7 @@ mod tests {
     use super::{
         ClaudeModelConfig, CodexCopilotApiFormat, CodexModelConfig, GeminiModelConfig,
         HermesModelConfig, LocalProxyRequestOverrides, OpenCodeProviderConfig, PiModelConfig,
-        Provider, ProviderManager, ProviderMeta, UniversalProvider,
+        Provider, ProviderManager, ProviderMeta, UniversalOpenCodeModelConfig, UniversalProvider,
     };
     use serde_json::json;
     use std::collections::HashMap;
@@ -1926,6 +1991,54 @@ mod tests {
             provider
                 .settings_config
                 .pointer("/models/0/id")
+                .and_then(|item| item.as_str()),
+            Some("gpt-6.2-sol")
+        );
+    }
+
+    #[test]
+    fn universal_provider_to_opencode_provider_uses_protocol_and_model() {
+        let mut universal = UniversalProvider::new(
+            "u1".to_string(),
+            "Shared".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "api-key".to_string(),
+        );
+        universal.apps.opencode = true;
+        universal.models.opencode = Some(UniversalOpenCodeModelConfig {
+            model: Some("gpt-6.2-sol".to_string()),
+            api: Some("openai-responses".to_string()),
+        });
+
+        let provider = universal.to_opencode_provider().expect("opencode provider");
+
+        assert_eq!(provider.id, "universal-opencode-u1");
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/npm")
+                .and_then(|item| item.as_str()),
+            Some("@ai-sdk/openai")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/options/baseURL")
+                .and_then(|item| item.as_str()),
+            Some("https://api.example.com/v1")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/options/apiKey")
+                .and_then(|item| item.as_str()),
+            Some("api-key")
+        );
+        assert_eq!(
+            provider
+                .settings_config
+                .pointer("/models/gpt-6.2-sol/name")
                 .and_then(|item| item.as_str()),
             Some("gpt-6.2-sol")
         );

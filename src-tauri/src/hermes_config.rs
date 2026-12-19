@@ -843,6 +843,7 @@ pub fn set_provider(
     // before touching models / YAML — avoids writing non-Hermes fields back.
     let mut normalized = provider_config;
     sanitize_hermes_provider_keys(&mut normalized);
+    crate::commandcode_compat::apply(&crate::app_config::AppType::Hermes, &mut normalized);
 
     // Normalize `models` from UI array to Hermes YAML dict before serializing.
     normalize_provider_models_for_write(&mut normalized);
@@ -1775,6 +1776,27 @@ custom_providers:
             assert_eq!(provider["api_key"], "sk-new");
             assert_eq!(provider["request_timeout_seconds"], 300);
             assert_eq!(provider["key_env"], "ACME_API_KEY");
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn set_provider_adds_commandcode_session_affinity_header() {
+        with_test_home(|| {
+            set_provider(
+                "com",
+                serde_json::json!({
+                    "base_url": "https://api.commandcode.ai/provider/v1",
+                    "api_mode": "chat_completions"
+                }),
+            )
+            .unwrap();
+
+            let provider = get_provider("com").unwrap().unwrap();
+            assert_eq!(
+                provider["session_affinity_header"],
+                serde_json::json!("CommandCode-Session-Id")
+            );
         });
     }
 

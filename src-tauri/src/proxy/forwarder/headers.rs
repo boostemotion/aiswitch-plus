@@ -126,6 +126,62 @@ pub(super) fn is_chatgpt_identity_header(key_str: &str) -> bool {
         || key_str.starts_with("x-responsesapi-")
 }
 
+pub(super) fn is_commandcode_upstream(host: Option<&str>) -> bool {
+    host.is_some_and(crate::commandcode_compat::is_commandcode_host)
+}
+
+/// Session headers CommandCode accepts from native clients. `CommandCode-Session-Id`
+/// itself is checked separately because an explicit client value must win.
+pub(super) fn native_commandcode_session(headers: &http::HeaderMap) -> Option<&str> {
+    [
+        "x-claude-code-session-id",
+        "session-id",
+        "session_id",
+        "x-session-affinity",
+        "x-deepseek-harness-session-id",
+        "agent-session-id",
+        "x-session-id",
+    ]
+    .iter()
+    .find_map(|name| {
+        headers
+            .get(*name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn commandcode_session_header_value(value: &str) -> Option<http::HeaderValue> {
+    let value = value.trim();
+    if value.is_empty()
+        || value.len() > 256
+        || !value.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+    {
+        return None;
+    }
+    http::HeaderValue::from_str(value).ok()
+}
+
+/// Choose the canonical `CommandCode-Session-Id` header for a proxied request.
+/// Never generate a fresh ID here: a per-request value would break prompt-cache
+/// reuse. Use a client header, a client-provided session ID, or a stable
+/// conversation fingerprint instead.
+pub(super) fn commandcode_session_header_for(
+    upstream_host: Option<&str>,
+    headers: &http::HeaderMap,
+    client_session_id: Option<&str>,
+    conversation_fingerprint: Option<&str>,
+) -> Option<http::HeaderValue> {
+    if !is_commandcode_upstream(upstream_host) || headers.contains_key("commandcode-session-id") {
+        return None;
+    }
+    native_commandcode_session(headers)
+        .or(client_session_id)
+        .or(conversation_fingerprint)
+        .and_then(commandcode_session_header_value)
+}
+
 pub(super) fn build_codex_oauth_session_headers(
     session_id: &str,
 ) -> Vec<(http::HeaderName, http::HeaderValue)> {
@@ -410,6 +466,8 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) codex_oauth_session_headers: Vec<(http::HeaderName, http::HeaderValue)>,
     /// A session token resolved for this managed Copilot Auto request.
     pub(super) copilot_auto_session_token: Option<http::HeaderValue>,
+    /// Canonical CommandCode session header derived from the client request.
+    pub(super) commandcode_session_header: Option<http::HeaderValue>,
 }
 
 impl OutboundHeaderPlan<'_> {
@@ -663,6 +721,19 @@ impl OutboundHeaderPlan<'_> {
             );
         }
 
+        // CommandCode's Provider API checks CommandCode-Session-Id first. Copy a
+        // stable client session into that canonical header for every CommandCode
+        // upstream; this also keeps Codex sessions alive when Anthropic conversion
+        // strips Codex's own fingerprint headers.
+        if let Some(value) = self.commandcode_session_header {
+            if !ordered_headers.contains_key("commandcode-session-id") {
+                ordered_headers.insert(
+                    http::HeaderName::from_static("commandcode-session-id"),
+                    value,
+                );
+            }
+        }
+
         // Codex OAuth 反代尽量对齐官方 Codex CLI 的会话路由信号。
         // 只发送客户端提供的 session_id；生成的 UUID 每次不同，反而会破坏前缀缓存。
         for (name, value) in self.codex_oauth_session_headers {
@@ -670,5 +741,140 @@ impl OutboundHeaderPlan<'_> {
         }
 
         ordered_headers
+    }
+}
+
+#[cfg(test)]
+mod commandcode_tests {
+    use super::*;
+
+    #[test]
+    fn native_commandcode_session_prefers_claude_then_codex_then_others() {
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-session-id", "opencode-session".parse().unwrap());
+        assert_eq!(
+            native_commandcode_session(&headers),
+            Some("opencode-session")
+        );
+
+        headers.insert("x-session-affinity", "affinity-session".parse().unwrap());
+        assert_eq!(
+            native_commandcode_session(&headers),
+            Some("affinity-session")
+        );
+
+        headers.insert("session-id", "codex-session".parse().unwrap());
+        assert_eq!(native_commandcode_session(&headers), Some("codex-session"));
+
+        headers.insert(
+            "x-claude-code-session-id",
+            "claude-session".parse().unwrap(),
+        );
+        assert_eq!(native_commandcode_session(&headers), Some("claude-session"));
+    }
+
+    #[test]
+    fn commandcode_session_selection_preserves_explicit_and_stable_fallbacks() {
+        let mut headers = http::HeaderMap::new();
+        assert_eq!(
+            commandcode_session_header_for(
+                Some("api.commandcode.ai"),
+                &headers,
+                Some("metadata-session"),
+                Some("ccsw-fingerprint"),
+            )
+            .unwrap()
+            .to_str()
+            .unwrap(),
+            "metadata-session"
+        );
+        assert_eq!(
+            commandcode_session_header_for(
+                Some("api.commandcode.ai:443"),
+                &headers,
+                None,
+                Some("ccsw-fingerprint"),
+            )
+            .unwrap()
+            .to_str()
+            .unwrap(),
+            "ccsw-fingerprint"
+        );
+
+        headers.insert("session-id", "client-session".parse().unwrap());
+        assert_eq!(
+            commandcode_session_header_for(
+                Some("api.commandcode.ai"),
+                &headers,
+                Some("metadata-session"),
+                Some("ccsw-fingerprint"),
+            )
+            .unwrap()
+            .to_str()
+            .unwrap(),
+            "client-session"
+        );
+
+        headers.insert("commandcode-session-id", "explicit".parse().unwrap());
+        assert!(
+            commandcode_session_header_for(Some("api.commandcode.ai"), &headers, None, None,)
+                .is_none()
+        );
+        assert!(commandcode_session_header_for(
+            Some("api.example.com"),
+            &http::HeaderMap::new(),
+            Some("client-session"),
+            None,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn commandcode_session_header_rejects_invalid_values() {
+        assert!(commandcode_session_header_value(" ").is_none());
+        assert!(commandcode_session_header_value(&"x".repeat(257)).is_none());
+        assert!(commandcode_session_header_value("中文").is_none());
+        assert_eq!(
+            commandcode_session_header_value(" valid-session ")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "valid-session"
+        );
+    }
+
+    #[test]
+    fn build_keeps_commandcode_session_when_codex_fingerprint_is_stripped() {
+        let mut incoming = http::HeaderMap::new();
+        incoming.insert("session-id", "conversation-1".parse().unwrap());
+        let auth_headers: Vec<(http::HeaderName, http::HeaderValue)> = Vec::new();
+        let selected =
+            commandcode_session_header_for(Some("api.commandcode.ai"), &incoming, None, None);
+        let plan = OutboundHeaderPlan {
+            upstream_host: Some("api.commandcode.ai".to_string()),
+            auth_headers: &auth_headers,
+            codex_official_auth_passthrough: false,
+            codex_impersonate_claude_code: false,
+            codex_responses_to_anthropic: true,
+            codex_responses_to_gemini_native: false,
+            codex_unmanaged_upstream: true,
+            force_identity_encoding: false,
+            is_copilot: false,
+            custom_user_agent: None,
+            opencode_fallback_user_agent: None,
+            anthropic_beta_value: None,
+            should_send_anthropic_headers: false,
+            codex_oauth_session_headers: Vec::new(),
+            copilot_auto_session_token: None,
+            commandcode_session_header: selected,
+        };
+        let outbound = plan.build(&incoming);
+        assert_eq!(
+            outbound
+                .get("commandcode-session-id")
+                .and_then(|value| value.to_str().ok()),
+            Some("conversation-1")
+        );
+        assert!(!outbound.contains_key("session-id"));
     }
 }

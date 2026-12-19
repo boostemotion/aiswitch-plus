@@ -960,6 +960,7 @@ export interface UniversalProviderApps {
   codex: boolean;
   gemini: boolean;
   pi: boolean;
+  opencode: boolean;
   hermes: boolean;
 }
 
@@ -988,6 +989,12 @@ export interface PiModelConfig {
   api?: "openai-completions" | "openai-responses" | "anthropic-messages";
 }
 
+// OpenCode 模型配置（统一供应商）
+export interface OpenCodeUniversalModelConfig {
+  model?: string;
+  api?: "openai-completions" | "openai-responses" | "anthropic-messages";
+}
+
 // Hermes 模型配置
 export interface HermesModelConfig {
   model?: string;
@@ -1004,6 +1011,7 @@ export interface UniversalProviderModels {
   codex?: CodexModelConfig;
   gemini?: GeminiModelConfig;
   pi?: PiModelConfig;
+  opencode?: OpenCodeUniversalModelConfig;
   hermes?: HermesModelConfig;
 }
 

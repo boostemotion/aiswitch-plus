@@ -648,7 +648,11 @@ pub fn get_provider(id: &str) -> Result<Option<Value>, AppError> {
 /// 设置供应商配置（原始 JSON）
 ///
 /// 写入到 `models.providers`
-pub fn set_provider(id: &str, provider_config: Value) -> Result<OpenClawWriteOutcome, AppError> {
+pub fn set_provider(
+    id: &str,
+    mut provider_config: Value,
+) -> Result<OpenClawWriteOutcome, AppError> {
+    crate::commandcode_compat::apply(&crate::app_config::AppType::OpenClaw, &mut provider_config);
     let mut full_config = read_openclaw_config()?;
     let root = ensure_object(&mut full_config);
     let models = root.entry("models".to_string()).or_insert_with(|| {
@@ -947,6 +951,37 @@ mod tests {
         assert!(codes.contains(&"legacy_agents_timeout".to_string()));
         assert!(codes.contains(&"stringified_env_vars".to_string()));
         assert!(codes.contains(&"stringified_env_shell_env".to_string()));
+    }
+
+    #[test]
+    #[serial]
+    fn commandcode_provider_gets_session_affinity_on_models() {
+        with_test_paths(
+            "{
+  models: {
+    mode: 'merge',
+    providers: {},
+  },
+}
+",
+            |_| {
+                set_provider(
+                    "com",
+                    json!({
+                        "baseUrl": "https://api.commandcode.ai/provider/v1",
+                        "api": "openai-completions",
+                        "models": [{"id": "m1", "name": "M1"}]
+                    }),
+                )
+                .unwrap();
+
+                let providers = get_providers().unwrap();
+                assert_eq!(
+                    providers["com"]["models"][0]["compat"]["sendSessionAffinityHeaders"],
+                    json!(true)
+                );
+            },
+        );
     }
 
     #[test]

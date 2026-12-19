@@ -5431,6 +5431,7 @@ wire_api = "responses"
             universal.apps.codex = true;
             universal.apps.gemini = true;
             universal.apps.pi = true;
+            universal.apps.opencode = true;
             universal.apps.hermes = true;
             universal.meta = Some(
                 serde_json::from_value(json!({
@@ -5447,6 +5448,7 @@ wire_api = "responses"
                 AppType::Codex,
                 AppType::Gemini,
                 AppType::Pi,
+                AppType::OpenCode,
                 AppType::Hermes,
             ]
             .iter()
@@ -5487,6 +5489,7 @@ wire_api = "responses"
                 "codex": {"model": "codex-new", "reasoningEffort": "low"},
                 "gemini": {"model": "gemini-new"},
                 "pi": {"model": "pi-new", "api": "openai-responses"},
+                "opencode": {"model": "opencode-new", "api": "openai-responses"},
                 "hermes": {"model": "hermes-new", "apiMode": "codex_responses"}
             }))
             .unwrap();
@@ -5500,6 +5503,7 @@ wire_api = "responses"
                     AppType::Codex,
                     AppType::Gemini,
                     AppType::Pi,
+                    AppType::OpenCode,
                     AppType::Hermes,
                 ]
                 .iter()
@@ -5525,6 +5529,7 @@ wire_api = "responses"
                         AppType::Codex => universal.to_codex_provider(),
                         AppType::Gemini => universal.to_gemini_provider(),
                         AppType::Pi => universal.to_pi_provider(),
+                        AppType::OpenCode => universal.to_opencode_provider(),
                         AppType::Hermes => universal.to_hermes_provider(),
                         _ => unreachable!(),
                     }
@@ -9685,6 +9690,33 @@ impl ProviderService {
         } else {
             let pi_id = format!("universal-pi-{id}");
             let _ = state.db.delete_provider(&AppType::Pi, &pi_id);
+        }
+
+        // 同步到 OpenCode
+        if let Some(mut opencode_provider) = provider.to_opencode_provider() {
+            if let Some(existing) = state
+                .db
+                .get_provider_by_id(&opencode_provider.id, &AppType::OpenCode)?
+            {
+                let mut merged = existing.settings_config.clone();
+                Self::merge_json(&mut merged, &opencode_provider.settings_config);
+                opencode_provider.settings_config = merged;
+                opencode_provider.meta = existing.meta;
+                opencode_provider.created_at = existing.created_at;
+                opencode_provider.sort_index = existing.sort_index;
+            }
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &opencode_provider)?;
+            Self::project_universal_child_to_live(
+                state,
+                AppType::OpenCode,
+                &opencode_provider.id,
+                &mut live_failures,
+            );
+        } else {
+            let opencode_id = format!("universal-opencode-{id}");
+            let _ = state.db.delete_provider(&AppType::OpenCode, &opencode_id);
         }
 
         // 同步到 Hermes

@@ -41,6 +41,7 @@ wire_api = "responses"
         codex: true,
         gemini: false,
         pi: false,
+        opencode: false,
         hermes: false,
       },
       models: {
@@ -49,6 +50,10 @@ wire_api = "responses"
           reasoningEffort: "max",
         },
         pi: {
+          model: "gpt-6.2-sol",
+          api: "openai-responses",
+        },
+        opencode: {
           model: "gpt-6.2-sol",
           api: "openai-responses",
         },
@@ -97,5 +102,55 @@ wire_api = "responses"
         }),
       ),
     ).toBeNull();
+  });
+
+  it("extracts a V1 OpenCode provider into all supported app models", () => {
+    const seed = buildUniversalProviderSeed(
+      "opencode",
+      provider({
+        npm: "@ai-sdk/anthropic",
+        options: {
+          baseURL: "https://subsg.example/v1",
+          apiKey: "sk-oc",
+        },
+        models: { "claude-sonnet-4-5": { name: "Claude Sonnet" } },
+      }),
+    );
+
+    expect(seed).toMatchObject({
+      baseUrl: "https://subsg.example/v1",
+      apiKey: "sk-oc",
+      apps: { opencode: true, pi: false },
+      models: {
+        opencode: { model: "claude-sonnet-4-5", api: "anthropic-messages" },
+        pi: { model: "claude-sonnet-4-5", api: "anthropic-messages" },
+        hermes: { model: "claude-sonnet-4-5", apiMode: "anthropic_messages" },
+      },
+    });
+  });
+
+  it("extracts a native V2 OpenCode fragment", () => {
+    const seed = buildUniversalProviderSeed(
+      "opencode",
+      provider({
+        package: "@ai-sdk/openai-compatible",
+        settings: {
+          baseURL: "https://subsg.example/v1",
+          apiKey: "sk-oc-v2",
+        },
+        models: { "deepseek-v4.1-flash": { name: "DeepSeek" } },
+      }),
+    );
+
+    expect(seed).toMatchObject({
+      baseUrl: "https://subsg.example/v1",
+      apiKey: "sk-oc-v2",
+      apps: { opencode: true },
+      models: {
+        opencode: { model: "deepseek-v4.1-flash", api: "openai-completions" },
+        pi: { model: "deepseek-v4.1-flash", api: "openai-completions" },
+        hermes: { model: "deepseek-v4.1-flash", apiMode: "chat_completions" },
+      },
+    });
   });
 });

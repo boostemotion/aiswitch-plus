@@ -1699,6 +1699,15 @@ impl RequestForwarder {
         } else {
             None
         };
+        let commandcode_conversation_fingerprint = if !self.session_client_provided
+            && !headers.contains_key("commandcode-session-id")
+            && native_commandcode_session(headers).is_none()
+            && is_commandcode_upstream(base_url_host.as_deref())
+        {
+            conversation_fingerprint(&mapped_body)
+        } else {
+            None
+        };
 
         // Grok Build exposes a stable client-side model profile in config.toml.
         // Route requests to the provider's real upstream model before applying
@@ -2544,6 +2553,13 @@ impl RequestForwarder {
             .parse::<http::Uri>()
             .ok()
             .and_then(|u| u.authority().map(|a| a.to_string()));
+        let commandcode_session_header = commandcode_session_header_for(
+            upstream_host.as_deref(),
+            headers,
+            self.session_client_provided
+                .then_some(self.session_id.as_str()),
+            commandcode_conversation_fingerprint.as_deref(),
+        );
 
         // OpenCode Go places two hard requirements on clients
         // (<https://opencode.ai/docs/go/>); satisfy both, only for its upstream.
@@ -2620,6 +2636,7 @@ impl RequestForwarder {
                 .map_err(|_| {
                     ProxyError::ConfigError("Invalid Copilot Auto session token".into())
                 })?,
+            commandcode_session_header,
         }
         .build(headers);
 

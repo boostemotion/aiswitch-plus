@@ -16,6 +16,7 @@ const SHAREABLE_APPS = new Set<AppId>([
   "codex",
   "gemini",
   "pi",
+  "opencode",
   "hermes",
 ]);
 
@@ -33,7 +34,66 @@ function firstModel(value: unknown): Record<string, unknown> {
   return Array.isArray(value) ? record(value[0]) : {};
 }
 
-function appKey(settings: Record<string, unknown>, appId: AppId) {
+function opencodeDeclaration(
+  settings: Record<string, unknown>,
+  providerId?: string,
+): Record<string, unknown> {
+  if (!providerId) return settings;
+  for (const key of ["providers", "provider"] as const) {
+    const declaration = record(record(settings[key])[providerId]);
+    if (Object.keys(declaration).length > 0) return declaration;
+  }
+  return settings;
+}
+
+function opencodeCredential(
+  settings: Record<string, unknown>,
+  providerId: string | undefined,
+  key: "baseURL" | "apiKey",
+): string | undefined {
+  const declaration = opencodeDeclaration(settings, providerId);
+  return (
+    text(record(declaration.settings)[key]) ||
+    text(record(declaration.options)[key]) ||
+    text(declaration[key])
+  );
+}
+
+function opencodeModelId(
+  settings: Record<string, unknown>,
+  providerId?: string,
+): string | undefined {
+  const declaration = opencodeDeclaration(settings, providerId);
+  const models = declaration.models;
+  if (Array.isArray(models)) return text(record(firstModel(models)).id);
+  for (const [id, value] of Object.entries(record(models))) {
+    if (!id.trim() || record(value).disabled === true) continue;
+    return id;
+  }
+  return undefined;
+}
+
+function opencodeUniversalApi(
+  settings: Record<string, unknown>,
+  providerId?: string,
+): NonNullable<UniversalProviderModels["opencode"]>["api"] {
+  const declaration = opencodeDeclaration(settings, providerId);
+  const pkg = (
+    text(declaration.package) ||
+    text(declaration.npm) ||
+    ""
+  ).toLowerCase();
+  if (pkg.includes("anthropic")) return "anthropic-messages";
+  if (pkg.includes("openai-compatible")) return "openai-completions";
+  if (pkg.includes("openai")) return "openai-responses";
+  return "openai-completions";
+}
+
+function appKey(
+  settings: Record<string, unknown>,
+  appId: AppId,
+  providerId?: string,
+) {
   const env = record(settings.env);
   const auth = record(settings.auth);
   if (appId === "claude") {
@@ -47,13 +107,19 @@ function appKey(settings: Record<string, unknown>, appId: AppId) {
   }
   if (appId === "gemini") return text(env.GEMINI_API_KEY);
   if (appId === "pi") return text(settings.apiKey);
+  if (appId === "opencode")
+    return opencodeCredential(settings, providerId, "apiKey");
   if (appId === "hermes") {
     return text(settings.api_key) || text(settings.apiKey);
   }
   return undefined;
 }
 
-function appModel(settings: Record<string, unknown>, appId: AppId) {
+function appModel(
+  settings: Record<string, unknown>,
+  appId: AppId,
+  providerId?: string,
+) {
   const env = record(settings.env);
   if (appId === "claude") return text(env.ANTHROPIC_MODEL);
   if (appId === "codex") {
@@ -66,6 +132,7 @@ function appModel(settings: Record<string, unknown>, appId: AppId) {
     return text(env.GEMINI_MODEL) || text(record(settings.model).name);
   }
   if (appId === "pi") return text(firstModel(settings.models).id);
+  if (appId === "opencode") return opencodeModelId(settings, providerId);
   if (appId === "hermes") {
     return text(firstModel(settings.models).id) || text(settings.model);
   }
@@ -75,6 +142,7 @@ function appModel(settings: Record<string, unknown>, appId: AppId) {
 function piApi(
   settings: Record<string, unknown>,
   appId: AppId,
+  providerId?: string,
 ): NonNullable<UniversalProviderModels["pi"]>["api"] {
   if (appId === "pi") {
     const api = text(settings.api);
@@ -85,6 +153,9 @@ function piApi(
     ) {
       return api;
     }
+  }
+  if (appId === "opencode") {
+    return opencodeUniversalApi(settings, providerId);
   }
   if (appId === "codex") {
     const wire = extractCodexWireApi(text(settings.config));
@@ -101,6 +172,7 @@ function piApi(
 function hermesApiMode(
   settings: Record<string, unknown>,
   appId: AppId,
+  providerId?: string,
 ): NonNullable<UniversalProviderModels["hermes"]>["apiMode"] {
   if (appId === "hermes") {
     const apiMode = text(settings.api_mode);
@@ -112,6 +184,12 @@ function hermesApiMode(
     ) {
       return apiMode;
     }
+  }
+  if (appId === "opencode") {
+    const api = opencodeUniversalApi(settings, providerId);
+    if (api === "anthropic-messages") return "anthropic_messages";
+    if (api === "openai-responses") return "codex_responses";
+    return "chat_completions";
   }
   if (appId === "claude") return "anthropic_messages";
   if (appId === "codex") {
@@ -146,11 +224,15 @@ export function buildUniversalProviderSeed(
 ): UniversalProvider | null {
   if (!supportsUniversalProviderSeed(appId)) return null;
   const settings = record(provider.settingsConfig);
-  const baseUrl = text(extractProviderBaseUrl(settings));
-  const apiKey = appKey(settings, appId);
+  const baseUrl =
+    text(extractProviderBaseUrl(settings)) ||
+    (appId === "opencode"
+      ? opencodeCredential(settings, provider.id, "baseURL")
+      : undefined);
+  const apiKey = appKey(settings, appId, provider.id);
   if (!baseUrl || !apiKey) return null;
 
-  const model = appModel(settings, appId);
+  const model = appModel(settings, appId, provider.id);
   const models: UniversalProviderModels = {
     claude: {
       model,
@@ -163,8 +245,9 @@ export function buildUniversalProviderSeed(
       reasoningEffort: codexReasoningEffort(settings),
     },
     gemini: { model },
-    pi: { model, api: piApi(settings, appId) },
-    hermes: { model, apiMode: hermesApiMode(settings, appId) },
+    pi: { model, api: piApi(settings, appId, provider.id) },
+    opencode: { model, api: piApi(settings, appId, provider.id) },
+    hermes: { model, apiMode: hermesApiMode(settings, appId, provider.id) },
   };
 
   return {
@@ -176,6 +259,7 @@ export function buildUniversalProviderSeed(
       codex: appId === "codex",
       gemini: appId === "gemini",
       pi: appId === "pi",
+      opencode: appId === "opencode",
       hermes: appId === "hermes",
     },
     baseUrl,
