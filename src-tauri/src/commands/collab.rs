@@ -15,6 +15,8 @@ const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 const DEFAULT_THINKING: &str = "high";
 const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const ROLE_LIBRARY_VERSION: u64 = 1;
+pub(crate) const BRIDGE_VERSION: &str = "1.3.0";
+pub(crate) const SKILL_VERSION: &str = "1.3.0";
 const MAX_ROLE_DESCRIPTION_CHARS: usize = 200;
 const MAX_ROLE_PROMPT_CHARS: usize = 10000;
 
@@ -25,6 +27,8 @@ pub struct CollabSkillStatus {
     pub label: String,
     pub installed: bool,
     pub outdated: bool,
+    pub skill_version: String,
+    pub installed_skill_version: Option<String>,
     pub path: String,
 }
 
@@ -71,6 +75,8 @@ pub struct CollabWorkerSummary {
 pub struct CollabStatus {
     pub bridge_installed: bool,
     pub bridge_outdated: bool,
+    pub bridge_version: String,
+    pub installed_bridge_version: Option<String>,
     pub bridge_path: String,
     pub state_dir: String,
     pub node_version: Option<String>,
@@ -83,6 +89,47 @@ pub struct CollabStatus {
     pub workers: Vec<CollabWorkerSummary>,
     pub apps: Vec<CollabSkillStatus>,
     pub roles: Vec<CollabRoleDefinition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabQueueEntry {
+    pub id: String,
+    pub role: String,
+    pub status: String,
+    pub priority: i64,
+    pub attempts: u64,
+    pub blocked: bool,
+    pub blocked_reason: String,
+    pub job_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabQueueCounts {
+    pub pending: u64,
+    pub running: u64,
+    pub done: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabQueueStatus {
+    pub project: String,
+    pub mode: String,
+    pub entries: Vec<CollabQueueEntry>,
+    pub counts: CollabQueueCounts,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabProjectModeStatus {
+    pub project: String,
+    pub mode: String,
+    pub activated: bool,
 }
 
 pub(crate) fn collab_root_dir() -> PathBuf {
@@ -677,8 +724,9 @@ fn list_collab_pi_models_inner() -> Result<Vec<CollabPiModel>, String> {
 fn skill_markdown() -> String {
     let bridge = bridge_path().to_string_lossy().replace('\\', "/");
     format!(
-        "---\nname: aiswitch-collab\ndescription: 仅在当前项目尚未激活时由用户显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得在未激活项目上自动触发。项目首次显式派发成功后自动进入长期协作模式，此后同一项目的普通编码任务应主动使用固定 Pi Worker。Before every coding/workspace task, check aiswitch-collab project status; use this skill automatically for ordinary coding tasks only in a project already activated by a previous explicit dispatch. Never activate an unactivated project automatically.\n---\n\n# AIswitch Collaboration Worker\n\nThis skill has two per-project modes: **unactivated** and **project-wide activated**. A project starts unactivated and remains low-activity: use this skill only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. The first successful dispatch in a project activates that project in local collaboration state (`projects/<key>.project.json`). Once activated, the main agent should proactively use the collaboration workflow for ordinary implementation, bug-fix, exploration, build, verification, and review tasks in that same project without requiring the user to invoke the skill again. Activation is project-scoped and persists across conversations and restarts; it is not global and does not activate other projects. The main agent may run `node \"{bridge}\" project --project \"<project>\" enable|disable|status` when the user explicitly asks to turn long-term project collaboration on or off.\n\n## Mandatory per-turn preflight\n\n- Before planning or acting on any request that may inspect or modify workspace files, run tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups, determine the project root and run `node \"{bridge}\" project --project \"<project>\" status`.\n- If `activated` is true, this skill applies even when the user did not repeat the invocation and even when the user only says “next step”, “continue” or “ok”. Load/follow this skill for that turn and dispatch; do not create a self-led acceptance plan.\n- Route acceptance to `verifier`, builds/CI follow-up to `builder`, fixes to `coder`, and inspection/review to `explore`/`reviewer`. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in an activated project.\n- This preflight also applies immediately after a completion wake: if the user asks for follow-up work, run status and dispatch it instead of handling review/verification/fixes yourself.\n\n## When to use\n\n- In an unactivated project, use only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. That dispatch activates the project.\n- After a project is activated, use the collaboration workflow proactively with the fixed Pi Worker for ordinary coding tasks in that project: implementation, fixes, code exploration, builds, verification, and code review. do not wait for a repeated explicit invocation. Choose the appropriate fixed Pi role and dispatch all workspace work, including acceptance, verification, builds, CI follow-up, and commit/push preparation; handle directly only pure conversation that needs no workspace inspection or action.\n- Never activate an unactivated project automatically. Do not carry activation into a different project.\n- Explicitly disabling a project with `project --project \"<project>\" disable` returns it to low-activity behavior.\n- If an exclusive worker already runs, do not dispatch a second exclusive role; read-only roles may run in parallel.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one worker for the immediate phase. Role selection is mandatory: run the roles command, then choose by immediate phase and domain — implementation/fixes to a matching domain role or `coder`, exploration to `explore`, review to `reviewer`, acceptance/tests/verification to `verifier`, and build/compile/package/CI follow-up to `builder`. Do not default every task to coder. If the user asks for a domain specialist (for example iOS, Android, Windows, macOS, security, or release), prefer a library role matching that domain; if none exists, dispatch with `--role <domain-slug> --write` and state the domain constraints in the brief instead of collapsing the work into generic `coder`. For multi-phase work, dispatch only the current phase; after the wake, dispatch the next phase to its role instead of asking one worker to run the whole lifecycle or doing later phases yourself. In the dispatch reply, state the selected role and a one-line reason.\n- Before dispatch, check available role definitions with the bridge roles command (`node \"{bridge}\" roles`) or the role library on the Collaboration page. Each definition stores a one-line description, a role prompt, and its default access mode. The bridge injects the selected role's stored prompt; do not repeat the role prompt in the task brief.\n- Pass `--role <role>` with a safe slug. `coder` (implement/fix), `builder` (build/compile), and `verifier` (tests/verification) are exclusive workspace roles. Only ONE exclusive worker may run in a project at a time; a second exclusive dispatch returns `PROJECT_BUSY`.\n- Every other role is read-only by default. Read-only workers run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. They receive only `read,grep,find,ls`: no `edit`, `write`, `bash`, or `powershell`, so they cannot modify the workspace.\n- A custom role can be made exclusive with `--write`; `--read-only` explicitly requests the read-only toolset. Roles are resolved from the role library by default access; an unknown custom role keeps the backward-compatible fallback (read-only unless `--write`). `coder`/`builder`/`verifier` default to exclusive.\n- Because the bridge enforces the workspace lock, do not dispatch a second `coder`, `builder`, or `verifier` while one is active. You may dispatch `explore`, `reviewer`, or another read-only role at the same time.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role. Reset only removes the fixed-session binding; existing Pi history is not deleted, and the next dispatch creates a new fixed Pi session.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Run the mandatory per-turn status preflight above and understand the user's request.\n2. If activated, dispatch directly using the steps below. On the first explicit invocation in an unactivated project, run `node \"{bridge}\" project --project \"<project>\" enable` once. The bridge's first successful `send` also activates the project automatically, so this explicit step keeps activation even if the first model request fails.\n3. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands. Do not repeat the role definition prompt; the bridge combines the stored role prompt with your task brief.\n4. From the project directory run:\n\n   node \"{bridge}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n5. Remove the brief after dispatch; the bridge already stored its content in the job file.\n6. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n7. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Completion wake\n\n- A worker completion wake is not a new user task, but it is a loop continuation point.\n- First report done/failed, the role, the short worker summary, and the log path.\n- Then check the original request and job scope: if a next phase remains and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase in the same turn to the appropriate role (verifier after implementation, builder after verification for build/CI/package, coder for actionable failure fixes, explore/reviewer for read-only follow-up), then end the turn after reporting the dispatch. Do not wait for the user to say continue or next step.\n- Stop only when the whole task is complete, blocked, or needs a user decision; then give the final report.\n- Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route follow-up work to the appropriate Pi role instead of handling it yourself.\n- The Pi Worker is responsible for completing its phase, running necessary checks, and writing a concise summary.\n",
-        bridge = bridge
+        "---\nname: aiswitch-collab\ndescription: 仅在当前项目尚未激活时由用户显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得在未激活项目上自动触发。项目首次显式派发成功后自动进入长期协作模式，此后同一项目的普通编码任务应主动使用固定 Pi Worker。Before every coding/workspace task, check aiswitch-collab project status; use this skill automatically for ordinary coding tasks only in a project already activated by a previous explicit dispatch. Never activate an unactivated project automatically.\n---\n\n# AIswitch Collaboration Worker\n\nSkill version: {skill_version}\n\nThis skill has two per-project modes: **unactivated** and **project-wide activated**. A project starts unactivated and remains low-activity: use this skill only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. The first successful dispatch in a project activates that project in local collaboration state (`projects/<key>.project.json`). Once activated, the main agent should proactively use the collaboration workflow for ordinary implementation, bug-fix, exploration, build, verification, and review tasks in that same project without requiring the user to invoke the skill again. Activation is project-scoped and persists across conversations and restarts; it is not global and does not activate other projects. The main agent may run `node \"{bridge}\" project --project \"<project>\" enable|disable|status` when the user explicitly asks to turn long-term project collaboration on or off.\n\n## Mandatory per-turn preflight\n\n- Before planning or acting on any request that may inspect or modify workspace files, run tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups, determine the project root and run `node \"{bridge}\" project --project \"<project>\" status`.\n- If `activated` is true, this skill applies even when the user did not repeat the invocation and even when the user only says “next step”, “continue” or “ok”. Load/follow this skill for that turn and dispatch; do not create a self-led acceptance plan.\n- Route acceptance to `verifier`, builds/CI follow-up to `builder`, fixes to `coder`, and inspection/review to `explore`/`reviewer`. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in an activated project.\n- This preflight also applies immediately after a completion wake: if the user asks for follow-up work, run status and dispatch it instead of handling review/verification/fixes yourself.\n\n## When to use\n\n- In an unactivated project, use only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. That dispatch activates the project.\n- After a project is activated, use the collaboration workflow proactively with the fixed Pi Worker for ordinary coding tasks in that project: implementation, fixes, code exploration, builds, verification, and code review. do not wait for a repeated explicit invocation. Choose the appropriate fixed Pi role and dispatch all workspace work, including acceptance, verification, builds, CI follow-up, and commit/push preparation; handle directly only pure conversation that needs no workspace inspection or action.\n- Never activate an unactivated project automatically. Do not carry activation into a different project.\n- Explicitly disabling a project with `project --project \"<project>\" disable` returns it to low-activity behavior.\n- If an exclusive worker already runs, do not dispatch a second exclusive role; read-only roles may run in parallel.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one worker for the immediate phase. Role selection is mandatory: run the roles command, then choose by immediate phase and domain — implementation/fixes to a matching domain role or `coder`, exploration to `explore`, review to `reviewer`, acceptance/tests/verification to `verifier`, and build/compile/package/CI follow-up to `builder`. Do not default every task to coder. If the user asks for a domain specialist (for example iOS, Android, Windows, macOS, security, or release), prefer a library role matching that domain; if none exists, dispatch with `--role <domain-slug> --write` and state the domain constraints in the brief instead of collapsing the work into generic `coder`. For multi-phase work, dispatch only the current phase; after the wake, dispatch the next phase to its role instead of asking one worker to run the whole lifecycle or doing later phases yourself. In the dispatch reply, state the selected role and a one-line reason.\n- Before dispatch, check available role definitions with the bridge roles command (`node \"{bridge}\" roles`) or the role library on the Collaboration page. Each definition stores a one-line description, a role prompt, and its default access mode. The bridge injects the selected role's stored prompt; do not repeat the role prompt in the task brief.\n- Pass `--role <role>` with a safe slug. `coder` (implement/fix), `builder` (build/compile), and `verifier` (tests/verification) are exclusive workspace roles. Only ONE exclusive worker may run in a project at a time; a second exclusive dispatch returns `PROJECT_BUSY`.\n- Every other role is read-only by default. Read-only workers run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. They receive only `read,grep,find,ls`: no `edit`, `write`, `bash`, or `powershell`, so they cannot modify the workspace.\n- A custom role can be made exclusive with `--write`; `--read-only` explicitly requests the read-only toolset. Roles are resolved from the role library by default access; an unknown custom role keeps the backward-compatible fallback (read-only unless `--write`). `coder`/`builder`/`verifier` default to exclusive.\n- Because the bridge enforces the workspace lock, do not dispatch a second `coder`, `builder`, or `verifier` while one is active. You may dispatch `explore`, `reviewer`, or another read-only role at the same time.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role. Reset only removes the fixed-session binding; existing Pi history is not deleted, and the next dispatch creates a new fixed Pi session.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Run the mandatory per-turn status preflight above and understand the user's request.\n2. If activated, dispatch directly using the steps below. On the first explicit invocation in an unactivated project, run `node \"{bridge}\" project --project \"<project>\" enable` once. The bridge's first successful `send` also activates the project automatically, so this explicit step keeps activation even if the first model request fails.\n3. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands. Do not repeat the role definition prompt; the bridge combines the stored role prompt with your task brief.\n4. From the project directory run:\n\n   node \"{bridge}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n5. Remove the brief after dispatch; the bridge already stored its content in the job file.\n6. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n7. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Queue mode (project mode: queue)\n\n- Inspect or set the per-project mode with `node \"{bridge}\" project --project \"<project>\" status` and `node \"{bridge}\" project --project \"<project>\" --mode queue` (also `single` / `multi`; a missing mode defaults to `multi` and existing `send` behavior is unchanged).\n- In queue mode the main agent only triages: clarify the brief, choose the role by phase/domain, then enqueue with `node \"{bridge}\" enqueue --project \"<project>\" --role <role> [--write|--read-only] --task-file \"<project>/.aiswitch-collab-task.md\"`, remove the brief (the bridge snapshots its content in the queue entry), report the queued task id (and whether it dispatched immediately), then end the turn. Do not poll, wait, implement, review, or rerun tests.\n- Duplicate pending briefs (same role, identical content) return the existing queued task id instead of enqueueing twice.\n- The bridge auto-dispatches queued tasks only on enqueue and on job completion (no polling, no daemon): one exclusive task at a time per project; read-only tasks may run in parallel (bridge config `queueMaxReadOnlyParallel`, default 3). Among executable pending tasks the highest `--priority` wins (default 0); ties keep enqueue order. Completion events go to the mailbox instead of waking the main agent per task.\n- Dependencies: enqueue with `--depends-on <task-id>` (repeatable or comma-separated). A task whose dependencies are not all done is not dispatched; a task whose dependency failed or was cancelled stays pending and is marked `blocked` in queue output and batch wake summaries (never auto-cancelled, never dispatched). Enqueueing with a dependency id that does not exist is an error.\n- Retry once: if a queued job fails abnormally (non-zero exit or signal termination), the bridge automatically re-dispatches the same queue entry once (`attempts` increments; a second abnormal failure is terminal). A worker that returns normally (exit 0) is never retried, even if its summary reports failure. Config `queueRunningTimeoutMs` (default 0 = disabled) lets reconciliation mark overdue running jobs failed and apply the same one-retry rule.\n- `node \"{bridge}\" queue list --project \"<project>\"` reconciles queued tasks with job state and shows pending/running/done/failed/cancelled entries. `queue cancel --id <task-id>` cancels a pending task; cancelling a running task only sets `cancelRequested` (no process is killed). A failed or cancelled task can be manually reset and re-dispatched with `queue retry --id <task-id>` (attempts reset to 0).\n- The main agent is woken once, merged, only when the queue drains (no pending and no running) for a batch summary, when a failed task has nothing dispatchable, or when a cancel-requested running task finishes. The batch wake lists each task id, role, status, short summary reference, and log path.\n\n## Completion wake\n\n- A worker completion wake is not a new user task, but it is a loop continuation point.\n- First report done/failed, the role, the short worker summary, and the log path.\n- Then check the original request and job scope: if a next phase remains and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase in the same turn to the appropriate role (verifier after implementation, builder after verification for build/CI/package, coder for actionable failure fixes, explore/reviewer for read-only follow-up), then end the turn after reporting the dispatch. Do not wait for the user to say continue or next step.\n- Stop only when the whole task is complete, blocked, or needs a user decision; then give the final report.\n- Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route follow-up work to the appropriate Pi role instead of handling it yourself.\n- The Pi Worker is responsible for completing its phase, running necessary checks, and writing a concise summary.\n",
+        bridge = bridge,
+        skill_version = SKILL_VERSION
     )
 }
 
@@ -791,6 +839,37 @@ fn workers() -> Vec<CollabWorkerSummary> {
     found
 }
 
+fn parse_version_token(text: &str) -> Option<String> {
+    text.split_whitespace().find_map(|token| {
+        let trimmed = token.trim_matches(|ch| matches!(ch, '"' | '\'' | ',' | ';' | '(' | ')'));
+        let mut parts = trimmed.split('.');
+        let valid = (0..3).all(|_| {
+            parts
+                .next()
+                .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        }) && parts.next().is_none();
+        valid.then(|| trimmed.to_string())
+    })
+}
+
+pub(crate) fn parse_bridge_version(content: &str) -> Option<String> {
+    for line in content.lines() {
+        if let Some(index) = line.find("BRIDGE_VERSION") {
+            return parse_version_token(&line[index..]);
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_skill_version(content: &str) -> Option<String> {
+    for line in content.lines() {
+        if let Some(index) = line.find("Skill version:") {
+            return parse_version_token(&line[index..]);
+        }
+    }
+    None
+}
+
 fn file_outdated(path: &std::path::Path, expected: &str) -> bool {
     if !path.is_file() {
         return false;
@@ -815,6 +894,14 @@ fn skill_status(app: &AppType, label: &str) -> CollabSkillStatus {
         label: label.to_string(),
         installed,
         outdated,
+        skill_version: SKILL_VERSION.to_string(),
+        installed_skill_version: installed
+            .then(|| {
+                std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|content| parse_skill_version(&content))
+            })
+            .flatten(),
         path: path.to_string_lossy().to_string(),
     }
 }
@@ -825,9 +912,18 @@ fn get_collab_status_inner() -> CollabStatus {
     let bridge = bridge_path();
     let bridge_installed = bridge.is_file();
     let bridge_outdated = file_outdated(&bridge, BRIDGE_JS);
+    let installed_bridge_version = bridge_installed
+        .then(|| {
+            std::fs::read_to_string(&bridge)
+                .ok()
+                .and_then(|content| parse_bridge_version(&content))
+        })
+        .flatten();
     CollabStatus {
         bridge_installed,
         bridge_outdated,
+        bridge_version: BRIDGE_VERSION.to_string(),
+        installed_bridge_version,
         bridge_path: bridge.to_string_lossy().to_string(),
         state_dir: collab_root_dir().to_string_lossy().to_string(),
         node_version: node_version(),
@@ -983,6 +1079,173 @@ fn normalize_collab_role(role: Option<String>) -> Result<String, String> {
     }
 }
 
+fn normalize_project_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unquoted = if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim()
+    } else {
+        trimmed
+    };
+    unquoted.to_string()
+}
+
+fn run_bridge_json(project: &str, args: &[&str]) -> Result<Value, String> {
+    let project = normalize_project_path(project);
+    if project.is_empty() {
+        return Err("项目路径不能为空".to_string());
+    }
+    if !bridge_path().is_file() {
+        return Err("协作桥接器尚未安装".to_string());
+    }
+    let output = node_command()
+        .arg(bridge_path())
+        .args(args)
+        .arg("--project")
+        .arg(&project)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("启动协作桥接器失败: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if output.status.success() {
+        return serde_json::from_str(&stdout)
+            .map_err(|error| format!("协作桥接器输出无效: {error}"));
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(&stdout) {
+        if let Some(message) = value.get("error").and_then(Value::as_str) {
+            if !message.trim().is_empty() {
+                return Err(message.to_string());
+            }
+        }
+    }
+    let detail = format!("{}{}", stderr.trim(), stdout.trim());
+    Err(if detail.is_empty() {
+        "协作桥接器命令失败".to_string()
+    } else {
+        detail
+    })
+}
+
+fn parse_queue_entry(value: &Value) -> CollabQueueEntry {
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    CollabQueueEntry {
+        id: text("id"),
+        role: text("role"),
+        status: text("status"),
+        priority: value.get("priority").and_then(Value::as_i64).unwrap_or(0),
+        attempts: value.get("attempts").and_then(Value::as_u64).unwrap_or(0),
+        blocked: value
+            .get("blocked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        blocked_reason: text("blockedReason"),
+        job_id: text("jobId"),
+        created_at: text("createdAt"),
+    }
+}
+
+fn parse_queue_status(project: &str, value: &Value) -> CollabQueueStatus {
+    let counts_value = value.get("counts").cloned().unwrap_or_else(|| json!({}));
+    let count = |key: &str| counts_value.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let entries = value
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(parse_queue_entry)
+        .collect();
+    CollabQueueStatus {
+        project: value
+            .get("project")
+            .and_then(Value::as_str)
+            .unwrap_or(project)
+            .to_string(),
+        mode: value
+            .get("mode")
+            .and_then(Value::as_str)
+            .filter(|mode| matches!(*mode, "single" | "multi" | "queue"))
+            .unwrap_or("multi")
+            .to_string(),
+        entries,
+        counts: CollabQueueCounts {
+            pending: count("pending"),
+            running: count("running"),
+            done: count("done"),
+            failed: count("failed"),
+            cancelled: count("cancelled"),
+        },
+    }
+}
+
+fn get_collab_queue_inner(project: String) -> Result<CollabQueueStatus, String> {
+    let project = normalize_project_path(&project);
+    let value = run_bridge_json(&project, &["queue", "list"])?;
+    Ok(parse_queue_status(&project, &value))
+}
+
+fn set_collab_project_mode_inner(
+    project: String,
+    mode: String,
+) -> Result<CollabProjectModeStatus, String> {
+    let mode = mode.trim().to_ascii_lowercase();
+    if !matches!(mode.as_str(), "single" | "multi" | "queue") {
+        return Err(format!(
+            "无效的项目模式: {mode}（可选: single、multi、queue）"
+        ));
+    }
+    let project = normalize_project_path(&project);
+    let value = run_bridge_json(&project, &["project", "--mode", &mode])?;
+    Ok(CollabProjectModeStatus {
+        project: value
+            .get("project")
+            .and_then(Value::as_str)
+            .unwrap_or(&project)
+            .to_string(),
+        mode: value
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or(&mode)
+            .to_string(),
+        activated: value
+            .get("activated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn cancel_collab_queue_task_inner(
+    project: String,
+    id: String,
+) -> Result<CollabQueueStatus, String> {
+    let project = normalize_project_path(&project);
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("队列任务 id 不能为空".to_string());
+    }
+    run_bridge_json(&project, &["queue", "cancel", "--id", id])?;
+    get_collab_queue_inner(project)
+}
+
+fn retry_collab_queue_task_inner(project: String, id: String) -> Result<CollabQueueStatus, String> {
+    let project = normalize_project_path(&project);
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("队列任务 id 不能为空".to_string());
+    }
+    run_bridge_json(&project, &["queue", "retry", "--id", id])?;
+    get_collab_queue_inner(project)
+}
+
 fn reset_collab_worker_inner(project: String, role: Option<String>) -> Result<String, String> {
     if !bridge_path().is_file() {
         return Err("协作桥接器尚未安装".to_string());
@@ -1047,6 +1310,43 @@ pub async fn reset_collab_worker(project: String, role: Option<String>) -> Resul
 }
 
 #[tauri::command]
+pub async fn get_collab_queue(project: String) -> Result<CollabQueueStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || get_collab_queue_inner(project))
+        .await
+        .map_err(|error| format!("读取协作队列失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn set_collab_project_mode(
+    project: String,
+    mode: String,
+) -> Result<CollabProjectModeStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || set_collab_project_mode_inner(project, mode))
+        .await
+        .map_err(|error| format!("设置协作项目模式失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn cancel_collab_queue_task(
+    project: String,
+    id: String,
+) -> Result<CollabQueueStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || cancel_collab_queue_task_inner(project, id))
+        .await
+        .map_err(|error| format!("取消协作队列任务失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn retry_collab_queue_task(
+    project: String,
+    id: String,
+) -> Result<CollabQueueStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || retry_collab_queue_task_inner(project, id))
+        .await
+        .map_err(|error| format!("重试协作队列任务失败: {error}"))?
+}
+
+#[tauri::command]
 pub fn open_collab_folder(handle: tauri::AppHandle) -> Result<bool, String> {
     let dir = collab_root_dir();
     std::fs::create_dir_all(&dir).map_err(|error| format!("创建协作代理目录失败: {error}"))?;
@@ -1065,6 +1365,37 @@ mod tests {
         assert!(text.contains("send --project"));
         assert!(text.contains("aiswitch-collab-task.md"));
         assert!(text.contains("fixed Pi Worker"));
+        assert!(text.contains(&format!("Skill version: {SKILL_VERSION}")));
+    }
+
+    #[test]
+    fn bridge_and_skill_versions_mirror_constants_and_parse_new_and_old_formats() {
+        let bridge_line = format!("const BRIDGE_VERSION = \"{BRIDGE_VERSION}\";");
+        assert!(BRIDGE_JS.contains(&bridge_line));
+        assert_eq!(
+            parse_bridge_version(BRIDGE_JS).as_deref(),
+            Some(BRIDGE_VERSION)
+        );
+        assert_eq!(
+            parse_bridge_version("const BRIDGE_VERSION = \"0.9.0\";").as_deref(),
+            Some("0.9.0")
+        );
+        assert_eq!(
+            parse_bridge_version("old bridge without a version const"),
+            None
+        );
+        assert_eq!(
+            parse_skill_version(&skill_markdown()).as_deref(),
+            Some(SKILL_VERSION)
+        );
+        assert_eq!(
+            parse_skill_version("# Title\n\nSkill version: 2.3.4\n").as_deref(),
+            Some("2.3.4")
+        );
+        assert_eq!(
+            parse_skill_version("old skill without a version line"),
+            None
+        );
     }
 
     #[test]
@@ -1089,6 +1420,20 @@ mod tests {
         assert!(text.contains("They receive only `read,grep,find,ls`"));
         assert!(text.contains("cannot modify the workspace"));
         assert!(text.contains("The main agent decides the roles and how many workers"));
+        assert!(text.contains("## Queue mode (project mode: queue)"));
+        assert!(text.contains("enqueue --project"));
+        assert!(text.contains("queue list"));
+        assert!(text.contains("queue cancel --id"));
+        assert!(text.contains("cancelRequested"));
+        assert!(text.contains("auto-dispatches queued tasks only on enqueue and on job completion"));
+        assert!(text.contains("read-only tasks may run in parallel (bridge config `queueMaxReadOnlyParallel`, default 3)"));
+        assert!(text.contains("woken once, merged, only when the queue drains"));
+        assert!(text.contains("--priority"));
+        assert!(text.contains("--depends-on <task-id>"));
+        assert!(text.contains("marked `blocked`"));
+        assert!(text.contains("Retry once"));
+        assert!(text.contains("queueMaxReadOnlyParallel"));
+        assert!(text.contains("queueRunningTimeoutMs"));
         assert!(text.contains("check available role definitions"));
         assert!(text.contains("roles command"));
         assert!(text.contains("bridge injects the selected role's stored prompt"));
@@ -1230,8 +1575,26 @@ mod tests {
             .all(|app| !app.installed && !app.outdated));
 
         install_collab_all_inner().expect("install all");
+        assert_eq!(initial.bridge_version, BRIDGE_VERSION);
+        assert_eq!(initial.installed_bridge_version, None);
+        assert!(
+            initial
+                .apps
+                .iter()
+                .all(|app| app.skill_version == SKILL_VERSION
+                    && app.installed_skill_version.is_none())
+        );
+
         let installed = get_collab_status_inner();
         assert!(installed.bridge_installed);
+        assert_eq!(
+            installed.installed_bridge_version.as_deref(),
+            Some(BRIDGE_VERSION)
+        );
+        assert!(installed
+            .apps
+            .iter()
+            .all(|app| app.installed_skill_version.as_deref() == Some(SKILL_VERSION)));
         assert!(!installed.bridge_outdated);
         assert!(installed
             .apps
@@ -1242,6 +1605,7 @@ mod tests {
         let stale_bridge = get_collab_status_inner();
         assert!(stale_bridge.bridge_installed);
         assert!(stale_bridge.bridge_outdated);
+        assert_eq!(stale_bridge.installed_bridge_version, None);
         assert!(stale_bridge.apps.iter().all(|app| !app.outdated));
 
         std::fs::write(skill_path(&AppType::Codex), "old skill").expect("write old skill");

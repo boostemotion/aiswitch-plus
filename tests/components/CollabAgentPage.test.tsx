@@ -23,6 +23,8 @@ vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
+  bridgeVersion: "1.3.0",
+  installedBridgeVersion: "1.3.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -71,6 +73,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
+      skillVersion: "1.3.0",
+      installedSkillVersion: "1.3.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -78,6 +82,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
+      skillVersion: "1.3.0",
+      installedSkillVersion: "1.3.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -85,10 +91,80 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
+      skillVersion: "1.3.0",
+      installedSkillVersion: "1.3.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
 };
+
+const defaultQueue = () => ({
+  project: "D:/project",
+  mode: "multi",
+  entries: [
+    {
+      id: "q-pending",
+      role: "coder",
+      status: "pending",
+      priority: 5,
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      cancelRequested: false,
+      jobId: "",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      id: "q-running",
+      role: "explore",
+      status: "running",
+      priority: 0,
+      attempts: 1,
+      blocked: false,
+      blockedReason: "",
+      cancelRequested: false,
+      jobId: "job-running-123456",
+      createdAt: "2026-01-01T00:01:00.000Z",
+    },
+    {
+      id: "q-done",
+      role: "coder",
+      status: "done",
+      priority: 0,
+      attempts: 1,
+      blocked: false,
+      blockedReason: "",
+      cancelRequested: false,
+      jobId: "job-done-1",
+      createdAt: "2026-01-01T00:02:00.000Z",
+    },
+    {
+      id: "q-failed",
+      role: "builder",
+      status: "failed",
+      priority: 0,
+      attempts: 2,
+      blocked: false,
+      blockedReason: "",
+      cancelRequested: false,
+      jobId: "job-failed-1",
+      createdAt: "2026-01-01T00:03:00.000Z",
+    },
+    {
+      id: "q-blocked",
+      role: "reviewer",
+      status: "pending",
+      priority: 0,
+      attempts: 0,
+      blocked: true,
+      blockedReason: "Dependency failed or cancelled: q-failed",
+      cancelRequested: false,
+      jobId: "",
+      createdAt: "2026-01-01T00:04:00.000Z",
+    },
+  ],
+  counts: { pending: 2, running: 1, done: 1, failed: 1, cancelled: 0 },
+});
 
 const models = [
   {
@@ -122,6 +198,17 @@ function mockApi(
   } = {},
 ) {
   const current = { ...baseStatus, ...statusOverride };
+  let queueState = defaultQueue();
+  const recountQueue = () => {
+    const counts = { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
+    for (const entry of queueState.entries) {
+      if (counts[entry.status as keyof typeof counts] !== undefined) {
+        counts[entry.status as keyof typeof counts] += 1;
+      }
+    }
+    queueState = { ...queueState, counts };
+    return structuredClone(queueState);
+  };
   api.invoke.mockImplementation((command: string, args?: any) => {
     if (command === "get_collab_status") return Promise.resolve(current);
     if (command === "list_collab_pi_models") {
@@ -169,6 +256,51 @@ function mockApi(
             : app,
         ),
       });
+    }
+    if (command === "get_collab_queue") {
+      return Promise.resolve(structuredClone(queueState));
+    }
+    if (command === "set_collab_project_mode") {
+      queueState = { ...queueState, mode: args?.mode };
+      return Promise.resolve({
+        project: args?.project,
+        mode: args?.mode,
+        activated: true,
+      });
+    }
+    if (command === "cancel_collab_queue_task") {
+      queueState = {
+        ...queueState,
+        entries: queueState.entries.map((entry) => {
+          if (entry.id !== args?.id) return entry;
+          if (entry.status === "pending") {
+            return { ...entry, status: "cancelled" };
+          }
+          if (entry.status === "running") {
+            return { ...entry, cancelRequested: true };
+          }
+          return entry;
+        }),
+      };
+      return Promise.resolve(recountQueue());
+    }
+    if (command === "retry_collab_queue_task") {
+      queueState = {
+        ...queueState,
+        entries: queueState.entries.map((entry) =>
+          entry.id === args?.id
+            ? {
+                ...entry,
+                status: "running",
+                attempts: 1,
+                blocked: false,
+                blockedReason: "",
+                jobId: "job-retry-1",
+              }
+            : entry,
+        ),
+      };
+      return Promise.resolve(recountQueue());
     }
     if (command === "reset_collab_worker") {
       return Promise.resolve(
@@ -232,6 +364,8 @@ describe("CollabAgentPage", () => {
       screen.getByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
     expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 1.3.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.3.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -263,9 +397,10 @@ describe("CollabAgentPage", () => {
     const outdatedStatus = {
       ...baseStatus,
       bridgeOutdated: true,
+      installedBridgeVersion: null,
       apps: baseStatus.apps.map((app) =>
         app.app === "codex"
-          ? { ...app, outdated: true }
+          ? { ...app, outdated: true, installedSkillVersion: null }
           : app.app === "claude"
             ? { ...app, installed: false, outdated: false }
             : app,
@@ -283,6 +418,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("桥接器版本 unknown -> 1.3.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.3.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -328,7 +465,9 @@ describe("CollabAgentPage", () => {
     mockApi();
     renderPage();
 
-    expect(await screen.findByText("D:/project")).toBeInTheDocument();
+    expect((await screen.findAllByText("D:/project")).length).toBeGreaterThan(
+      0,
+    );
     expect(screen.queryByText("session-1")).not.toBeInTheDocument();
     const projectButton = screen.getByRole("button", { name: /D:\/project/ });
     expect(projectButton).toHaveAttribute("aria-expanded", "false");
@@ -374,7 +513,9 @@ describe("CollabAgentPage", () => {
       JSON.stringify(["D:/project", "D:/other-project"]),
     );
     renderPage();
-    expect(await screen.findByText("D:/project")).toBeInTheDocument();
+    expect((await screen.findAllByText("D:/project")).length).toBeGreaterThan(
+      0,
+    );
     expect(screen.getByText("D:/other-project")).toBeInTheDocument();
     expect(screen.getByText("explore-session")).toBeInTheDocument();
     expect(screen.getByText("review-session")).toBeInTheDocument();
@@ -412,15 +553,40 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByRole("heading", { name: "角色定义" }),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText("You are the coder worker."),
-    ).toBeInTheDocument();
     expect(screen.getByText(/权限由桥接器强制执行/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加角色" })).toBeEnabled();
+
+    const expandToggle = screen.getByRole("button", {
+      name: "展开角色定义",
+    });
+    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
+    expect(expandToggle).toHaveAttribute(
+      "aria-controls",
+      "collab-role-definitions",
+    );
+    expect(
+      screen.queryByText("You are the coder worker."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("You are the explore worker."),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(expandToggle);
+    expect(
+      screen.getByRole("button", { name: "收起角色定义" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("You are the coder worker.")).toBeInTheDocument();
     expect(screen.getByText("You are the explore worker.")).toBeInTheDocument();
     expect(screen.getByText("独占（可写/执行）")).toBeInTheDocument();
     expect(screen.getByText("只读（并行）")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "收起角色定义" }));
+    expect(
+      screen.queryByText("You are the coder worker."),
+    ).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "添加角色" }));
+    expect(screen.getByLabelText("角色名称")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("角色名称"), {
       target: { value: "planner" },
     });
@@ -446,6 +612,13 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByText("Plan implementation steps."),
     ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起角色定义" }));
+    expect(
+      screen.queryByText("Plan implementation steps."),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开角色定义" }));
+    expect(screen.getByText("Plan implementation steps.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "编辑角色 coder" }));
     fireEvent.change(screen.getByLabelText("一行说明"), {
@@ -527,6 +700,131 @@ describe("CollabAgentPage", () => {
         model: "deepseek/deepseek-v4.1-flash",
         thinking: "high",
       }),
+    );
+  });
+
+  it("shows project mode switch, queue counts and entries with blocked reason and truncated job id", async () => {
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "队列任务" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
+      ),
+    ).toBeInTheDocument();
+    expect(api.invoke).toHaveBeenCalledWith("get_collab_queue", {
+      project: "D:/project",
+    });
+    expect(
+      screen.getByText("Dependency failed or cancelled: q-failed"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/job job-runn…/)).toBeInTheDocument();
+    expect(screen.getByText(/优先级 5/)).toBeInTheDocument();
+    expect(screen.getByText(/尝试 2 次/)).toBeInTheDocument();
+
+    const multiButton = screen.getByRole("button", { name: "主多子协作" });
+    expect(multiButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
+        project: "D:/project",
+        mode: "queue",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+  });
+
+  it("keeps the old project mode when switching fails", async () => {
+    mockApi();
+    api.invoke.mockImplementation((command: string, args?: any) => {
+      if (command === "set_collab_project_mode") {
+        return Promise.reject(new Error("mode switch failed"));
+      }
+      if (command === "get_collab_queue") {
+        return Promise.resolve(defaultQueue());
+      }
+      if (command === "get_collab_status") return Promise.resolve(baseStatus);
+      if (command === "list_collab_pi_models") return Promise.resolve(models);
+      return Promise.resolve(baseStatus);
+      void args;
+    });
+    renderPage();
+    await screen.findByText(
+      "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
+        project: "D:/project",
+        mode: "queue",
+      }),
+    );
+    expect(screen.getByRole("button", { name: "主多子协作" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("cancels pending and running queue tasks and retries failed ones", async () => {
+    renderPage();
+    await screen.findByText(
+      "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "取消任务 q-pending" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("cancel_collab_queue_task", {
+        project: "D:/project",
+        id: "q-pending",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "待处理 1 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 1",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试任务 q-failed" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("retry_collab_queue_task", {
+        project: "D:/project",
+        id: "q-failed",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "待处理 1 · 运行中 2 · 已完成 1 · 失败 0 · 已取消 1",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "取消任务 q-running" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("cancel_collab_queue_task", {
+        project: "D:/project",
+        id: "q-running",
+      }),
+    );
+    expect(await screen.findByText("已请求取消")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("取消只标记请求，不中断正在运行的任务。").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("shows the no-project queue state without requesting the queue", async () => {
+    mockApi({ workers: [] });
+    renderPage();
+    expect(
+      await screen.findByText("需要先选择或激活一个项目后查看队列。"),
+    ).toBeInTheDocument();
+    expect(api.invoke).not.toHaveBeenCalledWith(
+      "get_collab_queue",
+      expect.anything(),
     );
   });
 
