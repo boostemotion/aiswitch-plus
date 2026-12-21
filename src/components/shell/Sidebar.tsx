@@ -47,6 +47,7 @@ import {
 } from "@/components/usage/format";
 import { useSidebarStatus, type AppNavStatus } from "@/hooks/useSidebarStatus";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { HelpTip } from "@/components/ui/help-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { TourAnchor } from "@/components/OnboardingTour";
@@ -278,12 +279,20 @@ function MainDirectory({
     trailing?: string | string[];
     trailingLabel?: string;
     alert?: string;
+    help?: { title: string; body: string };
   }[] = [
     { page: "mcp", label: "MCP", icon: Server },
     {
       page: "collab",
       label: t("nav.collab", { defaultValue: "协作代理" }),
       icon: Workflow,
+      help: {
+        title: t("nav.collabHelpTitle", { defaultValue: "协作代理说明" }),
+        body: t("nav.collabHelpBody", {
+          defaultValue:
+            "固定 Pi 子代理协作：主代理接入、固定会话与队列任务都在这里。",
+        }),
+      },
     },
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "prompts", label: t("nav.prompts"), icon: BookOpen },
@@ -352,6 +361,7 @@ function MainDirectory({
             trailing={item.trailing}
             trailingLabel={item.trailingLabel}
             alert={item.alert}
+            help={item.help}
             tourAnchor={`nav-${item.page}` as TourAnchor}
             onClick={() => onSelectPage(item.page)}
           />
@@ -555,6 +565,7 @@ function NavItem({
   trailing,
   trailingLabel,
   alert,
+  help,
   dot = false,
   dotTone = "neutral",
   endDot = false,
@@ -574,6 +585,8 @@ function NavItem({
   trailingLabel?: string;
   /** 红点：需要处理，内容是给读屏的说明 */
   alert?: string;
+  /** 导航项旁的「?」悬停说明（HelpTip）；渲染在按钮外侧，不挤压行内布局 */
+  help?: { title: string; body: string };
   /** 圆点：有更新 */
   dot?: boolean;
   /** 工具更新用中性色（很多人不想追新）；AIswitch+ 自己的更新用绿色，和工具更新分开 */
@@ -621,7 +634,7 @@ function NavItem({
   );
 
   if (collapsed) {
-    return (
+    const collapsedItem = (
       <HoverTip
         content={title ?? accessibleName}
         side="right"
@@ -634,13 +647,22 @@ function NavItem({
           aria-current={selected ? "page" : undefined}
           data-tour={tourAnchor}
           className={cn(
-            "mx-auto flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
+            help
+              ? "flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle"
+              : "mx-auto flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
             selected && "bg-selected hover:bg-selected",
           )}
         >
           {glyph(20)}
         </button>
       </HoverTip>
+    );
+    if (!help) return collapsedItem;
+    return (
+      <div className="flex items-center justify-center gap-0.5">
+        {collapsedItem}
+        <HelpTip title={help.title}>{help.body}</HelpTip>
+      </div>
     );
   }
 
@@ -652,7 +674,7 @@ function NavItem({
       : trailingLabel
         ? accessibleName
         : undefined;
-  return (
+  const expandedItem = (
     <HoverTip
       content={hoverContent}
       side={compact ? "top" : "right"}
@@ -665,9 +687,15 @@ function NavItem({
         aria-current={selected ? "page" : undefined}
         data-tour={tourAnchor}
         className={cn(
-          "flex h-nav-row shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
+          help
+            ? "flex h-nav-row min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle"
+            : "flex h-nav-row shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
           // 底栏两项按各自文字分宽度：「Apps」这类短词不必占满一半，长词（Optionen、Настройки）才放得下
-          compact ? "min-w-0 flex-auto shrink" : "mx-2 w-[184px]",
+          help
+            ? "min-w-0"
+            : compact
+              ? "min-w-0 flex-auto shrink"
+              : "mx-2 w-[184px]",
           selected && "bg-selected font-medium hover:bg-selected",
         )}
       >
@@ -711,6 +739,18 @@ function NavItem({
         )}
       </button>
     </HoverTip>
+  );
+  if (!help) return expandedItem;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-0.5",
+        compact ? "min-w-0 flex-auto" : "mx-2 w-[184px]",
+      )}
+    >
+      {expandedItem}
+      <HelpTip title={help.title}>{help.body}</HelpTip>
+    </div>
   );
 }
 

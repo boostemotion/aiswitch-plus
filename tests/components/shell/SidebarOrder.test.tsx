@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
@@ -97,6 +97,28 @@ describe("Sidebar app ordering", () => {
       ...baseOrder.filter((id) => !installedMap[id]),
     ];
     expect(renderedIds).toEqual(expectedOrder);
+  });
+
+  it("shows hover help beside the collab nav item", async () => {
+    renderSidebar({});
+    const help = await screen.findByRole("button", {
+      name: "nav.collabHelpTitle",
+    });
+    expect(screen.getAllByText("nav.collabHelpBody")).toHaveLength(1);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(help);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "nav.collabHelpBody",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("falls back to appOrder when installation status has not been cached yet", () => {

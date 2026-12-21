@@ -1148,6 +1148,62 @@ describe("CollabAgentPage", () => {
     }
   });
 
+  it("merges Pi config and main-agent access into one collapsible card", async () => {
+    renderPage();
+    expect(
+      await screen.findByRole("heading", { name: "协作配置" }),
+    ).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "收起协作配置" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", "collab-config-body");
+    expect(
+      screen.getByRole("heading", { name: "Pi 编码代理" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "主代理接入" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /保存配置/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "展开协作配置" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByRole("heading", { name: "协作配置" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Pi 编码代理" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /保存配置/ }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开协作配置" }));
+    expect(
+      screen.getByRole("heading", { name: "Pi 编码代理" }),
+    ).toBeInTheDocument();
+  });
+
+  it("groups fixed sessions by project then main agent and collapses the project", async () => {
+    renderPage();
+    const projectToggle = await screen.findByRole("button", {
+      name: /D:\/project/,
+    });
+    expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+    // 主代理筛选 chip 与内层主代理组头都叫 Codex。
+    expect(screen.getAllByRole("button", { name: "Codex" }).length).toBe(2);
+    expect(await screen.findByText("session-1")).toBeInTheDocument();
+
+    fireEvent.click(projectToggle);
+    expect(projectToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /D:\/project/ }),
+    ).toBeInTheDocument();
+  });
+
   it("opens the fixed worker's Pi session history", async () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
