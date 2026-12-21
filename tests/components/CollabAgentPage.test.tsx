@@ -408,8 +408,16 @@ describe("CollabAgentPage", () => {
       document.getElementById("collab-category-panel-roles"),
     ).not.toBeVisible();
 
-    // 未保存的折叠状态与搜索输入在切页签后保留。
-    fireEvent.click(screen.getByRole("button", { name: "收起协作配置" }));
+    // 页签行与 Skills 页一致：左对齐满宽容器（px-6 pt-1）、h-11 高，没有居中限宽 wrapper。
+    const tabsRoot = screen.getByRole("tablist").parentElement!;
+    expect(tabsRoot.className).toContain("h-11");
+    const tabsWrapper = tabsRoot.parentElement!;
+    expect(tabsWrapper.className).toContain("px-6");
+    expect(tabsWrapper.className).toContain("pt-1");
+    expect(tabsWrapper.className).not.toContain("max-w-5xl");
+    expect(tabsWrapper.className).not.toContain("mx-auto");
+
+    // 未保存的搜索输入在切页签后保留。
     await selectCategory("固定会话");
     expect(
       document.getElementById("collab-category-panel-workers"),
@@ -425,9 +433,7 @@ describe("CollabAgentPage", () => {
     ).not.toBeVisible();
 
     await selectCategory("概览");
-    expect(
-      screen.getByRole("button", { name: "展开协作配置" }),
-    ).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("heading", { name: "协作配置" })).toBeVisible();
     await selectCategory("固定会话");
     expect(screen.getByLabelText("搜索固定会话")).toHaveValue("coder");
   });
@@ -865,34 +871,17 @@ describe("CollabAgentPage", () => {
     );
     expect(screen.getByRole("button", { name: "添加角色" })).toBeEnabled();
 
-    const expandToggle = screen.getByRole("button", {
-      name: "展开角色定义",
-    });
-    expect(expandToggle).toHaveAttribute("aria-expanded", "false");
-    expect(expandToggle).toHaveAttribute(
-      "aria-controls",
-      "collab-role-definitions",
-    );
+    // 角色定义不再折叠：无展开/收起按钮，内容始终可见。
     expect(
-      screen.queryByText("You are the coder worker."),
+      screen.queryByRole("button", { name: "展开角色定义" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText("You are the explore worker."),
+      screen.queryByRole("button", { name: "收起角色定义" }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(expandToggle);
-    expect(
-      screen.getByRole("button", { name: "收起角色定义" }),
-    ).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("You are the coder worker.")).toBeInTheDocument();
     expect(screen.getByText("You are the explore worker.")).toBeInTheDocument();
     expect(screen.getByText("独占（可写/执行）")).toBeInTheDocument();
     expect(screen.getByText("只读（并行）")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "收起角色定义" }));
-    expect(
-      screen.queryByText("You are the coder worker."),
-    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "添加角色" }));
     expect(screen.getByLabelText("角色名称")).toBeInTheDocument();
@@ -922,11 +911,6 @@ describe("CollabAgentPage", () => {
       await screen.findByText("Plan implementation steps."),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "收起角色定义" }));
-    expect(
-      screen.queryByText("Plan implementation steps."),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "展开角色定义" }));
     expect(screen.getByText("Plan implementation steps.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "编辑角色 coder" }));
@@ -1246,93 +1230,44 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses the same far-right collapse button with visible text for config and roles", async () => {
+  it("shows config and role definitions always expanded without collapse buttons", async () => {
     renderPage();
-
-    // 协作配置默认展开：按钮显示「收起」，位于标题行右侧（在标题之后）。
-    const configToggle = await screen.findByRole("button", {
-      name: "收起协作配置",
-    });
-    expect(configToggle).toHaveTextContent("收起");
-    expect(configToggle).toHaveAttribute("aria-expanded", "true");
-    expect(configToggle).toHaveAttribute("aria-controls", "collab-config-body");
-    const configHeading = screen.getByRole("heading", { name: "协作配置" });
     expect(
-      configHeading.compareDocumentPosition(configToggle) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    // 角色定义默认收起：同一组件/类名，显示「展开」，且位于「添加角色」之后（最右侧）。
-    await selectCategory("角色定义");
-    const rolesToggle = screen.getByRole("button", { name: "展开角色定义" });
-    expect(rolesToggle).toHaveTextContent("展开");
-    expect(rolesToggle).toHaveAttribute("aria-expanded", "false");
-    expect(rolesToggle).toHaveAttribute(
-      "aria-controls",
-      "collab-role-definitions",
-    );
-    expect(rolesToggle.className).toBe(configToggle.className);
-    const addRole = screen.getByRole("button", { name: /添加角色/ });
+      await screen.findByRole("heading", { name: "协作配置" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: /保存配置/ })).toBeVisible();
     expect(
-      addRole.compareDocumentPosition(rolesToggle) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    await selectCategory("概览");
-    fireEvent.click(configToggle);
+      screen.queryByRole("button", { name: "收起协作配置" }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "展开协作配置" }),
-    ).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.getByRole("button", { name: "展开协作配置" }),
-    ).toHaveTextContent("展开");
+      screen.queryByRole("button", { name: "展开协作配置" }),
+    ).not.toBeInTheDocument();
 
     await selectCategory("角色定义");
-    fireEvent.click(rolesToggle);
+    expect(screen.getByText("You are the coder worker.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加角色" })).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "收起角色定义" }),
-    ).toHaveAttribute("aria-expanded", "true");
+      screen.queryByRole("button", { name: "收起角色定义" }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "收起角色定义" }),
-    ).toHaveTextContent("收起");
+      screen.queryByRole("button", { name: "展开角色定义" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("merges Pi config and main-agent access into one collapsible card", async () => {
+  it("merges Pi config and main-agent access into one always-expanded card", async () => {
     renderPage();
     expect(
       await screen.findByRole("heading", { name: "协作配置" }),
     ).toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: "收起协作配置" });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(toggle).toHaveAttribute("aria-controls", "collab-config-body");
     expect(
-      screen.getByRole("heading", { name: "Pi 编码代理" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "主代理接入" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /保存配置/ }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(toggle);
-    expect(
-      screen.getByRole("button", { name: "展开协作配置" }),
-    ).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.getByRole("heading", { name: "协作配置" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Pi 编码代理" }),
+      screen.queryByRole("button", { name: "收起协作配置" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /保存配置/ }),
+      screen.queryByRole("button", { name: "展开协作配置" }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "展开协作配置" }));
-    expect(
-      screen.getByRole("heading", { name: "Pi 编码代理" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pi 编码代理" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "主代理接入" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /保存配置/ })).toBeVisible();
   });
 
   it("shows fixed sessions flat under the project group and collapses the project", async () => {

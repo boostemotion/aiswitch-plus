@@ -157,43 +157,6 @@ const MAIN_AGENT_NAMES: Record<string, string> = {
 const modelOptionValue = (provider: string, model: string) =>
   JSON.stringify([provider, model]);
 
-/** 标题行最右侧的统一折叠控件：箭头 + 可见「展开/收起」文字。 */
-function SectionCollapseButton({
-  expanded,
-  controls,
-  collapseLabel,
-  expandLabel,
-  onToggle,
-}: {
-  expanded: boolean;
-  controls: string;
-  collapseLabel: string;
-  expandLabel: string;
-  onToggle: () => void;
-}) {
-  return (
-    <Button
-      variant="ghost"
-      size="compact"
-      type="button"
-      aria-expanded={expanded}
-      aria-controls={controls}
-      aria-label={expanded ? collapseLabel : expandLabel}
-      onClick={onToggle}
-    >
-      <ChevronDown
-        aria-hidden="true"
-        strokeWidth={2}
-        className={cn(
-          "size-4 shrink-0 transition-transform duration-150",
-          !expanded && "-rotate-90",
-        )}
-      />
-      {expanded ? collapseLabel : expandLabel}
-    </Button>
-  );
-}
-
 function StatusPill({
   ok,
   children,
@@ -250,8 +213,6 @@ export function CollabAgentPage({
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("high");
   const [roleDraft, setRoleDraft] = useState<CollabRoleDraft | null>(null);
-  const [roleDefinitionsExpanded, setRoleDefinitionsExpanded] = useState(false);
-  const [configExpanded, setConfigExpanded] = useState(true);
   const [category, setCategory] = useState<CollabCategory>("overview");
   const data = status.data;
   useEffect(() => {
@@ -447,7 +408,6 @@ export function CollabAgentPage({
     cancelQueueTask.isPending;
   const roleDefinitions = data?.roles ?? [];
   const startAddRole = () => {
-    setRoleDefinitionsExpanded(true);
     setRoleDraft({
       originalName: null,
       name: "",
@@ -457,7 +417,6 @@ export function CollabAgentPage({
     });
   };
   const startEditRole = (role: CollabRoleDefinition) => {
-    setRoleDefinitionsExpanded(true);
     setRoleDraft({
       originalName: role.name,
       name: role.name,
@@ -715,43 +674,42 @@ export function CollabAgentPage({
           </div>
         }
       />
-      <div className="shrink-0">
-        <div className="mx-auto w-full max-w-5xl px-6">
-          <PageTabs<CollabCategory>
-            aria-label={t("collab.categoryLabel", {
-              defaultValue: "协作代理分类",
-            })}
-            idPrefix="collab-category"
-            value={category}
-            onValueChange={setCategory}
-            items={[
-              {
-                value: "overview",
-                label: t("collab.categoryOverview", {
-                  defaultValue: "概览",
-                }),
-              },
-              {
-                value: "queue",
-                label: t("collab.queueTitle", {
-                  defaultValue: "队列任务",
-                }),
-              },
-              {
-                value: "workers",
-                label: t("collab.workersTitle", {
-                  defaultValue: "固定会话",
-                }),
-              },
-              {
-                value: "roles",
-                label: t("collab.roleLibraryTitle", {
-                  defaultValue: "角色定义",
-                }),
-              },
-            ]}
-          />
-        </div>
+      <div className="shrink-0 px-6 pt-1">
+        <PageTabs<CollabCategory>
+          className="h-11"
+          aria-label={t("collab.categoryLabel", {
+            defaultValue: "协作代理分类",
+          })}
+          idPrefix="collab-category"
+          value={category}
+          onValueChange={setCategory}
+          items={[
+            {
+              value: "overview",
+              label: t("collab.categoryOverview", {
+                defaultValue: "概览",
+              }),
+            },
+            {
+              value: "queue",
+              label: t("collab.queueTitle", {
+                defaultValue: "队列任务",
+              }),
+            },
+            {
+              value: "workers",
+              label: t("collab.workersTitle", {
+                defaultValue: "固定会话",
+              }),
+            },
+            {
+              value: "roles",
+              label: t("collab.roleLibraryTitle", {
+                defaultValue: "角色定义",
+              }),
+            },
+          ]}
+        />
       </div>
       <div
         id="main-content"
@@ -849,269 +807,255 @@ export function CollabAgentPage({
                       })}
                     </span>
                   </div>
-                  <SectionCollapseButton
-                    expanded={configExpanded}
-                    controls="collab-config-body"
-                    collapseLabel={t("collab.collapseConfig", {
-                      defaultValue: "收起协作配置",
-                    })}
-                    expandLabel={t("collab.expandConfig", {
-                      defaultValue: "展开协作配置",
-                    })}
-                    onToggle={() => setConfigExpanded((value) => !value)}
-                  />
                 </div>
               </div>
-              {configExpanded && (
-                <div id="collab-config-body">
-                  <div className="px-5 pt-4">
+              <div>
+                <div className="px-5 pt-4">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="m-0 text-body font-semibold text-fg-1">
+                      {t("collab.workerTitle", {
+                        defaultValue: "Pi 编码代理",
+                      })}
+                    </h2>
+                    <HelpTip
+                      title={t("collab.workerHelpTitle", {
+                        defaultValue: "Pi 编码代理配置",
+                      })}
+                    >
+                      {t("collab.workerHelpBody", {
+                        defaultValue:
+                          "固定 Pi Worker 由主代理经桥接器派发，并复用各项目与角色的固定会话；模型与思考档位在这里保存。",
+                      })}
+                    </HelpTip>
+                  </div>
+                  <p className="mt-1 text-sm text-fg-2">
+                    {t("collab.workerBody", {
+                      defaultValue: "每个项目复用一个固定 Pi 会话。",
+                    })}
+                  </p>
+                </div>
+                <div className="grid gap-4 px-5 py-4 md:grid-cols-2">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="text-xs text-fg-3">
+                      {t("collab.model", { defaultValue: "模型" })}
+                    </div>
+                    <Select
+                      value={selectedModelValue}
+                      onValueChange={handleModelChange}
+                    >
+                      <SelectTrigger
+                        aria-label={t("collab.model", {
+                          defaultValue: "模型",
+                        })}
+                        className="w-full"
+                      >
+                        <SelectValue
+                          placeholder={t("collab.chooseModel", {
+                            defaultValue: "选择模型",
+                          })}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {modelOptions.map((option) => (
+                          <SelectItem
+                            key={modelOptionValue(
+                              option.provider,
+                              option.model,
+                            )}
+                            value={modelOptionValue(
+                              option.provider,
+                              option.model,
+                            )}
+                          >
+                            {option.provider} / {option.model}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="text-xs text-fg-3">
+                      {t("collab.thinking", { defaultValue: "思考档位" })}
+                    </div>
+                    <Select
+                      value={selectedThinking}
+                      onValueChange={setSelectedThinking}
+                    >
+                      <SelectTrigger
+                        aria-label={t("collab.thinking", {
+                          defaultValue: "思考档位",
+                        })}
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PI_THINKING_LEVELS.map((level) => (
+                          <SelectItem key={level} value={level}>
+                            {t(`pi.form.thinkingLevels.${level}`, {
+                              defaultValue: level,
+                            })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Info
+                    label={t("collab.bridgePath", {
+                      defaultValue: "桥接器路径",
+                    })}
+                    value={data?.bridgePath || "-"}
+                    mono
+                  />
+                  <Info
+                    label={t("collab.statePath", {
+                      defaultValue: "状态目录",
+                    })}
+                    value={data?.stateDir || "-"}
+                    mono
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2 border-t border-border px-5 py-3">
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    onClick={() => saveConfig.mutate()}
+                    disabled={
+                      busy ||
+                      !selectedProvider ||
+                      !selectedModel ||
+                      !selectedThinking
+                    }
+                  >
+                    <Save className="size-4" />
+                    {t("collab.saveConfig", { defaultValue: "保存配置" })}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    onClick={() => bridge.mutate()}
+                    disabled={busy}
+                  >
+                    <Terminal className="size-4" />
+                    {t("collab.installBridge", {
+                      defaultValue: "安装 / 更新桥接器",
+                    })}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    onClick={() => void invoke("open_collab_folder")}
+                  >
+                    <FolderOpen className="size-4" />
+                    {t("collab.openFolder", { defaultValue: "打开目录" })}
+                  </Button>
+                </div>
+                <div className="border-t border-border">
+                  <div className="border-b border-border px-5 py-4">
                     <div className="flex items-center gap-1.5">
                       <h2 className="m-0 text-body font-semibold text-fg-1">
-                        {t("collab.workerTitle", {
-                          defaultValue: "Pi 编码代理",
+                        {t("collab.mainAgentsTitle", {
+                          defaultValue: "主代理接入",
                         })}
                       </h2>
                       <HelpTip
-                        title={t("collab.workerHelpTitle", {
-                          defaultValue: "Pi 编码代理配置",
+                        title={t("collab.mainAgentsHelpTitle", {
+                          defaultValue: "主代理接入说明",
                         })}
                       >
-                        {t("collab.workerHelpBody", {
+                        {t("collab.mainAgentsHelpBody", {
                           defaultValue:
-                            "固定 Pi Worker 由主代理经桥接器派发，并复用各项目与角色的固定会话；模型与思考档位在这里保存。",
+                            "为 Codex、Claude Code、OpenCode 安装、更新或卸载协作 Skill；内容过期时会显示需更新。",
                         })}
                       </HelpTip>
                     </div>
                     <p className="mt-1 text-sm text-fg-2">
-                      {t("collab.workerBody", {
-                        defaultValue: "每个项目复用一个固定 Pi 会话。",
+                      {t("collab.mainAgentsBody", {
+                        defaultValue: "只安装协作 Skill，对下一次新对话生效。",
                       })}
                     </p>
                   </div>
-                  <div className="grid gap-4 px-5 py-4 md:grid-cols-2">
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="text-xs text-fg-3">
-                        {t("collab.model", { defaultValue: "模型" })}
-                      </div>
-                      <Select
-                        value={selectedModelValue}
-                        onValueChange={handleModelChange}
+                  <div className="divide-y divide-border">
+                    {data?.apps.map((app) => (
+                      <div
+                        key={app.app}
+                        className="flex flex-wrap items-center gap-3 px-5 py-3.5"
                       >
-                        <SelectTrigger
-                          aria-label={t("collab.model", {
-                            defaultValue: "模型",
-                          })}
-                          className="w-full"
-                        >
-                          <SelectValue
-                            placeholder={t("collab.chooseModel", {
-                              defaultValue: "选择模型",
-                            })}
-                          />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {modelOptions.map((option) => (
-                            <SelectItem
-                              key={modelOptionValue(
-                                option.provider,
-                                option.model,
-                              )}
-                              value={modelOptionValue(
-                                option.provider,
-                                option.model,
-                              )}
-                            >
-                              {option.provider} / {option.model}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="text-xs text-fg-3">
-                        {t("collab.thinking", { defaultValue: "思考档位" })}
-                      </div>
-                      <Select
-                        value={selectedThinking}
-                        onValueChange={setSelectedThinking}
-                      >
-                        <SelectTrigger
-                          aria-label={t("collab.thinking", {
-                            defaultValue: "思考档位",
-                          })}
-                          className="w-full"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {PI_THINKING_LEVELS.map((level) => (
-                            <SelectItem key={level} value={level}>
-                              {t(`pi.form.thinkingLevels.${level}`, {
-                                defaultValue: level,
-                              })}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <Info
-                      label={t("collab.bridgePath", {
-                        defaultValue: "桥接器路径",
-                      })}
-                      value={data?.bridgePath || "-"}
-                      mono
-                    />
-                    <Info
-                      label={t("collab.statePath", {
-                        defaultValue: "状态目录",
-                      })}
-                      value={data?.stateDir || "-"}
-                      mono
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2 border-t border-border px-5 py-3">
-                    <Button
-                      variant="outline"
-                      size="compact"
-                      onClick={() => saveConfig.mutate()}
-                      disabled={
-                        busy ||
-                        !selectedProvider ||
-                        !selectedModel ||
-                        !selectedThinking
-                      }
-                    >
-                      <Save className="size-4" />
-                      {t("collab.saveConfig", { defaultValue: "保存配置" })}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="compact"
-                      onClick={() => bridge.mutate()}
-                      disabled={busy}
-                    >
-                      <Terminal className="size-4" />
-                      {t("collab.installBridge", {
-                        defaultValue: "安装 / 更新桥接器",
-                      })}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      onClick={() => void invoke("open_collab_folder")}
-                    >
-                      <FolderOpen className="size-4" />
-                      {t("collab.openFolder", { defaultValue: "打开目录" })}
-                    </Button>
-                  </div>
-                  <div className="border-t border-border">
-                    <div className="border-b border-border px-5 py-4">
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="m-0 text-body font-semibold text-fg-1">
-                          {t("collab.mainAgentsTitle", {
-                            defaultValue: "主代理接入",
-                          })}
-                        </h2>
-                        <HelpTip
-                          title={t("collab.mainAgentsHelpTitle", {
-                            defaultValue: "主代理接入说明",
-                          })}
-                        >
-                          {t("collab.mainAgentsHelpBody", {
-                            defaultValue:
-                              "为 Codex、Claude Code、OpenCode 安装、更新或卸载协作 Skill；内容过期时会显示需更新。",
-                          })}
-                        </HelpTip>
-                      </div>
-                      <p className="mt-1 text-sm text-fg-2">
-                        {t("collab.mainAgentsBody", {
-                          defaultValue:
-                            "只安装协作 Skill，对下一次新对话生效。",
-                        })}
-                      </p>
-                    </div>
-                    <div className="divide-y divide-border">
-                      {data?.apps.map((app) => (
-                        <div
-                          key={app.app}
-                          className="flex flex-wrap items-center gap-3 px-5 py-3.5"
-                        >
-                          <div className="min-w-44 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-fg-1">
-                                {app.label}
-                              </span>
-                              <StatusPill ok={app.installed && !app.outdated}>
-                                {!app.installed
-                                  ? t("collab.notInstalled", {
-                                      defaultValue: "未接入",
-                                    })
-                                  : app.outdated
-                                    ? t("collab.outdated", {
-                                        defaultValue: "需更新",
-                                      })
-                                    : t("collab.ready", {
-                                        defaultValue: "已接入",
-                                      })}
-                              </StatusPill>
-                              <span className="font-mono text-xs tabular-nums text-fg-3">
-                                {t("collab.skillVersionLabel", {
-                                  defaultValue: "Skill 版本 {{version}}",
-                                  version: formatVersionLabel(
-                                    app.installedSkillVersion,
-                                    app.skillVersion,
-                                    app.outdated,
-                                    app.installed,
-                                  ),
-                                })}
-                              </span>
-                            </div>
-                            <div
-                              className="mt-1 truncate text-xs text-fg-3"
-                              title={app.path}
-                            >
-                              {app.path}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="compact"
-                              onClick={() => skill.mutate(app.app)}
-                              disabled={busy}
-                            >
+                        <div className="min-w-44 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-fg-1">
+                              {app.label}
+                            </span>
+                            <StatusPill ok={app.installed && !app.outdated}>
                               {!app.installed
-                                ? t("collab.installSkill", {
-                                    defaultValue: "安装 Skill",
+                                ? t("collab.notInstalled", {
+                                    defaultValue: "未接入",
                                   })
                                 : app.outdated
-                                  ? t("collab.updateSkill", {
-                                      defaultValue: "更新 Skill",
+                                  ? t("collab.outdated", {
+                                      defaultValue: "需更新",
                                     })
-                                  : t("collab.reinstallSkill", {
-                                      defaultValue: "重新安装",
+                                  : t("collab.ready", {
+                                      defaultValue: "已接入",
                                     })}
-                            </Button>
-                            {app.installed && (
-                              <Button
-                                variant="ghost"
-                                size="compact"
-                                className="text-fg-2 hover:text-destructive"
-                                onClick={() => removeSkill.mutate(app.app)}
-                                disabled={busy}
-                              >
-                                {t("collab.uninstallSkill", {
-                                  defaultValue: "卸载 Skill",
-                                })}
-                              </Button>
-                            )}
+                            </StatusPill>
+                            <span className="font-mono text-xs tabular-nums text-fg-3">
+                              {t("collab.skillVersionLabel", {
+                                defaultValue: "Skill 版本 {{version}}",
+                                version: formatVersionLabel(
+                                  app.installedSkillVersion,
+                                  app.skillVersion,
+                                  app.outdated,
+                                  app.installed,
+                                ),
+                              })}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-1 truncate text-xs text-fg-3"
+                            title={app.path}
+                          >
+                            {app.path}
                           </div>
                         </div>
-                      ))}
-                    </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="compact"
+                            onClick={() => skill.mutate(app.app)}
+                            disabled={busy}
+                          >
+                            {!app.installed
+                              ? t("collab.installSkill", {
+                                  defaultValue: "安装 Skill",
+                                })
+                              : app.outdated
+                                ? t("collab.updateSkill", {
+                                    defaultValue: "更新 Skill",
+                                  })
+                                : t("collab.reinstallSkill", {
+                                    defaultValue: "重新安装",
+                                  })}
+                          </Button>
+                          {app.installed && (
+                            <Button
+                              variant="ghost"
+                              size="compact"
+                              className="text-fg-2 hover:text-destructive"
+                              onClick={() => removeSkill.mutate(app.app)}
+                              disabled={busy}
+                            >
+                              {t("collab.uninstallSkill", {
+                                defaultValue: "卸载 Skill",
+                              })}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              )}
+              </div>
             </section>
           </div>
           <div
@@ -1593,10 +1537,10 @@ export function CollabAgentPage({
                                         ":" +
                                         worker.sessionId
                                       }
-                                      className="flex flex-wrap items-center gap-3 px-5 py-3.5 pl-8"
+                                      className="group flex flex-wrap items-center gap-2.5 bg-surface pe-3 ps-4 py-2.5 transition-colors hover:bg-subtle focus-within:bg-subtle"
                                     >
                                       <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-1.5">
+                                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                           <span className="rounded-full bg-subtle px-2 py-0.5 text-caption font-medium text-fg-1">
                                             {worker.role || "coder"}
                                           </span>
@@ -1630,18 +1574,21 @@ export function CollabAgentPage({
                                                   defaultValue: "独占可写/执行",
                                                 })}
                                           </span>
-                                          <span className="text-xs text-fg-2">
+                                        </div>
+                                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap text-caption text-fg-2">
+                                          <span className="truncate">
                                             {worker.model} · {worker.thinking} ·{" "}
                                             {worker.runs}{" "}
                                             {t("collab.runs", {
                                               defaultValue: "次派发",
                                             })}
                                           </span>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="truncate font-mono">
+                                            {worker.sessionId}
+                                          </span>
                                         </div>
-                                        <div className="mt-1 truncate font-mono text-xs text-fg-3">
-                                          {worker.sessionId}
-                                        </div>
-                                        <div className="mt-1 text-xs text-fg-2">
+                                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 whitespace-nowrap text-caption text-fg-2">
                                           {workerStatusLabel(worker.lastStatus)}
                                           {Number.isFinite(lastActiveMs) && (
                                             <span>
@@ -1683,7 +1630,7 @@ export function CollabAgentPage({
                                         </div>
                                         {worker.lastSummary && (
                                           <div
-                                            className="mt-1 truncate text-xs text-fg-3"
+                                            className="mt-0.5 truncate text-caption text-fg-3"
                                             title={worker.lastSummary}
                                           >
                                             {worker.lastSummary.replace(
@@ -1800,256 +1747,238 @@ export function CollabAgentPage({
                     <Plus className="size-4" />
                     {t("collab.addRole", { defaultValue: "添加角色" })}
                   </Button>
-                  <SectionCollapseButton
-                    expanded={roleDefinitionsExpanded}
-                    controls="collab-role-definitions"
-                    collapseLabel={t("common.collapse", {
-                      defaultValue: "收起角色定义",
-                    })}
-                    expandLabel={t("usage.expand", {
-                      defaultValue: "展开角色定义",
-                    })}
-                    onToggle={() =>
-                      setRoleDefinitionsExpanded((expanded) => !expanded)
-                    }
-                  />
                 </div>
               </div>
 
-              {roleDefinitionsExpanded && (
-                <div id="collab-role-definitions">
-                  {roleDraft && (
-                    <div className="space-y-3 border-b border-border bg-subtle/40 px-5 py-4">
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-1">
-                          <label
-                            htmlFor="collab-role-name"
-                            className="block text-xs text-fg-3"
-                          >
-                            {t("collab.roleName", { defaultValue: "角色名称" })}
-                          </label>
-                          <Input
-                            id="collab-role-name"
-                            aria-label={t("collab.roleName", {
-                              defaultValue: "角色名称",
-                            })}
-                            value={roleDraft.name}
-                            disabled={Boolean(roleDraft.originalName)}
-                            placeholder={t("collab.roleNamePlaceholder", {
-                              defaultValue: "例如 coder、builder",
-                            })}
-                            onChange={(event) =>
-                              setRoleDraft({
-                                ...roleDraft,
-                                name: event.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label
-                            htmlFor="collab-role-access"
-                            className="block text-xs text-fg-3"
-                          >
-                            {t("collab.roleAccess", {
-                              defaultValue: "默认权限",
-                            })}
-                          </label>
-                          <Select
-                            value={roleDraft.access}
-                            onValueChange={(value) =>
-                              setRoleDraft({
-                                ...roleDraft,
-                                access: value as CollabRoleDraft["access"],
-                              })
-                            }
-                          >
-                            <SelectTrigger
-                              id="collab-role-access"
-                              aria-label={t("collab.roleAccess", {
-                                defaultValue: "默认权限",
-                              })}
-                              className="w-full"
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="exclusive">
-                                {t("collab.roleAccessExclusive", {
-                                  defaultValue: "独占（可写/执行）",
-                                })}
-                              </SelectItem>
-                              <SelectItem value="read-only">
-                                {t("collab.roleAccessReadOnly", {
-                                  defaultValue: "只读（并行）",
-                                })}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1 sm:col-span-2">
-                          <label
-                            htmlFor="collab-role-description"
-                            className="block text-xs text-fg-3"
-                          >
-                            {t("collab.roleDescription", {
-                              defaultValue: "一行说明",
-                            })}
-                          </label>
-                          <Input
-                            id="collab-role-description"
-                            aria-label={t("collab.roleDescription", {
-                              defaultValue: "一行说明",
-                            })}
-                            maxLength={200}
-                            value={roleDraft.description}
-                            placeholder={t(
-                              "collab.roleDescriptionPlaceholder",
-                              {
-                                defaultValue: "简要说明这个角色的职责",
-                              },
-                            )}
-                            onChange={(event) =>
-                              setRoleDraft({
-                                ...roleDraft,
-                                description: event.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="space-y-1 sm:col-span-2">
-                          <label
-                            htmlFor="collab-role-prompt"
-                            className="block text-xs text-fg-3"
-                          >
-                            {t("collab.rolePrompt", {
-                              defaultValue: "角色提示词",
-                            })}
-                          </label>
-                          <Textarea
-                            id="collab-role-prompt"
-                            aria-label={t("collab.rolePrompt", {
-                              defaultValue: "角色提示词",
-                            })}
-                            rows={4}
-                            value={roleDraft.prompt}
-                            placeholder={t("collab.rolePromptPlaceholder", {
-                              defaultValue: "写入该角色给 Pi Worker 的指令",
-                            })}
-                            onChange={(event) =>
-                              setRoleDraft({
-                                ...roleDraft,
-                                prompt: event.target.value,
-                              })
-                            }
-                          />
-                        </div>
+              <div>
+                {roleDraft && (
+                  <div className="space-y-3 border-b border-border bg-subtle/40 px-5 py-4">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="collab-role-name"
+                          className="block text-xs text-fg-3"
+                        >
+                          {t("collab.roleName", { defaultValue: "角色名称" })}
+                        </label>
+                        <Input
+                          id="collab-role-name"
+                          aria-label={t("collab.roleName", {
+                            defaultValue: "角色名称",
+                          })}
+                          value={roleDraft.name}
+                          disabled={Boolean(roleDraft.originalName)}
+                          placeholder={t("collab.roleNamePlaceholder", {
+                            defaultValue: "例如 coder、builder",
+                          })}
+                          onChange={(event) =>
+                            setRoleDraft({
+                              ...roleDraft,
+                              name: event.target.value,
+                            })
+                          }
+                        />
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="solid"
-                          size="compact"
-                          onClick={() => saveRole.mutate(roleDraft)}
-                          disabled={
-                            busy ||
-                            !roleDraft.name.trim() ||
-                            !roleDraft.description.trim() ||
-                            !roleDraft.prompt.trim()
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="collab-role-access"
+                          className="block text-xs text-fg-3"
+                        >
+                          {t("collab.roleAccess", {
+                            defaultValue: "默认权限",
+                          })}
+                        </label>
+                        <Select
+                          value={roleDraft.access}
+                          onValueChange={(value) =>
+                            setRoleDraft({
+                              ...roleDraft,
+                              access: value as CollabRoleDraft["access"],
+                            })
                           }
                         >
-                          <Save className="size-4" />
-                          {t("collab.saveRole", { defaultValue: "保存角色" })}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="compact"
-                          onClick={() => setRoleDraft(null)}
-                          disabled={busy}
+                          <SelectTrigger
+                            id="collab-role-access"
+                            aria-label={t("collab.roleAccess", {
+                              defaultValue: "默认权限",
+                            })}
+                            className="w-full"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="exclusive">
+                              {t("collab.roleAccessExclusive", {
+                                defaultValue: "独占（可写/执行）",
+                              })}
+                            </SelectItem>
+                            <SelectItem value="read-only">
+                              {t("collab.roleAccessReadOnly", {
+                                defaultValue: "只读（并行）",
+                              })}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label
+                          htmlFor="collab-role-description"
+                          className="block text-xs text-fg-3"
                         >
-                          {t("collab.cancelRole", { defaultValue: "取消" })}
-                        </Button>
+                          {t("collab.roleDescription", {
+                            defaultValue: "一行说明",
+                          })}
+                        </label>
+                        <Input
+                          id="collab-role-description"
+                          aria-label={t("collab.roleDescription", {
+                            defaultValue: "一行说明",
+                          })}
+                          maxLength={200}
+                          value={roleDraft.description}
+                          placeholder={t("collab.roleDescriptionPlaceholder", {
+                            defaultValue: "简要说明这个角色的职责",
+                          })}
+                          onChange={(event) =>
+                            setRoleDraft({
+                              ...roleDraft,
+                              description: event.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label
+                          htmlFor="collab-role-prompt"
+                          className="block text-xs text-fg-3"
+                        >
+                          {t("collab.rolePrompt", {
+                            defaultValue: "角色提示词",
+                          })}
+                        </label>
+                        <Textarea
+                          id="collab-role-prompt"
+                          aria-label={t("collab.rolePrompt", {
+                            defaultValue: "角色提示词",
+                          })}
+                          rows={4}
+                          value={roleDraft.prompt}
+                          placeholder={t("collab.rolePromptPlaceholder", {
+                            defaultValue: "写入该角色给 Pi Worker 的指令",
+                          })}
+                          onChange={(event) =>
+                            setRoleDraft({
+                              ...roleDraft,
+                              prompt: event.target.value,
+                            })
+                          }
+                        />
                       </div>
                     </div>
-                  )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="solid"
+                        size="compact"
+                        onClick={() => saveRole.mutate(roleDraft)}
+                        disabled={
+                          busy ||
+                          !roleDraft.name.trim() ||
+                          !roleDraft.description.trim() ||
+                          !roleDraft.prompt.trim()
+                        }
+                      >
+                        <Save className="size-4" />
+                        {t("collab.saveRole", { defaultValue: "保存角色" })}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        onClick={() => setRoleDraft(null)}
+                        disabled={busy}
+                      >
+                        {t("collab.cancelRole", { defaultValue: "取消" })}
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
-                  {roleDefinitions.length > 0 ? (
-                    <div className="divide-y divide-border">
-                      {roleDefinitions.map((role) => (
-                        <div
-                          key={role.name}
-                          className="flex flex-wrap items-start gap-3 px-5 py-3.5"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-sm font-medium text-fg-1">
-                                {role.name}
-                              </span>
-                              <span
-                                className={cn(
-                                  "inline-flex items-center rounded-full px-2 py-0.5 text-caption",
-                                  role.access === "read-only"
-                                    ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                    : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-                                )}
-                              >
-                                {role.access === "read-only"
-                                  ? t("collab.roleAccessReadOnly", {
-                                      defaultValue: "只读（并行）",
-                                    })
-                                  : t("collab.roleAccessExclusive", {
-                                      defaultValue: "独占（可写/执行）",
-                                    })}
-                              </span>
-                            </div>
-                            <div className="text-xs text-fg-2">
-                              {role.description}
-                            </div>
-                            <div
-                              className="line-clamp-2 whitespace-pre-line text-xs text-fg-3"
-                              title={role.prompt}
+                {roleDefinitions.length > 0 ? (
+                  <div className="divide-y divide-border">
+                    {roleDefinitions.map((role) => (
+                      <div
+                        key={role.name}
+                        className="flex flex-wrap items-start gap-3 px-5 py-3.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-medium text-fg-1">
+                              {role.name}
+                            </span>
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full px-2 py-0.5 text-caption",
+                                role.access === "read-only"
+                                  ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                  : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                              )}
                             >
-                              {role.prompt}
-                            </div>
+                              {role.access === "read-only"
+                                ? t("collab.roleAccessReadOnly", {
+                                    defaultValue: "只读（并行）",
+                                  })
+                                : t("collab.roleAccessExclusive", {
+                                    defaultValue: "独占（可写/执行）",
+                                  })}
+                            </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="compact"
-                              aria-label={t("collab.editRoleLabel", {
-                                defaultValue: "编辑角色 {{name}}",
-                                name: role.name,
-                              })}
-                              onClick={() => startEditRole(role)}
-                              disabled={busy}
-                            >
-                              <Pencil className="size-4" />
-                              {t("collab.editRole", { defaultValue: "编辑" })}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="compact"
-                              className="text-fg-2 hover:text-destructive"
-                              aria-label={t("collab.deleteRoleLabel", {
-                                defaultValue: "删除角色 {{name}}",
-                                name: role.name,
-                              })}
-                              onClick={() => deleteRole.mutate(role.name)}
-                              disabled={busy}
-                            >
-                              <Trash2 className="size-4" />
-                              {t("collab.deleteRole", { defaultValue: "删除" })}
-                            </Button>
+                          <div className="text-xs text-fg-2">
+                            {role.description}
+                          </div>
+                          <div
+                            className="line-clamp-2 whitespace-pre-line text-xs text-fg-3"
+                            title={role.prompt}
+                          >
+                            {role.prompt}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="px-5 py-6 text-center text-sm text-fg-2">
-                      {t("collab.noRoles", { defaultValue: "暂无角色定义" })}
-                    </div>
-                  )}
-                </div>
-              )}
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="compact"
+                            aria-label={t("collab.editRoleLabel", {
+                              defaultValue: "编辑角色 {{name}}",
+                              name: role.name,
+                            })}
+                            onClick={() => startEditRole(role)}
+                            disabled={busy}
+                          >
+                            <Pencil className="size-4" />
+                            {t("collab.editRole", { defaultValue: "编辑" })}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="compact"
+                            className="text-fg-2 hover:text-destructive"
+                            aria-label={t("collab.deleteRoleLabel", {
+                              defaultValue: "删除角色 {{name}}",
+                              name: role.name,
+                            })}
+                            onClick={() => deleteRole.mutate(role.name)}
+                            disabled={busy}
+                          >
+                            <Trash2 className="size-4" />
+                            {t("collab.deleteRole", { defaultValue: "删除" })}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-5 py-6 text-center text-sm text-fg-2">
+                    {t("collab.noRoles", { defaultValue: "暂无角色定义" })}
+                  </div>
+                )}
+              </div>
             </section>
           </div>
         </div>
