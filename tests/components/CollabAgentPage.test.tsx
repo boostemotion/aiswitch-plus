@@ -490,7 +490,7 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("groups fixed sessions by main agent, expands the running group by default and toggles by header", async () => {
+  it("shows fixed sessions flat in the project with running rows first and toggles by project header", async () => {
     mockApi({
       workerCount: 3,
       workers: [
@@ -525,31 +525,40 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
 
-    const groupButton = (name: string) =>
-      screen
-        .getAllByRole("button", { name })
-        .find((button) => button.hasAttribute("aria-expanded"))!;
+    // 项目组内直接是会话行，没有内层主代理组头/折叠层。
     expect(await screen.findByText("claude-running")).toBeInTheDocument();
+    expect(screen.getByText("codex-session")).toBeInTheDocument();
     expect(screen.getByText("claude-review")).toBeInTheDocument();
-    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
-    expect(groupButton("Claude Code")).toHaveAttribute("aria-expanded", "true");
-    expect(groupButton("Codex")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText(/2 个会话/)).toBeInTheDocument();
-    expect(screen.getByText(/1 个会话/)).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((button) =>
+          button.getAttribute("aria-controls")?.startsWith("collab-agent-"),
+        ),
+    ).toHaveLength(0);
+    expect(screen.getByText(/3 个会话/)).toBeInTheDocument();
     expect(screen.getAllByText("只读并行")).toHaveLength(2);
+    // 运行中置顶，其后按最近活动倒序。
+    const ids = ["claude-running", "codex-session", "claude-review"].map(
+      (sessionId) => screen.getByText(sessionId),
+    );
+    expect(
+      ids[0].compareDocumentPosition(ids[1]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      ids[1].compareDocumentPosition(ids[2]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
-    fireEvent.click(groupButton("Codex"));
-    expect(await screen.findByText("codex-session")).toBeInTheDocument();
-    expect(screen.getByText("独占可写/执行")).toBeInTheDocument();
-
-    fireEvent.click(groupButton("Codex"));
-    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
-
-    fireEvent.click(groupButton("Claude Code"));
+    const projectToggle = screen.getByRole("button", { name: /D:\/project/ });
+    fireEvent.click(projectToggle);
+    expect(projectToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("claude-running")).not.toBeInTheDocument();
+
+    fireEvent.click(projectToggle);
+    expect(screen.getByText("claude-running")).toBeInTheDocument();
   });
 
-  it("expands the most recently used agent group when nothing is running", async () => {
+  it("shows all project rows by default when nothing is running", async () => {
     mockApi({
       workerCount: 3,
       workers: [
@@ -580,12 +589,12 @@ describe("CollabAgentPage", () => {
     renderPage();
 
     expect(await screen.findByText("opencode-recent")).toBeInTheDocument();
-    expect(screen.queryByText("codex-old")).not.toBeInTheDocument();
-    expect(screen.queryByText("unknown-session")).not.toBeInTheDocument();
+    expect(screen.getByText("codex-old")).toBeInTheDocument();
+    expect(screen.getByText("unknown-session")).toBeInTheDocument();
     expect(screen.getAllByText("未知主代理").length).toBeGreaterThan(0);
   });
 
-  it("filters fixed sessions by role/model search and shows matching groups", async () => {
+  it("filters fixed sessions by role/model search and shows matching rows", async () => {
     mockApi({
       workerCount: 2,
       workers: [
@@ -623,7 +632,7 @@ describe("CollabAgentPage", () => {
     expect(screen.getByText("没有匹配的固定会话。")).toBeInTheDocument();
   });
 
-  it("filters fixed sessions by main-agent chips", async () => {
+  it("filters fixed sessions by main-agent chips without creating agent groups", async () => {
     mockApi({
       workerCount: 2,
       workers: [
@@ -644,26 +653,23 @@ describe("CollabAgentPage", () => {
     renderPage();
     expect(await screen.findByText("codex-session")).toBeInTheDocument();
 
-    fireEvent.click(
-      screen
-        .getAllByRole("button", { name: "Claude Code" })
-        .find((button) => !button.hasAttribute("aria-expanded"))!,
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     expect(screen.getByText("claude-session")).toBeInTheDocument();
     expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((button) =>
+          button.getAttribute("aria-controls")?.startsWith("collab-agent-"),
+        ),
+    ).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
     expect(screen.getByText("codex-session")).toBeInTheDocument();
-    expect(screen.queryByText("claude-session")).not.toBeInTheDocument();
-    fireEvent.click(
-      screen
-        .getAllByRole("button", { name: "Claude Code" })
-        .find((button) => button.hasAttribute("aria-expanded"))!,
-    );
     expect(screen.getByText("claude-session")).toBeInTheDocument();
   });
 
-  it("orders agent groups and rows by recent activity with running rows first and chips following group order", async () => {
+  it("orders project rows by recent activity with running rows first and chips following agent recency", async () => {
     mockApi({
       workerCount: 6,
       workers: [
@@ -723,16 +729,14 @@ describe("CollabAgentPage", () => {
     renderPage();
     expect(await screen.findByText("codex-running")).toBeInTheDocument();
 
-    const groupHeaders = screen
-      .getAllByRole("button")
-      .filter((button) =>
-        button.getAttribute("aria-controls")?.startsWith("collab-agent-"),
-      );
-    const groupLabels = groupHeaders.map((button) =>
-      button.textContent?.trim(),
-    );
-    expect(groupLabels).toEqual(["Claude Code", "Codex", "OpenCode"]);
-
+    // 没有内层主代理组头；chips 仍按各主代理最近活动排序。
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((button) =>
+          button.getAttribute("aria-controls")?.startsWith("collab-agent-"),
+        ),
+    ).toHaveLength(0);
     const pressedLabels = screen
       .getAllByRole("button")
       .filter((button) => button.hasAttribute("aria-pressed"))
@@ -740,33 +744,24 @@ describe("CollabAgentPage", () => {
     const chips = pressedLabels.slice(pressedLabels.indexOf("全部"));
     expect(chips).toEqual(["全部", "Claude Code", "Codex", "OpenCode"]);
 
-    // The running Codex group is expanded by default even though the
-    // Claude Code group is first by recent activity.
-    expect(screen.getByText("codex-running")).toBeInTheDocument();
-    expect(screen.queryByText("claude-newest")).not.toBeInTheDocument();
-    expect(screen.queryByText("opencode-old")).not.toBeInTheDocument();
-
-    const rowOrder = ["codex-running", "codex-newer-done", "codex-mid"].map(
-      (sessionId) => screen.getByText(sessionId),
+    // 项目内扁平排序：运行中置顶，其后最近活动倒序，无时间最后。
+    const expectedOrder = [
+      "codex-running",
+      "claude-newest",
+      "codex-newer-done",
+      "codex-mid",
+      "opencode-old",
+      "claude-notime",
+    ];
+    const rowOrder = expectedOrder.map((sessionId) =>
+      screen.getByText(sessionId),
     );
-    expect(
-      rowOrder[0].compareDocumentPosition(rowOrder[1]) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      rowOrder[1].compareDocumentPosition(rowOrder[2]) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    const claudeHeader = groupHeaders.find((button) =>
-      button.textContent?.includes("Claude Code"),
-    )!;
-    fireEvent.click(claudeHeader);
-    const newest = screen.getByText("claude-newest");
-    const notime = screen.getByText("claude-notime");
-    expect(
-      newest.compareDocumentPosition(notime) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    for (let index = 0; index < rowOrder.length - 1; index += 1) {
+      expect(
+        rowOrder[index].compareDocumentPosition(rowOrder[index + 1]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
   });
 
   it("resets only the fixed worker role shown in the session list", async () => {
@@ -1101,6 +1096,31 @@ describe("CollabAgentPage", () => {
     );
   });
 
+  it("shows hover help beside the page title", async () => {
+    renderPage();
+    const titleHelp = await screen.findByRole("button", {
+      name: "协作代理说明",
+    });
+    expect(
+      screen.getByRole("heading", { name: "协作代理" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/固定 Pi 子代理协作/)).toHaveLength(1);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(titleHelp);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /固定 Pi 子代理协作/,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows hover help beside section titles", async () => {
     renderPage();
     const queueHelp = await screen.findByRole("button", {
@@ -1148,6 +1168,54 @@ describe("CollabAgentPage", () => {
     }
   });
 
+  it("uses the same far-right collapse button with visible text for config and roles", async () => {
+    renderPage();
+
+    // 协作配置默认展开：按钮显示「收起」，位于标题行右侧（在标题之后）。
+    const configToggle = await screen.findByRole("button", {
+      name: "收起协作配置",
+    });
+    expect(configToggle).toHaveTextContent("收起");
+    expect(configToggle).toHaveAttribute("aria-expanded", "true");
+    expect(configToggle).toHaveAttribute("aria-controls", "collab-config-body");
+    const configHeading = screen.getByRole("heading", { name: "协作配置" });
+    expect(
+      configHeading.compareDocumentPosition(configToggle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 角色定义默认收起：同一组件/类名，显示「展开」，且位于「添加角色」之后（最右侧）。
+    const rolesToggle = screen.getByRole("button", { name: "展开角色定义" });
+    expect(rolesToggle).toHaveTextContent("展开");
+    expect(rolesToggle).toHaveAttribute("aria-expanded", "false");
+    expect(rolesToggle).toHaveAttribute(
+      "aria-controls",
+      "collab-role-definitions",
+    );
+    expect(rolesToggle.className).toBe(configToggle.className);
+    const addRole = screen.getByRole("button", { name: /添加角色/ });
+    expect(
+      addRole.compareDocumentPosition(rolesToggle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(configToggle);
+    expect(
+      screen.getByRole("button", { name: "展开协作配置" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByRole("button", { name: "展开协作配置" }),
+    ).toHaveTextContent("展开");
+
+    fireEvent.click(rolesToggle);
+    expect(
+      screen.getByRole("button", { name: "收起角色定义" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("button", { name: "收起角色定义" }),
+    ).toHaveTextContent("收起");
+  });
+
   it("merges Pi config and main-agent access into one collapsible card", async () => {
     renderPage();
     expect(
@@ -1186,14 +1254,16 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("groups fixed sessions by project then main agent and collapses the project", async () => {
+  it("shows fixed sessions flat under the project group and collapses the project", async () => {
     renderPage();
     const projectToggle = await screen.findByRole("button", {
       name: /D:\/project/,
     });
     expect(projectToggle).toHaveAttribute("aria-expanded", "true");
-    // 主代理筛选 chip 与内层主代理组头都叫 Codex。
-    expect(screen.getAllByRole("button", { name: "Codex" }).length).toBe(2);
+    // 不再有内层主代理组头：只剩筛选 chip 这一个 Codex 按钮；
+    // 行内以文本标签标明主代理。
+    expect(screen.getAllByRole("button", { name: "Codex" })).toHaveLength(1);
+    expect(screen.getAllByText("Codex").length).toBeGreaterThan(0);
     expect(await screen.findByText("session-1")).toBeInTheDocument();
 
     fireEvent.click(projectToggle);

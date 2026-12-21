@@ -74,12 +74,15 @@ describe("collapsed sidebar width across densities", () => {
     setDensity("compact");
   });
 
-  it("keeps the collab help tip available in the collapsed rail", async () => {
+  it("renders the collab rail item without a help tip", async () => {
     renderSidebar();
     expect(
-      await screen.findByRole("button", { name: "nav.collabHelpTitle" }),
+      await screen.findByRole("button", { name: "nav.collab" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("nav.collabHelpBody").length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("button", { name: "nav.collabHelpTitle" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("nav.collabHelpBody")).not.toBeInTheDocument();
   });
 
   it("uses narrower rail widths than legacy 72px/84px with comfortable wider than compact", () => {
