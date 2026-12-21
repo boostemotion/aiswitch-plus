@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabAgentPage } from "@/components/collab/CollabAgentPage";
 
@@ -23,8 +29,8 @@ vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.3.0",
-  installedBridgeVersion: "1.3.0",
+  bridgeVersion: "1.4.0",
+  installedBridgeVersion: "1.4.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -37,6 +43,7 @@ const baseStatus = {
   workers: [
     {
       project: "D:/project",
+      mainAgent: "codex",
       role: "coder",
       accessMode: "exclusive",
       sessionId: "session-1",
@@ -44,6 +51,7 @@ const baseStatus = {
       thinking: "high",
       runs: 2,
       lastStatus: "done",
+      lastUsedAt: "2026-01-01T00:00:00.000Z",
       lastError: "",
       lastJobId: "job-1",
       lastSummary: "Fixed login flow and verified tests.",
@@ -73,8 +81,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.3.0",
-      installedSkillVersion: "1.3.0",
+      skillVersion: "1.4.0",
+      installedSkillVersion: "1.4.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -82,8 +90,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.3.0",
-      installedSkillVersion: "1.3.0",
+      skillVersion: "1.4.0",
+      installedSkillVersion: "1.4.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -91,8 +99,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.3.0",
-      installedSkillVersion: "1.3.0",
+      skillVersion: "1.4.0",
+      installedSkillVersion: "1.4.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -195,10 +203,11 @@ function mockApi(
     models?: typeof models;
     modelsError?: Error;
     nextStatus?: Partial<typeof baseStatus>;
+    queue?: ReturnType<typeof defaultQueue>;
   } = {},
 ) {
   const current = { ...baseStatus, ...statusOverride };
-  let queueState = defaultQueue();
+  let queueState = structuredClone(options.queue ?? defaultQueue());
   const recountQueue = () => {
     const counts = { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
     for (const entry of queueState.entries) {
@@ -364,12 +373,33 @@ describe("CollabAgentPage", () => {
       screen.getByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
     expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.3.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.3.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.4.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.4.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
     expect(api.invoke).not.toHaveBeenCalledWith("install_collab_all");
+  });
+
+  it("places the queue section above fixed sessions and role definitions below them", async () => {
+    renderPage();
+    const queueHeading = await screen.findByRole("heading", {
+      name: "队列任务",
+    });
+    const workersHeading = screen.getByRole("heading", {
+      name: "固定会话",
+    });
+    const rolesHeading = screen.getByRole("heading", {
+      name: "角色定义",
+    });
+    expect(
+      queueHeading.compareDocumentPosition(workersHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      workersHeading.compareDocumentPosition(rolesHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("offers install when missing and update-all when bridge or skills are outdated", async () => {
@@ -418,8 +448,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.3.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.3.0")).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 unknown -> 1.4.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.4.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -460,70 +490,283 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("collapses fixed-session projects by default and remembers expansion", async () => {
-    window.localStorage.removeItem(EXPANDED_PROJECTS_KEY);
-    mockApi();
-    renderPage();
-
-    expect((await screen.findAllByText("D:/project")).length).toBeGreaterThan(
-      0,
-    );
-    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
-    const projectButton = screen.getByRole("button", { name: /D:\/project/ });
-    expect(projectButton).toHaveAttribute("aria-expanded", "false");
-
-    fireEvent.click(projectButton);
-    expect(await screen.findByText("session-1")).toBeInTheDocument();
-    expect(projectButton).toHaveAttribute("aria-expanded", "true");
-    expect(
-      JSON.parse(window.localStorage.getItem(EXPANDED_PROJECTS_KEY) ?? "[]"),
-    ).toContain("D:/project");
-
-    fireEvent.click(projectButton);
-    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
-  });
-
-  it("groups multiple roles under one project and marks read-only roles", async () => {
+  it("groups fixed sessions by main agent, expands the running group by default and toggles by header", async () => {
     mockApi({
       workerCount: 3,
       workers: [
         {
           ...baseStatus.workers[0],
+          mainAgent: "codex",
           role: "coder",
           accessMode: "exclusive",
-          sessionId: "coder-session",
+          sessionId: "codex-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-03T00:00:00.000Z",
         },
         {
           ...baseStatus.workers[0],
+          mainAgent: "claude",
           role: "explore",
           accessMode: "read-only",
-          sessionId: "explore-session",
+          sessionId: "claude-running",
+          lastStatus: "running",
+          lastUsedAt: "2026-01-02T00:00:00.000Z",
         },
         {
           ...baseStatus.workers[0],
-          project: "D:/other-project",
+          mainAgent: "claude",
           role: "reviewer",
           accessMode: "read-only",
-          sessionId: "review-session",
+          sessionId: "claude-review",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
         },
       ],
     });
-    window.localStorage.setItem(
-      EXPANDED_PROJECTS_KEY,
-      JSON.stringify(["D:/project", "D:/other-project"]),
-    );
     renderPage();
-    expect((await screen.findAllByText("D:/project")).length).toBeGreaterThan(
-      0,
-    );
-    expect(screen.getByText("D:/other-project")).toBeInTheDocument();
-    expect(screen.getByText("explore-session")).toBeInTheDocument();
-    expect(screen.getByText("review-session")).toBeInTheDocument();
-    expect(
-      screen.getByText("2 个角色 · 1 个独占 · 1 个只读"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("独占可写/执行")).toBeInTheDocument();
+
+    const groupButton = (name: string) =>
+      screen
+        .getAllByRole("button", { name })
+        .find((button) => button.hasAttribute("aria-expanded"))!;
+    expect(await screen.findByText("claude-running")).toBeInTheDocument();
+    expect(screen.getByText("claude-review")).toBeInTheDocument();
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    expect(groupButton("Claude Code")).toHaveAttribute("aria-expanded", "true");
+    expect(groupButton("Codex")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(/2 个会话/)).toBeInTheDocument();
+    expect(screen.getByText(/1 个会话/)).toBeInTheDocument();
     expect(screen.getAllByText("只读并行")).toHaveLength(2);
+
+    fireEvent.click(groupButton("Codex"));
+    expect(await screen.findByText("codex-session")).toBeInTheDocument();
+    expect(screen.getByText("独占可写/执行")).toBeInTheDocument();
+
+    fireEvent.click(groupButton("Codex"));
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+
+    fireEvent.click(groupButton("Claude Code"));
+    expect(screen.queryByText("claude-running")).not.toBeInTheDocument();
+  });
+
+  it("expands the most recently used agent group when nothing is running", async () => {
+    mockApi({
+      workerCount: 3,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          sessionId: "codex-old",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "opencode",
+          sessionId: "opencode-recent",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "",
+          wakeAgent: "",
+          sessionId: "unknown-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    });
+    renderPage();
+
+    expect(await screen.findByText("opencode-recent")).toBeInTheDocument();
+    expect(screen.queryByText("codex-old")).not.toBeInTheDocument();
+    expect(screen.queryByText("unknown-session")).not.toBeInTheDocument();
+    expect(screen.getAllByText("未知主代理").length).toBeGreaterThan(0);
+  });
+
+  it("filters fixed sessions by role/model search and shows matching groups", async () => {
+    mockApi({
+      workerCount: 2,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          role: "coder",
+          model: "model-alpha",
+          sessionId: "codex-session",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "claude",
+          role: "explore",
+          accessMode: "read-only",
+          model: "model-beta",
+          sessionId: "explore-session",
+        },
+      ],
+    });
+    renderPage();
+    const search = await screen.findByLabelText("搜索固定会话");
+    expect(screen.getByText("codex-session")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "explore" } });
+    expect(screen.getByText("explore-session")).toBeInTheDocument();
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Claude Code").length).toBeGreaterThan(0);
+
+    fireEvent.change(search, { target: { value: "MODEL-ALPHA" } });
+    expect(screen.getByText("codex-session")).toBeInTheDocument();
+    expect(screen.queryByText("explore-session")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "zzz-no-match" } });
+    expect(screen.getByText("没有匹配的固定会话。")).toBeInTheDocument();
+  });
+
+  it("filters fixed sessions by main-agent chips", async () => {
+    mockApi({
+      workerCount: 2,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          sessionId: "codex-session",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "claude",
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "claude-session",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("codex-session")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: "Claude Code" })
+        .find((button) => !button.hasAttribute("aria-expanded"))!,
+    );
+    expect(screen.getByText("claude-session")).toBeInTheDocument();
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    expect(screen.getByText("codex-session")).toBeInTheDocument();
+    expect(screen.queryByText("claude-session")).not.toBeInTheDocument();
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: "Claude Code" })
+        .find((button) => button.hasAttribute("aria-expanded"))!,
+    );
+    expect(screen.getByText("claude-session")).toBeInTheDocument();
+  });
+
+  it("orders agent groups and rows by recent activity with running rows first and chips following group order", async () => {
+    mockApi({
+      workerCount: 6,
+      workers: [
+        // Intentionally scrambled input order.
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "opencode",
+          role: "coder",
+          sessionId: "opencode-old",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          role: "reviewer",
+          accessMode: "read-only",
+          sessionId: "codex-newer-done",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-04T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "codex-running",
+          lastStatus: "running",
+          lastUsedAt: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          role: "builder",
+          sessionId: "codex-mid",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-03T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "claude",
+          role: "coder",
+          sessionId: "claude-newest",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "claude",
+          role: "builder",
+          sessionId: "claude-notime",
+          lastStatus: "done",
+          lastUsedAt: "",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("codex-running")).toBeInTheDocument();
+
+    const groupHeaders = screen
+      .getAllByRole("button")
+      .filter((button) =>
+        button.getAttribute("aria-controls")?.startsWith("collab-agent-"),
+      );
+    const groupLabels = groupHeaders.map((button) =>
+      button.textContent?.trim(),
+    );
+    expect(groupLabels).toEqual(["Claude Code", "Codex", "OpenCode"]);
+
+    const pressedLabels = screen
+      .getAllByRole("button")
+      .filter((button) => button.hasAttribute("aria-pressed"))
+      .map((button) => button.textContent?.trim());
+    const chips = pressedLabels.slice(pressedLabels.indexOf("全部"));
+    expect(chips).toEqual(["全部", "Claude Code", "Codex", "OpenCode"]);
+
+    // The running Codex group is expanded by default even though the
+    // Claude Code group is first by recent activity.
+    expect(screen.getByText("codex-running")).toBeInTheDocument();
+    expect(screen.queryByText("claude-newest")).not.toBeInTheDocument();
+    expect(screen.queryByText("opencode-old")).not.toBeInTheDocument();
+
+    const rowOrder = ["codex-running", "codex-newer-done", "codex-mid"].map(
+      (sessionId) => screen.getByText(sessionId),
+    );
+    expect(
+      rowOrder[0].compareDocumentPosition(rowOrder[1]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      rowOrder[1].compareDocumentPosition(rowOrder[2]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const claudeHeader = groupHeaders.find((button) =>
+      button.textContent?.includes("Claude Code"),
+    )!;
+    fireEvent.click(claudeHeader);
+    const newest = screen.getByText("claude-newest");
+    const notime = screen.getByText("claude-notime");
+    expect(
+      newest.compareDocumentPosition(notime) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("resets only the fixed worker role shown in the session list", async () => {
@@ -553,7 +796,9 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByRole("heading", { name: "角色定义" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/权限由桥接器强制执行/)).toBeInTheDocument();
+    expect(screen.getAllByText(/权限由桥接器强制执行/).length).toBeGreaterThan(
+      0,
+    );
     expect(screen.getByRole("button", { name: "添加角色" })).toBeEnabled();
 
     const expandToggle = screen.getByRole("button", {
@@ -708,11 +953,16 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByRole("heading", { name: "队列任务" }),
     ).toBeInTheDocument();
+    expect(await screen.findByText(/待处理 2 · 运行中 1/)).toBeInTheDocument();
+    expect(screen.getByText("失败 1")).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
-      ),
-    ).toBeInTheDocument();
+      screen.queryAllByText(/已取消/).filter((el) => !el.closest(".sr-only")),
+    ).toHaveLength(0);
+    expect(screen.queryByText(/job-done/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/job-failed/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重试任务 q-failed" }),
+    ).not.toBeInTheDocument();
     expect(api.invoke).toHaveBeenCalledWith("get_collab_queue", {
       project: "D:/project",
     });
@@ -721,7 +971,7 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/job job-runn…/)).toBeInTheDocument();
     expect(screen.getByText(/优先级 5/)).toBeInTheDocument();
-    expect(screen.getByText(/尝试 2 次/)).toBeInTheDocument();
+    expect(screen.getByText(/尝试 1 次/)).toBeInTheDocument();
 
     const multiButton = screen.getByRole("button", { name: "主多子协作" });
     expect(multiButton).toHaveAttribute("aria-pressed", "true");
@@ -755,9 +1005,7 @@ describe("CollabAgentPage", () => {
       void args;
     });
     renderPage();
-    await screen.findByText(
-      "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
-    );
+    await screen.findByText(/待处理 2 · 运行中 1/);
     fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
@@ -771,11 +1019,13 @@ describe("CollabAgentPage", () => {
     );
   });
 
-  it("cancels pending and running queue tasks and retries failed ones", async () => {
+  it("cancels pending and running queue tasks and hides finished entries", async () => {
     renderPage();
-    await screen.findByText(
-      "待处理 2 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 0",
-    );
+    await screen.findByText(/待处理 2 · 运行中 1/);
+    expect(screen.getByText("失败 1")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重试任务 q-failed" }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "取消任务 q-pending" }));
     await waitFor(() =>
@@ -784,24 +1034,13 @@ describe("CollabAgentPage", () => {
         id: "q-pending",
       }),
     );
+    expect(await screen.findByText(/待处理 1 · 运行中 1/)).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        "待处理 1 · 运行中 1 · 已完成 1 · 失败 1 · 已取消 1",
-      ),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "重试任务 q-failed" }));
-    await waitFor(() =>
-      expect(api.invoke).toHaveBeenCalledWith("retry_collab_queue_task", {
-        project: "D:/project",
-        id: "q-failed",
-      }),
-    );
+      screen.queryByRole("button", { name: "取消任务 q-pending" }),
+    ).not.toBeInTheDocument();
     expect(
-      await screen.findByText(
-        "待处理 1 · 运行中 2 · 已完成 1 · 失败 0 · 已取消 1",
-      ),
-    ).toBeInTheDocument();
+      screen.queryAllByText(/已取消/).filter((el) => !el.closest(".sr-only")),
+    ).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "取消任务 q-running" }));
     await waitFor(() =>
@@ -816,6 +1055,40 @@ describe("CollabAgentPage", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("shows the queue empty state when only finished tasks exist", async () => {
+    const seed = defaultQueue();
+    mockApi(
+      {},
+      {
+        queue: {
+          project: "D:/project",
+          mode: "queue",
+          entries: [
+            seed.entries[2],
+            seed.entries[3],
+            {
+              ...seed.entries[0],
+              id: "q-cancelled",
+              status: "cancelled",
+              priority: 0,
+              jobId: "",
+            },
+          ],
+          counts: { pending: 0, running: 0, done: 1, failed: 1, cancelled: 1 },
+        },
+      },
+    );
+    renderPage();
+    expect(await screen.findByText("暂无队列任务。")).toBeInTheDocument();
+    expect(screen.getByText(/待处理 0 · 运行中 0/)).toBeInTheDocument();
+    expect(
+      screen.queryAllByText(/已取消/).filter((el) => !el.closest(".sr-only")),
+    ).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "重试任务 q-failed" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the no-project queue state without requesting the queue", async () => {
     mockApi({ workers: [] });
     renderPage();
@@ -826,6 +1099,53 @@ describe("CollabAgentPage", () => {
       "get_collab_queue",
       expect.anything(),
     );
+  });
+
+  it("shows hover help beside section titles", async () => {
+    renderPage();
+    const queueHelp = await screen.findByRole("button", {
+      name: "队列说明",
+    });
+    expect(
+      screen.getByRole("button", { name: "固定会话说明" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Pi 编码代理配置" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "桥接器状态" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "主代理接入说明" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "项目模式说明" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "角色定义说明" }),
+    ).toBeInTheDocument();
+
+    // Before hovering, only HelpTip's sr-only copy is present; no card.
+    expect(
+      screen.getAllByText(/已完成、失败和已取消的条目不在页面显示/),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(queueHelp);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /只显示待处理和运行中的任务/,
+      );
+      expect(
+        screen.getAllByText(/已完成、失败和已取消的条目不在页面显示/),
+      ).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens the fixed worker's Pi session history", async () => {

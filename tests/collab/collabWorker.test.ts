@@ -347,9 +347,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       ["--role", "builder", "--prompt", "TASK_OK B", "--no-wake"],
       env,
     );
-    expect(busy.result.status).not.toBe(0);
-    expect(busy.json.ok).toBe(false);
-    expect(busy.json.code).toBe("PROJECT_BUSY");
+    expect(busy.result.status).toBe(0);
+    expect(busy.json.ok).toBe(true);
+    expect(busy.json.enqueued).toBe(true);
+    expect(busy.json.status).toBe("pending");
+    expect(busy.json.busyJobId).toBe(first.json.jobId);
 
     const second = send(
       root,
@@ -370,12 +372,15 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(firstDone.state.runs).toBe(1);
     expect(secondDone.state.runs).toBe(1);
     expect(firstDone.state.sessionId).not.toBe(secondDone.state.sessionId);
+    await waitForQueue(root, project, (items) =>
+      items.every((item) => item.status === "done"),
+    );
   });
 
   it("enforces one exclusive worker per project while allowing parallel read-only roles", async () => {
     const { root, project, env } = makeWorkspace();
     const argsLog = path.join(root, "pi-args.log");
-    env.MOCK_PI_SLEEP_MS = "1200";
+    env.MOCK_PI_SLEEP_MS = "800";
     env.MOCK_PI_ARGS_LOG = argsLog;
 
     const writer = send(
@@ -406,14 +411,22 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(writer.json).toMatchObject({ ok: true, accessMode: "exclusive" });
     expect(explore.json).toMatchObject({ ok: true, accessMode: "read-only" });
     expect(reviewer.json).toMatchObject({ ok: true, accessMode: "read-only" });
-    expect(duplicateExplore.json.ok).toBe(false);
-    expect(duplicateExplore.json.code).toBe("PROJECT_BUSY");
+    expect(duplicateExplore.json.ok).toBe(true);
+    expect(duplicateExplore.json.enqueued).toBe(true);
+    expect(duplicateExplore.json.status).toBe("pending");
 
     await Promise.all([
       waitForTerminal(root, project, writer.json.jobId),
-      waitForTerminal(root, project, explore.json.jobId),
       waitForTerminal(root, project, reviewer.json.jobId),
     ]);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.find((item) => item.id === duplicateExplore.json.id)?.status ===
+        "done",
+    );
+    expect(readJob(root, explore.json.jobId).status).toBe("done");
 
     expect(readState(root, project, "coder").accessMode).toBe("exclusive");
     expect(readState(root, project, "explore").accessMode).toBe("read-only");
@@ -437,7 +450,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(toolsFor("writer")).toContain("write");
     expect(toolsFor("explore")).toBe("read,grep,find,ls");
     expect(toolsFor("reviewer")).toBe("read,grep,find,ls");
-  });
+  }, 15000);
 
   it("builds the right wake argv for Codex, Claude and OpenCode main sessions", async () => {
     const cases: Array<{
@@ -819,7 +832,7 @@ describe("aiswitch-collab worker bridge v2", () => {
       }),
       "utf8",
     );
-    env.MOCK_PI_SLEEP_MS = "700";
+    env.MOCK_PI_SLEEP_MS = "400";
 
     const coder = send(
       root,
@@ -836,8 +849,10 @@ describe("aiswitch-collab worker bridge v2", () => {
       ["--role", "coder", "--prompt", "TASK_OK coder2", "--no-wake"],
       env,
     );
-    expect(busySameRole.result.status).not.toBe(0);
-    expect(busySameRole.json.code).toBe("PROJECT_BUSY");
+    expect(busySameRole.result.status).toBe(0);
+    expect(busySameRole.json.enqueued).toBe(true);
+    expect(busySameRole.json.status).toBe("pending");
+    expect(busySameRole.json.busyJobId).toBe(coder.json.jobId);
 
     const builderBusy = send(
       root,
@@ -845,10 +860,23 @@ describe("aiswitch-collab worker bridge v2", () => {
       ["--role", "builder", "--prompt", "TASK_OK builder", "--no-wake"],
       env,
     );
-    expect(builderBusy.result.status).not.toBe(0);
-    expect(builderBusy.json.code).toBe("PROJECT_BUSY");
+    expect(builderBusy.result.status).toBe(0);
+    expect(builderBusy.json.enqueued).toBe(true);
+    expect(builderBusy.json.status).toBe("pending");
 
     const coderDone = await waitForTerminal(root, project, coder.json.jobId);
+    const queuedDone = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.length === 2 && items.every((item) => item.status === "done"),
+    );
+    expect(
+      queuedDone.find((item) => item.id === busySameRole.json.id)?.status,
+    ).toBe("done");
+    expect(
+      queuedDone.find((item) => item.id === builderBusy.json.id)?.status,
+    ).toBe("done");
     const builderAfter = send(
       root,
       project,
@@ -866,7 +894,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(coderDone.job.sessionId).toBe("legacy-coder-session");
     expect(coderDone.state.role).toBe("coder");
     expect(coderDone.state.sessionId).toBe("legacy-coder-session");
-    expect(coderDone.state.runs).toBe(3);
+    expect(coderDone.state.runs).toBeGreaterThanOrEqual(3);
     expect(fs.existsSync(stateFile(root, project, "coder"))).toBe(true);
 
     expect(builderDone.job.role).toBe("builder");
@@ -1125,9 +1153,18 @@ describe("aiswitch-collab worker bridge v2", () => {
       ["--role", "rebel", "--prompt", "TASK_OK rebel", "--no-wake"],
       env,
     );
-    expect(rebelWhileCoder.result.status).not.toBe(0);
-    expect(rebelWhileCoder.json.code).toBe("PROJECT_BUSY");
+    expect(rebelWhileCoder.result.status).toBe(0);
+    expect(rebelWhileCoder.json.enqueued).toBe(true);
+    expect(rebelWhileCoder.json.status).toBe("pending");
+    expect(rebelWhileCoder.json.busyJobId).toBe(coder.json.jobId);
     await waitForTerminal(root, project, coder.json.jobId);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.find((item) => item.id === rebelWhileCoder.json.id)?.status ===
+        "done",
+    );
   });
 
   it("activates a project on first dispatch and persists explicit project controls", async () => {
@@ -1238,12 +1275,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.3.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.4.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.3.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.4.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1257,7 +1294,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.3.0");
+    expect(status.json.bridgeVersion).toBe("1.4.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -2056,6 +2093,162 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(entries.find((item) => item.id === second.json.id)?.attempts).toBe(
       1,
     );
+  });
+
+  it("queues instead of failing when send collides with a busy exclusive slot", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "queue-busy-send-args.log");
+    env.MOCK_PI_SLEEP_MS = "1200";
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    const direct = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK busy-first", "--no-wake"],
+      env,
+      {},
+    );
+    expect(direct.result.status).toBe(0);
+    expect(direct.json.ok).toBe(true);
+    expect(direct.json.dispatched).toBe(true);
+
+    const busy = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK busy-second", "--no-wake"],
+      env,
+      {},
+    );
+    expect(busy.result.status).toBe(0);
+    expect(busy.json.ok).toBe(true);
+    expect(busy.json.enqueued).toBe(true);
+    expect(busy.json.queueId).toBeTruthy();
+    expect(busy.json.id).toBe(busy.json.queueId);
+    expect(busy.json.status).toBe("pending");
+    expect(busy.json.busyJobId).toBe(direct.json.jobId);
+    expect(readQueueEntries(root, project)).toHaveLength(1);
+    expect(readQueueEntries(root, project)[0].status).toBe("pending");
+
+    const duplicate = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK busy-second", "--no-wake"],
+      env,
+      {},
+    );
+    expect(duplicate.result.status).toBe(0);
+    expect(duplicate.json.enqueued).toBe(true);
+    expect(duplicate.json.deduped).toBe(true);
+    expect(duplicate.json.id).toBe(busy.json.id);
+    expect(readQueueEntries(root, project)).toHaveLength(1);
+
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "done",
+    );
+    expect(entries[0].id).toBe(busy.json.id);
+    expect(entries[0].attempts).toBe(1);
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].at(-1)).toContain("TASK_OK busy-first");
+    expect(calls[1].at(-1)).toContain("TASK_OK busy-second");
+  });
+
+  it("prunes finished queue entries to the most recent 100 during reconciliation", async () => {
+    const { root, project, env } = makeWorkspace();
+    const projectsDirPath = path.join(root, "projects");
+    fs.mkdirSync(projectsDirPath, { recursive: true });
+    const base = Date.UTC(2026, 0, 1);
+    const finished = Array.from({ length: 105 }, (_, index) => {
+      const n = index + 1;
+      const at = new Date(base + n * 60000).toISOString();
+      return {
+        id: `q-f${String(n).padStart(3, "0")}`,
+        project,
+        role: "coder",
+        brief: `TASK finished ${n}`,
+        briefFile: "",
+        priority: 0,
+        dependsOn: [],
+        attempts: 1,
+        blocked: false,
+        blockedReason: "",
+        accessMode: "exclusive",
+        status: n <= 6 ? "cancelled" : n % 3 === 0 ? "failed" : "done",
+        jobId: `job-${n}`,
+        createdAt: at,
+        updatedAt: at,
+        startedAt: at,
+        finishedAt: at,
+        cancelledAt: n <= 6 ? at : null,
+        cancelRequested: false,
+        summary: "done",
+        error: "",
+        logPath: "",
+        roleSource: "fallback",
+        roleDefinition: {
+          name: "coder",
+          description: "",
+          prompt: "",
+          access: "exclusive",
+        },
+        rolePrompt: "",
+        roleDescription: "",
+        noWake: true,
+        mainAgent: "",
+        mainSessionId: "",
+        wakeStatus: "skipped",
+        wakeAgent: "",
+        wakeError: "",
+        wakeFinishedAt: null,
+      };
+    });
+    const pending = [1, 2].map((n) => ({
+      ...finished[0],
+      id: `q-pending-${n}`,
+      status: "pending",
+      brief: `TASK_OK pending-active-${n}`,
+      jobId: "",
+      finishedAt: null,
+      cancelledAt: null,
+      attempts: 0,
+    }));
+    const queueFile = path.join(
+      projectsDirPath,
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      JSON.stringify([...finished, ...pending]),
+      "utf8",
+    );
+
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.entries).toHaveLength(102);
+    const ids = listed.json.entries.map((entry: any) => entry.id);
+    expect(ids).toContain("q-f105");
+    expect(ids).toContain("q-f006");
+    expect(ids).not.toContain("q-f001");
+    expect(ids).not.toContain("q-f005");
+    expect(ids).toContain("q-pending-1");
+    expect(ids).toContain("q-pending-2");
+    expect(
+      listed.json.entries.find((entry: any) => entry.id === "q-f006")?.status,
+    ).toBe("cancelled");
+
+    const stored = JSON.parse(fs.readFileSync(queueFile, "utf8"));
+    expect(stored).toHaveLength(102);
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

@@ -26,7 +26,7 @@ const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.3.0";
+const BRIDGE_VERSION = "1.4.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -655,6 +655,7 @@ function ensureProjectActivated(project) {
 }
 
 const QUEUE_READ_ONLY_LIMIT = 3;
+const QUEUE_FINISHED_LIMIT = 100;
 
 function parseQueueConfig(config) {
   const maxRaw = config?.queueMaxReadOnlyParallel ?? QUEUE_READ_ONLY_LIMIT;
@@ -841,6 +842,29 @@ function syncQueueEntryFromJob(project, finishedJob) {
   return entry;
 }
 
+function pruneFinishedQueueEntries(entries) {
+  const finishedStatuses = new Set(["done", "failed", "cancelled"]);
+  const finished = entries.filter((entry) =>
+    finishedStatuses.has(entry.status),
+  );
+  if (finished.length <= QUEUE_FINISHED_LIMIT) return entries;
+  const keep = new Set();
+  for (const entry of entries) {
+    if (finishedStatuses.has(entry.status)) continue;
+    for (const depId of entry.dependsOn || []) keep.add(depId);
+  }
+  const timeOf = (entry) =>
+    Date.parse(entry.finishedAt || entry.updatedAt || entry.createdAt || "") ||
+    0;
+  const sorted = [...finished].sort((a, b) => timeOf(b) - timeOf(a));
+  for (const entry of sorted.slice(0, QUEUE_FINISHED_LIMIT)) {
+    keep.add(entry.id);
+  }
+  return entries.filter(
+    (entry) => !finishedStatuses.has(entry.status) || keep.has(entry.id),
+  );
+}
+
 function reconcileQueue(project) {
   const entries = readQueueEntries(project);
   const timeoutMs = queueSettings().runningTimeoutMs;
@@ -965,8 +989,10 @@ function reconcileQueue(project) {
       changed = true;
     }
   }
-  if (changed) writeQueueEntries(project, entries);
-  return entries;
+  const pruned = pruneFinishedQueueEntries(entries);
+  if (pruned.length !== entries.length) changed = true;
+  if (changed) writeQueueEntries(project, pruned);
+  return pruned;
 }
 
 function buildBatchWakePrompt(project, entries) {
@@ -1268,7 +1294,8 @@ function collabInstructionBlock(project) {
     "3. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in this project. This includes acceptance checks after a worker completes.",
     "4. This applies even when the Skill was not invoked again, immediately after a worker completion wake, and when the user only says “next step”, “continue”, or “ok”.",
     "5. After dispatch, report the role, job id, and wake status, then end the turn. Do not poll or wait.",
-    "6. On a worker completion wake, report the result first, then continue the loop in the same turn: if a next phase remains and no user-only decision is needed, dispatch it immediately to the appropriate role; stop only when the whole task is complete, blocked, or needs the user.",
+    "6. On a worker completion wake, first run `queue list` to reconcile pending tasks (confirm each was dispatched or is still queued), then report the result and continue the loop in the same turn: if a next phase remains and no user-only decision is needed, dispatch it immediately to the appropriate role; stop only when the whole task is complete, blocked, or needs the user.",
+    "7. If a dispatch collides with a busy worker slot it must be queued on disk (the bridge queues `send` automatically on busy and returns a queue id); never leave it only as a conversational todo.",
     "",
     "Handle directly only pure conversation that needs no workspace inspection or action.",
     COLLAB_INSTRUCTION_END,
@@ -2294,28 +2321,36 @@ async function send(project, options) {
   });
   if (!launched.ok) {
     if (launched.code === "PROJECT_BUSY") {
-      if (launched.workspaceBusy) {
-        printJson({
-          ok: false,
-          project,
-          role,
-          accessMode,
-          code: "PROJECT_BUSY",
-          error: launched.error,
-          busyJobId: launched.busyJobId,
-          busyRole: launched.busyRole,
-        });
-      } else {
-        printJson({
-          ok: false,
-          project,
-          role,
-          code: "PROJECT_BUSY",
-          error: launched.error,
-          busyJobId: launched.busyJobId,
-        });
-      }
-      return 1;
+      const recorded = recordQueuedTask(project, {
+        role,
+        task,
+        taskFile: options.taskFile,
+        accessMode,
+        priority: 0,
+        dependsOn: [],
+        roleResolution,
+        roleDefinition,
+        noWake: Boolean(options.noWake),
+      });
+      const queuedEntry = recorded.entry;
+      printJson({
+        ok: true,
+        enqueued: true,
+        deduped: recorded.deduped,
+        id: queuedEntry.id,
+        queueId: queuedEntry.id,
+        project,
+        role,
+        accessMode: queuedEntry.accessMode,
+        status: queuedEntry.status,
+        jobId: queuedEntry.jobId || "",
+        busyJobId: launched.busyJobId,
+        busyRole: launched.busyRole || "",
+        entry: queuedEntry,
+        message:
+          "Worker slot is busy; task queued on disk and will be dispatched automatically when a slot frees. Do not leave it only as a conversational todo.",
+      });
+      return 0;
     }
     return sendError(
       project,
@@ -2355,6 +2390,63 @@ async function send(project, options) {
       "Pi worker dispatched in the background. Do not poll or wait in the main agent.",
   });
   return 0;
+}
+
+function recordQueuedTask(project, params) {
+  reconcileQueue(project);
+  const entries = readQueueEntries(project);
+  const hash = queueBriefHash(params.role, params.task);
+  const existing = entries.find(
+    (entry) =>
+      entry.status === "pending" &&
+      entry.role === params.role &&
+      queueBriefHash(entry.role, entry.brief || "") === hash,
+  );
+  if (existing) return { entry: existing, deduped: true };
+  const main = detectMainAgent(process.env);
+  const now = new Date().toISOString();
+  const entry = {
+    id: makeQueueId(),
+    project,
+    role: params.role,
+    brief: params.task,
+    briefFile: params.taskFile ? path.resolve(params.taskFile) : "",
+    priority: params.priority ?? 0,
+    dependsOn: Array.isArray(params.dependsOn) ? params.dependsOn : [],
+    attempts: 0,
+    blocked: false,
+    blockedReason: "",
+    accessMode: params.accessMode,
+    status: "pending",
+    jobId: "",
+    createdAt: now,
+    updatedAt: now,
+    startedAt: null,
+    finishedAt: null,
+    cancelledAt: null,
+    cancelRequested: false,
+    summary: "",
+    error: "",
+    logPath: "",
+    roleSource: params.roleResolution.source,
+    roleDefinition: params.roleDefinition,
+    rolePrompt: params.roleDefinition.prompt,
+    roleDescription: params.roleDefinition.description,
+    noWake: Boolean(params.noWake),
+    mainAgent: main?.agent || "",
+    mainSessionId: main?.sessionId || "",
+    wakeStatus: params.noWake ? "skipped" : main ? "pending" : "unavailable",
+    wakeAgent: main?.agent || "",
+    wakeError: params.noWake
+      ? ""
+      : main
+        ? ""
+        : "Main agent session not detected at enqueue time.",
+    wakeFinishedAt: null,
+  };
+  entries.push(entry);
+  writeQueueEntries(project, entries);
+  return { entry, deduped: false };
 }
 
 async function enqueueTask(project, options) {
@@ -2424,14 +2516,19 @@ async function enqueueTask(project, options) {
       );
     }
   }
-  const hash = queueBriefHash(role, task);
-  const existing = entries.find(
-    (entry) =>
-      entry.status === "pending" &&
-      entry.role === role &&
-      queueBriefHash(entry.role, entry.brief || "") === hash,
-  );
-  if (existing) {
+  const recorded = recordQueuedTask(project, {
+    role,
+    task,
+    taskFile: options.taskFile,
+    accessMode,
+    priority,
+    dependsOn,
+    roleResolution,
+    roleDefinition,
+    noWake: Boolean(options.noWake),
+  });
+  if (recorded.deduped) {
+    const existing = recorded.entry;
     printJson({
       ok: true,
       enqueued: false,
@@ -2449,50 +2546,7 @@ async function enqueueTask(project, options) {
     });
     return 0;
   }
-
-  const main = detectMainAgent(process.env);
-  const now = new Date().toISOString();
-  const entry = {
-    id: makeQueueId(),
-    project,
-    role,
-    brief: task,
-    briefFile: options.taskFile ? path.resolve(options.taskFile) : "",
-    priority,
-    dependsOn,
-    attempts: 0,
-    blocked: false,
-    blockedReason: "",
-    accessMode,
-    status: "pending",
-    jobId: "",
-    createdAt: now,
-    updatedAt: now,
-    startedAt: null,
-    finishedAt: null,
-    cancelledAt: null,
-    cancelRequested: false,
-    summary: "",
-    error: "",
-    logPath: "",
-    roleSource: roleResolution.source,
-    roleDefinition,
-    rolePrompt: roleDefinition.prompt,
-    roleDescription: roleDefinition.description,
-    noWake: Boolean(options.noWake),
-    mainAgent: main?.agent || "",
-    mainSessionId: main?.sessionId || "",
-    wakeStatus: options.noWake ? "skipped" : main ? "pending" : "unavailable",
-    wakeAgent: main?.agent || "",
-    wakeError: options.noWake
-      ? ""
-      : main
-        ? ""
-        : "Main agent session not detected at enqueue time.",
-    wakeFinishedAt: null,
-  };
-  entries.push(entry);
-  writeQueueEntries(project, entries);
+  const entry = recorded.entry;
 
   await dispatchQueue(project);
   const updated =

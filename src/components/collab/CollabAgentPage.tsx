@@ -29,6 +29,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { HelpTip } from "@/components/ui/help-tip";
+import { SearchField } from "@/components/ui/search-field";
+import { formatRelativeTime } from "@/components/sessions/utils";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
@@ -66,6 +69,7 @@ type CollabRoleDraft = {
 
 type CollabWorkerSummary = {
   project: string;
+  mainAgent?: string;
   role?: string;
   accessMode?: string;
   sessionId: string;
@@ -138,25 +142,16 @@ type CollabProjectModeStatus = {
   activated: boolean;
 };
 
+const UNKNOWN_AGENT_KEY = "__unknown__";
+
+const MAIN_AGENT_NAMES: Record<string, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  opencode: "OpenCode",
+};
+
 const modelOptionValue = (provider: string, model: string) =>
   JSON.stringify([provider, model]);
-
-const EXPANDED_PROJECTS_KEY = "cc-switch.collab.expandedProjects";
-
-const readExpandedProjects = (): Set<string> => {
-  try {
-    const parsed = JSON.parse(
-      window.localStorage.getItem(EXPANDED_PROJECTS_KEY) ?? "[]",
-    );
-    return new Set(
-      Array.isArray(parsed)
-        ? parsed.filter((value): value is string => typeof value === "string")
-        : [],
-    );
-  } catch {
-    return new Set();
-  }
-};
 
 function StatusPill({
   ok,
@@ -213,22 +208,9 @@ export function CollabAgentPage({
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("high");
-  const [expandedProjects, setExpandedProjects] =
-    useState<Set<string>>(readExpandedProjects);
   const [roleDraft, setRoleDraft] = useState<CollabRoleDraft | null>(null);
   const [roleDefinitionsExpanded, setRoleDefinitionsExpanded] = useState(false);
   const data = status.data;
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        EXPANDED_PROJECTS_KEY,
-        JSON.stringify(Array.from(expandedProjects).sort()),
-      );
-    } catch {
-      // A storage failure only loses the section's expanded state.
-    }
-  }, [expandedProjects]);
-
   useEffect(() => {
     if (!data) return;
     setSelectedProvider(data.provider);
@@ -365,6 +347,9 @@ export function CollabAgentPage({
     refetchOnMount: "always",
     retry: false,
   });
+  const activeQueueEntries = (queueQuery.data?.entries ?? []).filter(
+    (entry) => entry.status === "pending" || entry.status === "running",
+  );
   useEffect(() => {
     const mode = queueQuery.data?.mode;
     if (mode === "single" || mode === "multi" || mode === "queue") {
@@ -406,20 +391,6 @@ export function CollabAgentPage({
     },
     onError: (error) => toast.error(String(error)),
   });
-  const retryQueueTask = useMutation({
-    mutationFn: (id: string) =>
-      invoke<CollabQueueStatus>("retry_collab_queue_task", {
-        project: targetProject,
-        id,
-      }),
-    onSuccess: (next) => {
-      client.setQueryData(["collab-queue", targetProject], next);
-      toast.success(
-        t("collab.queueRetried", { defaultValue: "队列任务已重新调度" }),
-      );
-    },
-    onError: (error) => toast.error(String(error)),
-  });
   const busy =
     all.isPending ||
     bridge.isPending ||
@@ -430,8 +401,7 @@ export function CollabAgentPage({
     saveRole.isPending ||
     deleteRole.isPending ||
     setMode.isPending ||
-    cancelQueueTask.isPending ||
-    retryQueueTask.isPending;
+    cancelQueueTask.isPending;
   const roleDefinitions = data?.roles ?? [];
   const startAddRole = () => {
     setRoleDefinitionsExpanded(true);
@@ -530,45 +500,91 @@ export function CollabAgentPage({
         );
     }
   };
-  const workerGroups = (() => {
+  const mainAgentKeyOf = (worker: CollabWorkerSummary) =>
+    worker.mainAgent || worker.wakeAgent || UNKNOWN_AGENT_KEY;
+  const mainAgentLabelOf = (key: string) =>
+    key === UNKNOWN_AGENT_KEY
+      ? t("collab.unknownMainAgent", { defaultValue: "未知主代理" })
+      : (MAIN_AGENT_NAMES[key] ?? key);
+  const workerActivityTime = (worker: CollabWorkerSummary) => {
+    const ms = worker.lastUsedAt ? Date.parse(worker.lastUsedAt) : NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const isWorkerRunning = (worker: CollabWorkerSummary) =>
+    worker.lastStatus === "running" || worker.lastStatus === "queued";
+  const groupWorkersByAgent = (workers: CollabWorkerSummary[]) => {
     const groups = new Map<string, CollabWorkerSummary[]>();
-    for (const worker of data?.workers ?? []) {
-      const current = groups.get(worker.project) ?? [];
+    for (const worker of workers) {
+      const key = mainAgentKeyOf(worker);
+      const current = groups.get(key) ?? [];
       current.push(worker);
-      groups.set(worker.project, current);
+      groups.set(key, current);
     }
-    return Array.from(groups, ([project, workers]) => ({
-      project,
-      workers: workers.sort((left, right) => {
-        const leftExclusive = (left.accessMode || "exclusive") === "exclusive";
-        const rightExclusive =
-          (right.accessMode || "exclusive") === "exclusive";
-        if (leftExclusive !== rightExclusive) return leftExclusive ? -1 : 1;
-        return (left.role || "coder").localeCompare(right.role || "coder");
-      }),
-      lastUsedAt: (() => {
-        const timestamps = workers
-          .map((worker) => worker.lastUsedAt || "")
-          .sort();
-        return timestamps[timestamps.length - 1] || "";
-      })(),
-    })).sort((left, right) =>
-      String(right.lastUsedAt || "").localeCompare(
-        String(left.lastUsedAt || ""),
-      ),
+    return Array.from(groups, ([key, members]) => {
+      const latest = members.reduce(
+        (latestWorker, worker) =>
+          workerActivityTime(worker) > workerActivityTime(latestWorker)
+            ? worker
+            : latestWorker,
+        members[0],
+      );
+      return {
+        key,
+        label: mainAgentLabelOf(key),
+        // Running rows first, then most recent activity, then role name.
+        workers: [...members].sort((left, right) => {
+          const runningDiff =
+            Number(isWorkerRunning(right)) - Number(isWorkerRunning(left));
+          if (runningDiff !== 0) return runningDiff;
+          const timeDiff = workerActivityTime(right) - workerActivityTime(left);
+          if (timeDiff !== 0) return timeDiff;
+          return (left.role || "coder").localeCompare(right.role || "coder");
+        }),
+        lastUsedAt: latest?.lastUsedAt,
+        latestTime: latest ? workerActivityTime(latest) : 0,
+      };
+    }).sort((left, right) => right.latestTime - left.latestTime);
+  };
+  const allAgentGroups = groupWorkersByAgent(data?.workers ?? []);
+  const defaultExpandedAgents = (() => {
+    const runningGroup = allAgentGroups.find((group) =>
+      group.workers.some((worker) => isWorkerRunning(worker)),
     );
+    const key = (runningGroup ?? allAgentGroups[0])?.key;
+    return new Set(key ? [key] : []);
   })();
-  const toggleProject = (project: string) => {
-    setExpandedProjects((current) => {
-      const next = new Set(current);
-      if (next.has(project)) {
-        next.delete(project);
+
+  const [workerQuery, setWorkerQuery] = useState("");
+  const [agentFilter, setAgentFilter] = useState("all");
+  const [expandedAgents, setExpandedAgents] = useState<Set<string> | null>(
+    null,
+  );
+  const isFilteringWorkers = workerQuery.trim() !== "" || agentFilter !== "all";
+  const visibleWorkers = (data?.workers ?? []).filter((worker) => {
+    if (agentFilter !== "all" && mainAgentKeyOf(worker) !== agentFilter) {
+      return false;
+    }
+    const query = workerQuery.trim().toLowerCase();
+    return (
+      !query ||
+      (worker.role || "").toLowerCase().includes(query) ||
+      (worker.model || "").toLowerCase().includes(query)
+    );
+  });
+  const agentGroups = groupWorkersByAgent(visibleWorkers);
+  const isAgentGroupOpen = (key: string) =>
+    isFilteringWorkers ||
+    (expandedAgents ? expandedAgents.has(key) : defaultExpandedAgents.has(key));
+  const toggleAgentGroup = (key: string) =>
+    setExpandedAgents((current) => {
+      const next = new Set(current ?? defaultExpandedAgents);
+      if (next.has(key)) {
+        next.delete(key);
       } else {
-        next.add(project);
+        next.add(key);
       }
       return next;
     });
-  };
 
   const wakeStatusLabel = (wakeStatus?: string) => {
     switch (wakeStatus) {
@@ -660,9 +676,21 @@ export function CollabAgentPage({
           <section className="rounded-panel border border-border bg-surface">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
               <div>
-                <h2 className="m-0 text-body font-semibold text-fg-1">
-                  {t("collab.workerTitle", { defaultValue: "Pi 编码代理" })}
-                </h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="m-0 text-body font-semibold text-fg-1">
+                    {t("collab.workerTitle", { defaultValue: "Pi 编码代理" })}
+                  </h2>
+                  <HelpTip
+                    title={t("collab.workerHelpTitle", {
+                      defaultValue: "Pi 编码代理配置",
+                    })}
+                  >
+                    {t("collab.workerHelpBody", {
+                      defaultValue:
+                        "固定 Pi Worker 由主代理经桥接器派发，并复用各项目与角色的固定会话；模型与思考档位在这里保存。",
+                    })}
+                  </HelpTip>
+                </div>
                 <p className="mt-1 text-sm text-fg-2">
                   {t("collab.workerBody", {
                     defaultValue: "每个项目复用一个固定 Pi 会话。",
@@ -670,15 +698,27 @@ export function CollabAgentPage({
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1">
-                <StatusPill
-                  ok={Boolean(data?.bridgeInstalled && !data?.bridgeOutdated)}
-                >
-                  {!data?.bridgeInstalled
-                    ? t("collab.notInstalled", { defaultValue: "未安装" })
-                    : data.bridgeOutdated
-                      ? t("collab.outdated", { defaultValue: "需更新" })
-                      : t("collab.ready", { defaultValue: "已安装" })}
-                </StatusPill>
+                <div className="flex items-center gap-1">
+                  <StatusPill
+                    ok={Boolean(data?.bridgeInstalled && !data?.bridgeOutdated)}
+                  >
+                    {!data?.bridgeInstalled
+                      ? t("collab.notInstalled", { defaultValue: "未安装" })
+                      : data.bridgeOutdated
+                        ? t("collab.outdated", { defaultValue: "需更新" })
+                        : t("collab.ready", { defaultValue: "已安装" })}
+                  </StatusPill>
+                  <HelpTip
+                    title={t("collab.bridgeHelpTitle", {
+                      defaultValue: "桥接器状态",
+                    })}
+                  >
+                    {t("collab.bridgeHelpBody", {
+                      defaultValue:
+                        "显示桥接器与各主代理 Skill 的安装和过期状态；内容过期时可一键更新全部。",
+                    })}
+                  </HelpTip>
+                </div>
                 <span className="font-mono text-xs tabular-nums text-fg-3">
                   {t("collab.bridgeVersionLabel", {
                     defaultValue: "桥接器版本 {{version}}",
@@ -799,11 +839,121 @@ export function CollabAgentPage({
           </section>
 
           <section className="rounded-panel border border-border bg-surface">
+            <div className="border-b border-border px-5 py-4">
+              <div className="flex items-center gap-1.5">
+                <h2 className="m-0 text-body font-semibold text-fg-1">
+                  {t("collab.mainAgentsTitle", { defaultValue: "主代理接入" })}
+                </h2>
+                <HelpTip
+                  title={t("collab.mainAgentsHelpTitle", {
+                    defaultValue: "主代理接入说明",
+                  })}
+                >
+                  {t("collab.mainAgentsHelpBody", {
+                    defaultValue:
+                      "为 Codex、Claude Code、OpenCode 安装、更新或卸载协作 Skill；内容过期时会显示需更新。",
+                  })}
+                </HelpTip>
+              </div>
+              <p className="mt-1 text-sm text-fg-2">
+                {t("collab.mainAgentsBody", {
+                  defaultValue: "只安装协作 Skill，对下一次新对话生效。",
+                })}
+              </p>
+            </div>
+            <div className="divide-y divide-border">
+              {data?.apps.map((app) => (
+                <div
+                  key={app.app}
+                  className="flex flex-wrap items-center gap-3 px-5 py-3.5"
+                >
+                  <div className="min-w-44 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-fg-1">{app.label}</span>
+                      <StatusPill ok={app.installed && !app.outdated}>
+                        {!app.installed
+                          ? t("collab.notInstalled", {
+                              defaultValue: "未接入",
+                            })
+                          : app.outdated
+                            ? t("collab.outdated", { defaultValue: "需更新" })
+                            : t("collab.ready", { defaultValue: "已接入" })}
+                      </StatusPill>
+                      <span className="font-mono text-xs tabular-nums text-fg-3">
+                        {t("collab.skillVersionLabel", {
+                          defaultValue: "Skill 版本 {{version}}",
+                          version: formatVersionLabel(
+                            app.installedSkillVersion,
+                            app.skillVersion,
+                            app.outdated,
+                            app.installed,
+                          ),
+                        })}
+                      </span>
+                    </div>
+                    <div
+                      className="mt-1 truncate text-xs text-fg-3"
+                      title={app.path}
+                    >
+                      {app.path}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="compact"
+                      onClick={() => skill.mutate(app.app)}
+                      disabled={busy}
+                    >
+                      {!app.installed
+                        ? t("collab.installSkill", {
+                            defaultValue: "安装 Skill",
+                          })
+                        : app.outdated
+                          ? t("collab.updateSkill", {
+                              defaultValue: "更新 Skill",
+                            })
+                          : t("collab.reinstallSkill", {
+                              defaultValue: "重新安装",
+                            })}
+                    </Button>
+                    {app.installed && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        className="text-fg-2 hover:text-destructive"
+                        onClick={() => removeSkill.mutate(app.app)}
+                        disabled={busy}
+                      >
+                        {t("collab.uninstallSkill", {
+                          defaultValue: "卸载 Skill",
+                        })}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-panel border border-border bg-surface">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
               <div className="min-w-0 flex-1">
-                <h2 className="m-0 text-body font-semibold text-fg-1">
-                  {t("collab.queueTitle", { defaultValue: "队列任务" })}
-                </h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="m-0 text-body font-semibold text-fg-1">
+                    {t("collab.queueTitle", { defaultValue: "队列任务" })}
+                  </h2>
+                  <HelpTip
+                    title={t("collab.queueHelpTitle", {
+                      defaultValue: "队列说明",
+                    })}
+                  >
+                    {t("collab.queueHelpBody", {
+                      defaultValue:
+                        "这里只显示待处理和运行中的任务；已完成、失败和已取消的条目不在页面显示，但仍保留在桥接器中可通过 queue list 查询。任务会自动派发，完成后合并唤醒主代理。",
+                    })}
+                  </HelpTip>
+                </div>
                 <p className="mt-1 text-sm text-fg-2">
                   {t("collab.queueBody", {
                     defaultValue:
@@ -813,14 +963,18 @@ export function CollabAgentPage({
                 {queueQuery.data && (
                   <p className="mt-1 text-xs text-fg-3">
                     {t("collab.queueCounts", {
-                      defaultValue:
-                        "待处理 {{pending}} · 运行中 {{running}} · 已完成 {{done}} · 失败 {{failed}} · 已取消 {{cancelled}}",
+                      defaultValue: "待处理 {{pending}} · 运行中 {{running}}",
                       pending: queueQuery.data.counts?.pending ?? 0,
                       running: queueQuery.data.counts?.running ?? 0,
-                      done: queueQuery.data.counts?.done ?? 0,
-                      failed: queueQuery.data.counts?.failed ?? 0,
-                      cancelled: queueQuery.data.counts?.cancelled ?? 0,
                     })}
+                    {(queueQuery.data.counts?.failed ?? 0) > 0 && (
+                      <span className="ms-2 text-warning-text">
+                        {t("collab.queueFailedTotal", {
+                          defaultValue: "失败 {{failed}}",
+                          failed: queueQuery.data.counts?.failed ?? 0,
+                        })}
+                      </span>
+                    )}
                   </p>
                 )}
               </div>
@@ -882,10 +1036,20 @@ export function CollabAgentPage({
                       </Select>
                     </div>
                     <div className="space-y-1.5">
-                      <div className="text-xs text-fg-3">
+                      <div className="flex items-center gap-1 text-xs text-fg-3">
                         {t("collab.queueModeLabel", {
                           defaultValue: "项目模式",
                         })}
+                        <HelpTip
+                          title={t("collab.queueModeHelpTitle", {
+                            defaultValue: "项目模式说明",
+                          })}
+                        >
+                          {t("collab.queueModeHelpBody", {
+                            defaultValue:
+                              "single 为单任务直派，multi 为主代理分阶段派发，queue 为入队后自动派发并批量唤醒。",
+                          })}
+                        </HelpTip>
                       </div>
                       <SegmentedControl<CollabProjectMode>
                         aria-label={t("collab.queueModeLabel", {
@@ -935,8 +1099,7 @@ export function CollabAgentPage({
                       {": "}
                       {String(queueQuery.error)}
                     </div>
-                  ) : queueQuery.data &&
-                    (queueQuery.data.entries?.length ?? 0) === 0 ? (
+                  ) : queueQuery.data && activeQueueEntries.length === 0 ? (
                     <div className="py-2 text-sm text-fg-2">
                       {t("collab.queueEmpty", {
                         defaultValue: "暂无队列任务。",
@@ -944,9 +1107,8 @@ export function CollabAgentPage({
                     </div>
                   ) : (
                     <div className="divide-y divide-border">
-                      {(queueQuery.data?.entries ?? []).map((entry) => {
-                        const queueBusy =
-                          cancelQueueTask.isPending || retryQueueTask.isPending;
+                      {activeQueueEntries.map((entry) => {
+                        const queueBusy = cancelQueueTask.isPending;
                         const statusLabel =
                           entry.status === "pending"
                             ? t("collab.queueStatusPending", {
@@ -1051,23 +1213,6 @@ export function CollabAgentPage({
                                 })}
                               </Button>
                             )}
-                            {(entry.status === "failed" ||
-                              entry.status === "cancelled") && (
-                              <Button
-                                variant="outline"
-                                size="compact"
-                                aria-label={t("collab.queueRetryLabel", {
-                                  defaultValue: "重试任务 {{id}}",
-                                  id: entry.id,
-                                })}
-                                onClick={() => retryQueueTask.mutate(entry.id)}
-                                disabled={queueBusy}
-                              >
-                                {t("collab.queueRetry", {
-                                  defaultValue: "重试",
-                                })}
-                              </Button>
-                            )}
                           </div>
                         );
                       })}
@@ -1080,98 +1225,333 @@ export function CollabAgentPage({
 
           <section className="rounded-panel border border-border bg-surface">
             <div className="border-b border-border px-5 py-4">
-              <h2 className="m-0 text-body font-semibold text-fg-1">
-                {t("collab.mainAgentsTitle", { defaultValue: "主代理接入" })}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="m-0 text-body font-semibold text-fg-1">
+                  {t("collab.workersTitle", { defaultValue: "固定会话" })}
+                </h2>
+                <HelpTip
+                  title={t("collab.workersHelpTitle", {
+                    defaultValue: "固定会话说明",
+                  })}
+                >
+                  {t("collab.workersHelpBody", {
+                    defaultValue:
+                      "按主代理分组的固定 Pi 会话，运行中的会话置顶；更换固定会话只解除该角色绑定，不删除旧 Pi 历史。",
+                  })}
+                </HelpTip>
+              </div>
               <p className="mt-1 text-sm text-fg-2">
-                {t("collab.mainAgentsBody", {
-                  defaultValue: "只安装协作 Skill，对下一次新对话生效。",
+                {t("collab.workersBody", {
+                  defaultValue:
+                    "固定会话按主代理分组；每个角色复用一条 Pi 对话。",
+                })}
+              </p>
+              <p className="mt-2 rounded-control bg-subtle px-3 py-2 text-xs text-fg-2">
+                {t("collab.workersLimitBody", {
+                  defaultValue:
+                    "同一项目同时只允许一个可写或执行任务的 Worker，其他角色为只读并可并行。“更换固定会话”只会解除这个角色的绑定，下次派发创建新会话，旧 Pi 历史仍保留。",
                 })}
               </p>
             </div>
-            <div className="divide-y divide-border">
-              {data?.apps.map((app) => (
-                <div
-                  key={app.app}
-                  className="flex flex-wrap items-center gap-3 px-5 py-3.5"
-                >
-                  <div className="min-w-44 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-fg-1">{app.label}</span>
-                      <StatusPill ok={app.installed && !app.outdated}>
-                        {!app.installed
-                          ? t("collab.notInstalled", {
-                              defaultValue: "未接入",
-                            })
-                          : app.outdated
-                            ? t("collab.outdated", { defaultValue: "需更新" })
-                            : t("collab.ready", { defaultValue: "已接入" })}
-                      </StatusPill>
-                      <span className="font-mono text-xs tabular-nums text-fg-3">
-                        {t("collab.skillVersionLabel", {
-                          defaultValue: "Skill 版本 {{version}}",
-                          version: formatVersionLabel(
-                            app.installedSkillVersion,
-                            app.skillVersion,
-                            app.outdated,
-                            app.installed,
-                          ),
-                        })}
-                      </span>
-                    </div>
-                    <div
-                      className="mt-1 truncate text-xs text-fg-3"
-                      title={app.path}
+            {data && (data.workers?.length ?? 0) > 0 ? (
+              <>
+                <div className="space-y-3 border-b border-border px-5 py-4">
+                  <SearchField
+                    id="collab-worker-search"
+                    value={workerQuery}
+                    onValueChange={setWorkerQuery}
+                    clearLabel={t("collab.workerSearchClear", {
+                      defaultValue: "清空搜索",
+                    })}
+                    aria-label={t("collab.workerSearch", {
+                      defaultValue: "搜索固定会话",
+                    })}
+                    placeholder={t("collab.workerSearchPlaceholder", {
+                      defaultValue: "搜索角色或模型",
+                    })}
+                    autoComplete="off"
+                  />
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label={t("collab.workerAgentFilter", {
+                      defaultValue: "按主代理筛选",
+                    })}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={agentFilter === "all"}
+                      onClick={() => setAgentFilter("all")}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-caption transition-colors",
+                        agentFilter === "all"
+                          ? "border-border-strong bg-subtle font-medium text-fg-1"
+                          : "border-border bg-surface text-fg-2 hover:text-fg-1",
+                      )}
                     >
-                      {app.path}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="compact"
-                      onClick={() => skill.mutate(app.app)}
-                      disabled={busy}
-                    >
-                      {!app.installed
-                        ? t("collab.installSkill", {
-                            defaultValue: "安装 Skill",
-                          })
-                        : app.outdated
-                          ? t("collab.updateSkill", {
-                              defaultValue: "更新 Skill",
-                            })
-                          : t("collab.reinstallSkill", {
-                              defaultValue: "重新安装",
-                            })}
-                    </Button>
-                    {app.installed && (
-                      <Button
-                        variant="ghost"
-                        size="compact"
-                        className="text-fg-2 hover:text-destructive"
-                        onClick={() => removeSkill.mutate(app.app)}
-                        disabled={busy}
+                      {t("collab.allMainAgents", {
+                        defaultValue: "全部",
+                      })}
+                    </button>
+                    {allAgentGroups.map((group) => (
+                      <button
+                        key={group.key}
+                        type="button"
+                        aria-pressed={agentFilter === group.key}
+                        onClick={() => setAgentFilter(group.key)}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 text-caption transition-colors",
+                          agentFilter === group.key
+                            ? "border-border-strong bg-subtle font-medium text-fg-1"
+                            : "border-border bg-surface text-fg-2 hover:text-fg-1",
+                        )}
                       >
-                        {t("collab.uninstallSkill", {
-                          defaultValue: "卸载 Skill",
-                        })}
-                      </Button>
-                    )}
+                        {group.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
+                {agentGroups.length > 0 ? (
+                  <div className="divide-y divide-border">
+                    {agentGroups.map((group) => {
+                      const open = isAgentGroupOpen(group.key);
+                      const contentId = `collab-agent-${encodeURIComponent(group.key)}`;
+                      const latestMs = group.lastUsedAt
+                        ? Date.parse(group.lastUsedAt)
+                        : NaN;
+                      return (
+                        <div key={group.key}>
+                          <div className="flex h-9 items-center gap-3 bg-subtle pe-3 ps-2.5">
+                            <h3 className="m-0 flex min-w-0 flex-1 text-body font-semibold text-fg-1">
+                              <button
+                                type="button"
+                                aria-expanded={open}
+                                aria-controls={contentId}
+                                onClick={() => toggleAgentGroup(group.key)}
+                                className="flex h-7 w-full min-w-0 max-w-full items-center gap-2.5 rounded-control pe-2 ps-1.5 text-left font-semibold transition-colors hover:bg-selected"
+                              >
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  strokeWidth={2}
+                                  className={cn(
+                                    "h-4 w-4 shrink-0 text-fg-2 transition-transform duration-150",
+                                    !open && "-rotate-90",
+                                  )}
+                                />
+                                <span className="shrink-0 whitespace-nowrap">
+                                  {group.label}
+                                </span>
+                              </button>
+                            </h3>
+                            <span
+                              className="min-w-0 max-w-[55%] truncate whitespace-nowrap text-caption tabular-nums text-fg-2"
+                              title={group.label}
+                            >
+                              {t("collab.workerAgentGroupCount", {
+                                defaultValue: "{{count}} 个会话",
+                                count: group.workers.length,
+                              })}
+                              {Number.isFinite(latestMs) &&
+                                ` · ${t("collab.workerLastActive", {
+                                  defaultValue: "最近 {{time}}",
+                                  time: formatRelativeTime(latestMs, t),
+                                })}`}
+                            </span>
+                          </div>
+                          {open && (
+                            <div
+                              id={contentId}
+                              className="divide-y divide-border"
+                            >
+                              {group.workers.map((worker) => {
+                                const readOnly =
+                                  worker.accessMode === "read-only";
+                                const isRunning =
+                                  worker.lastStatus === "running" ||
+                                  worker.lastStatus === "queued";
+                                const lastActiveMs = worker.lastUsedAt
+                                  ? Date.parse(worker.lastUsedAt)
+                                  : NaN;
+                                return (
+                                  <div
+                                    key={
+                                      worker.project +
+                                      ":" +
+                                      (worker.role || "coder") +
+                                      ":" +
+                                      worker.sessionId
+                                    }
+                                    className="flex flex-wrap items-center gap-3 px-5 py-3.5 pl-8"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="rounded-full bg-subtle px-2 py-0.5 text-caption font-medium text-fg-1">
+                                          {worker.role || "coder"}
+                                        </span>
+                                        {isRunning && (
+                                          <span
+                                            aria-hidden="true"
+                                            title={workerStatusLabel(
+                                              worker.lastStatus,
+                                            )}
+                                            className="size-1.5 animate-pulse rounded-full bg-emerald-500"
+                                          />
+                                        )}
+                                        <span
+                                          className={cn(
+                                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption",
+                                            readOnly
+                                              ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                              : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                                          )}
+                                        >
+                                          {readOnly
+                                            ? t("collab.accessReadOnly", {
+                                                defaultValue: "只读并行",
+                                              })
+                                            : t("collab.accessExclusive", {
+                                                defaultValue: "独占可写/执行",
+                                              })}
+                                        </span>
+                                        <span className="text-xs text-fg-2">
+                                          {worker.model} · {worker.thinking} ·{" "}
+                                          {worker.runs}{" "}
+                                          {t("collab.runs", {
+                                            defaultValue: "次派发",
+                                          })}
+                                        </span>
+                                      </div>
+                                      <div className="mt-1 truncate font-mono text-xs text-fg-3">
+                                        {worker.sessionId}
+                                      </div>
+                                      <div className="mt-1 text-xs text-fg-2">
+                                        {workerStatusLabel(worker.lastStatus)}
+                                        {Number.isFinite(lastActiveMs) && (
+                                          <span>
+                                            {" "}
+                                            ·{" "}
+                                            {t("collab.lastActive", {
+                                              defaultValue: "上次活动 {{time}}",
+                                              time: formatRelativeTime(
+                                                lastActiveMs,
+                                                t,
+                                              ),
+                                            })}
+                                          </span>
+                                        )}
+                                        {wakeStatusLabel(worker.wakeStatus) && (
+                                          <span
+                                            title={
+                                              worker.wakeError || undefined
+                                            }
+                                            className={
+                                              worker.wakeStatus === "failed"
+                                                ? " text-destructive"
+                                                : undefined
+                                            }
+                                          >
+                                            {" "}
+                                            ·{" "}
+                                            {t("collab.wakeLabel", {
+                                              defaultValue: "唤醒",
+                                            })}{" "}
+                                            {wakeStatusLabel(worker.wakeStatus)}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {worker.lastSummary && (
+                                        <div
+                                          className="mt-1 truncate text-xs text-fg-3"
+                                          title={worker.lastSummary}
+                                        >
+                                          {worker.lastSummary.replace(
+                                            /\s+/g,
+                                            " ",
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                    {onOpenSession && (
+                                      <Button
+                                        variant="outline"
+                                        size="compact"
+                                        onClick={() =>
+                                          onOpenSession({
+                                            project: worker.project,
+                                            sessionId: worker.sessionId,
+                                          })
+                                        }
+                                      >
+                                        <History className="size-4" />
+                                        {t("collab.openSession", {
+                                          defaultValue: "查看会话历史",
+                                        })}
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="ghost"
+                                      size="compact"
+                                      title={t("collab.replaceSessionHint", {
+                                        defaultValue:
+                                          "解除当前会话绑定；旧 Pi 历史不会删除，下次派发会创建一条新会话。",
+                                      })}
+                                      onClick={() =>
+                                        reset.mutate({
+                                          project: worker.project,
+                                          role: worker.role || "coder",
+                                        })
+                                      }
+                                      disabled={busy}
+                                    >
+                                      {t("collab.replaceSession", {
+                                        defaultValue: "更换固定会话",
+                                      })}
+                                    </Button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-5 py-8 text-center text-sm text-fg-2">
+                    {t("collab.noWorkerMatches", {
+                      defaultValue: "没有匹配的固定会话。",
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="px-5 py-8 text-center text-sm text-fg-2">
+                {t("collab.noWorkers", {
+                  defaultValue: "还没有固定会话，派发第一个任务后会自动创建。",
+                })}
+              </div>
+            )}
           </section>
-
           <section className="rounded-panel border border-border bg-surface">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
               <div className="min-w-0 flex-1">
-                <h2 className="m-0 text-body font-semibold text-fg-1">
-                  {t("collab.roleLibraryTitle", {
-                    defaultValue: "角色定义",
-                  })}
-                </h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="m-0 text-body font-semibold text-fg-1">
+                    {t("collab.roleLibraryTitle", {
+                      defaultValue: "角色定义",
+                    })}
+                  </h2>
+                  <HelpTip
+                    title={t("collab.roleLibraryHelpTitle", {
+                      defaultValue: "角色定义说明",
+                    })}
+                  >
+                    {t("collab.roleLibraryHelpBody", {
+                      defaultValue:
+                        "每个角色包含说明、提示词与默认权限；权限由桥接器强制执行，定义本身不赋予额外权限。",
+                    })}
+                  </HelpTip>
+                </div>
                 <p className="mt-1 text-sm text-fg-2">
                   {t("collab.roleLibraryBody", {
                     defaultValue:
@@ -1452,200 +1832,6 @@ export function CollabAgentPage({
                     {t("collab.noRoles", { defaultValue: "暂无角色定义" })}
                   </div>
                 )}
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-panel border border-border bg-surface">
-            <div className="border-b border-border px-5 py-4">
-              <h2 className="m-0 text-body font-semibold text-fg-1">
-                {t("collab.workersTitle", { defaultValue: "固定会话" })}
-              </h2>
-              <p className="mt-1 text-sm text-fg-2">
-                {t("collab.workersBody", {
-                  defaultValue:
-                    "固定会话按项目分组；每个角色复用一条 Pi 对话。",
-                })}
-              </p>
-              <p className="mt-2 rounded-control bg-subtle px-3 py-2 text-xs text-fg-2">
-                {t("collab.workersLimitBody", {
-                  defaultValue:
-                    "同一项目同时只允许一个可写或执行任务的 Worker，其他角色为只读并可并行。“更换固定会话”只会解除这个角色的绑定，下次派发创建新会话，旧 Pi 历史仍保留。",
-                })}
-              </p>
-            </div>
-            {data && workerGroups.length > 0 ? (
-              <div className="divide-y divide-border">
-                {workerGroups.map((group) => {
-                  const exclusiveCount = group.workers.filter(
-                    (worker) =>
-                      (worker.accessMode || "exclusive") === "exclusive",
-                  ).length;
-                  const readOnlyCount = group.workers.length - exclusiveCount;
-                  const open = expandedProjects.has(group.project);
-                  const contentId = `collab-project-${encodeURIComponent(group.project)}`;
-                  return (
-                    <div key={group.project}>
-                      <div className="border-b border-border bg-subtle/60 px-2">
-                        <h3 className="m-0">
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            aria-controls={contentId}
-                            title={group.project}
-                            onClick={() => toggleProject(group.project)}
-                            className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-control px-3 py-2 text-left transition-colors hover:bg-selected"
-                          >
-                            <ChevronDown
-                              aria-hidden="true"
-                              strokeWidth={2}
-                              className={cn(
-                                "size-4 shrink-0 text-fg-2 transition-transform duration-150",
-                                !open && "-rotate-90",
-                              )}
-                            />
-                            <FolderOpen className="size-4 shrink-0 text-fg-3" />
-                            <span className="min-w-0 flex-1 truncate font-medium text-fg-1">
-                              {group.project}
-                            </span>
-                            <span className="shrink-0 text-xs text-fg-3">
-                              {t("collab.workerGroupCount", {
-                                defaultValue:
-                                  "{{count}} 个角色 · {{exclusive}} 个独占 · {{readOnly}} 个只读",
-                                count: group.workers.length,
-                                exclusive: exclusiveCount,
-                                readOnly: readOnlyCount,
-                              })}
-                            </span>
-                          </button>
-                        </h3>
-                      </div>
-                      {open && (
-                        <div id={contentId} className="divide-y divide-border">
-                          {group.workers.map((worker) => {
-                            const readOnly = worker.accessMode === "read-only";
-                            return (
-                              <div
-                                key={
-                                  worker.project +
-                                  ":" +
-                                  (worker.role || "coder") +
-                                  ":" +
-                                  worker.sessionId
-                                }
-                                className="flex flex-wrap items-center gap-3 px-5 py-3.5 pl-8"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="rounded-full bg-subtle px-2 py-0.5 text-caption font-medium text-fg-1">
-                                      {worker.role || "coder"}
-                                    </span>
-                                    <span
-                                      className={cn(
-                                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption",
-                                        readOnly
-                                          ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                          : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-                                      )}
-                                    >
-                                      {readOnly
-                                        ? t("collab.accessReadOnly", {
-                                            defaultValue: "只读并行",
-                                          })
-                                        : t("collab.accessExclusive", {
-                                            defaultValue: "独占可写/执行",
-                                          })}
-                                    </span>
-                                    <span className="text-xs text-fg-2">
-                                      {worker.model} · {worker.thinking} ·{" "}
-                                      {worker.runs}{" "}
-                                      {t("collab.runs", {
-                                        defaultValue: "次派发",
-                                      })}
-                                    </span>
-                                  </div>
-                                  <div className="mt-1 truncate font-mono text-xs text-fg-3">
-                                    {worker.sessionId}
-                                  </div>
-                                  <div className="mt-1 text-xs text-fg-2">
-                                    {workerStatusLabel(worker.lastStatus)}
-                                    {wakeStatusLabel(worker.wakeStatus) && (
-                                      <span
-                                        title={worker.wakeError || undefined}
-                                        className={
-                                          worker.wakeStatus === "failed"
-                                            ? " text-destructive"
-                                            : undefined
-                                        }
-                                      >
-                                        {" "}
-                                        ·{" "}
-                                        {t("collab.wakeLabel", {
-                                          defaultValue: "唤醒",
-                                        })}{" "}
-                                        {wakeStatusLabel(worker.wakeStatus)}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {worker.lastSummary && (
-                                    <div
-                                      className="mt-1 truncate text-xs text-fg-3"
-                                      title={worker.lastSummary}
-                                    >
-                                      {worker.lastSummary.replace(/\s+/g, " ")}
-                                    </div>
-                                  )}
-                                </div>
-                                {onOpenSession && (
-                                  <Button
-                                    variant="outline"
-                                    size="compact"
-                                    onClick={() =>
-                                      onOpenSession({
-                                        project: worker.project,
-                                        sessionId: worker.sessionId,
-                                      })
-                                    }
-                                  >
-                                    <History className="size-4" />
-                                    {t("collab.openSession", {
-                                      defaultValue: "查看会话历史",
-                                    })}
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="ghost"
-                                  size="compact"
-                                  title={t("collab.replaceSessionHint", {
-                                    defaultValue:
-                                      "解除当前会话绑定；旧 Pi 历史不会删除，下次派发会创建一条新会话。",
-                                  })}
-                                  onClick={() =>
-                                    reset.mutate({
-                                      project: worker.project,
-                                      role: worker.role || "coder",
-                                    })
-                                  }
-                                  disabled={busy}
-                                >
-                                  {t("collab.replaceSession", {
-                                    defaultValue: "更换固定会话",
-                                  })}
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="px-5 py-8 text-center text-sm text-fg-2">
-                {t("collab.noWorkers", {
-                  defaultValue: "还没有固定会话，派发第一个任务后会自动创建。",
-                })}
               </div>
             )}
           </section>
