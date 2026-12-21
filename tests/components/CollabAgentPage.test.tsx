@@ -26,6 +26,10 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+const selectCategory = async (label: string) => {
+  fireEvent.click(await screen.findByRole("tab", { name: label }));
+};
+
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
@@ -381,25 +385,85 @@ describe("CollabAgentPage", () => {
     expect(api.invoke).not.toHaveBeenCalledWith("install_collab_all");
   });
 
-  it("places the queue section above fixed sessions and role definitions below them", async () => {
+  it("shows only the overview category by default and preserves state across tabs", async () => {
     renderPage();
-    const queueHeading = await screen.findByRole("heading", {
-      name: "队列任务",
-    });
-    const workersHeading = screen.getByRole("heading", {
-      name: "固定会话",
-    });
-    const rolesHeading = screen.getByRole("heading", {
-      name: "角色定义",
-    });
+    expect(await screen.findByRole("tab", { name: "概览" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "队列任务" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
     expect(
-      queueHeading.compareDocumentPosition(workersHeading) &
+      document.getElementById("collab-category-panel-overview"),
+    ).toBeVisible();
+    expect(
+      document.getElementById("collab-category-panel-queue"),
+    ).not.toBeVisible();
+    expect(
+      document.getElementById("collab-category-panel-workers"),
+    ).not.toBeVisible();
+    expect(
+      document.getElementById("collab-category-panel-roles"),
+    ).not.toBeVisible();
+
+    // 未保存的折叠状态与搜索输入在切页签后保留。
+    fireEvent.click(screen.getByRole("button", { name: "收起协作配置" }));
+    await selectCategory("固定会话");
+    expect(
+      document.getElementById("collab-category-panel-workers"),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "固定会话" })).toBeVisible();
+    const search = screen.getByLabelText("搜索固定会话");
+    fireEvent.change(search, { target: { value: "coder" } });
+
+    await selectCategory("队列任务");
+    expect(screen.getByRole("heading", { name: "队列任务" })).toBeVisible();
+    expect(
+      document.getElementById("collab-category-panel-overview"),
+    ).not.toBeVisible();
+
+    await selectCategory("概览");
+    expect(
+      screen.getByRole("button", { name: "展开协作配置" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await selectCategory("固定会话");
+    expect(screen.getByLabelText("搜索固定会话")).toHaveValue("coder");
+  });
+
+  it("orders category tabs and places panels in queue, workers, roles order", async () => {
+    renderPage();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "概览",
+      "队列任务",
+      "固定会话",
+      "角色定义",
+    ]);
+    expect(screen.getByRole("tab", { name: "概览" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // DOM 顺序仍是队列、固定会话、角色定义（面板隐藏挂载）。
+    const headings = Array.from(document.querySelectorAll("h2"));
+    const headingOf = (text: string) =>
+      headings.find((h) => h.textContent?.trim() === text)!;
+    expect(
+      headingOf("队列任务").compareDocumentPosition(headingOf("固定会话")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      workersHeading.compareDocumentPosition(rolesHeading) &
+      headingOf("固定会话").compareDocumentPosition(headingOf("角色定义")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+
+    await selectCategory("队列任务");
+    expect(screen.getByRole("heading", { name: "队列任务" })).toBeVisible();
+    await selectCategory("固定会话");
+    expect(screen.getByRole("heading", { name: "固定会话" })).toBeVisible();
+    await selectCategory("角色定义");
+    expect(screen.getByRole("heading", { name: "角色定义" })).toBeVisible();
   });
 
   it("offers install when missing and update-all when bridge or skills are outdated", async () => {
@@ -524,6 +588,7 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
 
     // 项目组内直接是会话行，没有内层主代理组头/折叠层。
     expect(await screen.findByText("claude-running")).toBeInTheDocument();
@@ -651,6 +716,7 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
     expect(await screen.findByText("codex-session")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
@@ -727,6 +793,7 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
     expect(await screen.findByText("codex-running")).toBeInTheDocument();
 
     // 没有内层主代理组头；chips 仍按各主代理最近活动排序。
@@ -775,6 +842,7 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
     expect(await screen.findByText("builder-session-1")).toBeInTheDocument();
     expect(screen.getAllByText(/builder/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "更换固定会话" }));
@@ -788,6 +856,7 @@ describe("CollabAgentPage", () => {
 
   it("shows, adds, edits and removes role definitions with bridge-enforced access labels", async () => {
     renderPage();
+    await selectCategory("角色定义");
     expect(
       await screen.findByRole("heading", { name: "角色定义" }),
     ).toBeInTheDocument();
@@ -945,6 +1014,7 @@ describe("CollabAgentPage", () => {
 
   it("shows project mode switch, queue counts and entries with blocked reason and truncated job id", async () => {
     renderPage();
+    await selectCategory("队列任务");
     expect(
       await screen.findByRole("heading", { name: "队列任务" }),
     ).toBeInTheDocument();
@@ -1000,6 +1070,7 @@ describe("CollabAgentPage", () => {
       void args;
     });
     renderPage();
+    await selectCategory("队列任务");
     await screen.findByText(/待处理 2 · 运行中 1/);
     fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
     await waitFor(() =>
@@ -1016,6 +1087,7 @@ describe("CollabAgentPage", () => {
 
   it("cancels pending and running queue tasks and hides finished entries", async () => {
     renderPage();
+    await selectCategory("队列任务");
     await screen.findByText(/待处理 2 · 运行中 1/);
     expect(screen.getByText("失败 1")).toBeInTheDocument();
     expect(
@@ -1123,14 +1195,9 @@ describe("CollabAgentPage", () => {
 
   it("shows hover help beside section titles", async () => {
     renderPage();
-    const queueHelp = await screen.findByRole("button", {
-      name: "队列说明",
-    });
+    // 概览页签：Pi / 桥接器 / 主代理接入问号。
     expect(
-      screen.getByRole("button", { name: "固定会话说明" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Pi 编码代理配置" }),
+      await screen.findByRole("button", { name: "Pi 编码代理配置" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "桥接器状态" }),
@@ -1138,11 +1205,13 @@ describe("CollabAgentPage", () => {
     expect(
       screen.getByRole("button", { name: "主代理接入说明" }),
     ).toBeInTheDocument();
+
+    await selectCategory("队列任务");
+    const queueHelp = await screen.findByRole("button", {
+      name: "队列说明",
+    });
     expect(
       await screen.findByRole("button", { name: "项目模式说明" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "角色定义说明" }),
     ).toBeInTheDocument();
 
     // Before hovering, only HelpTip's sr-only copy is present; no card.
@@ -1166,6 +1235,15 @@ describe("CollabAgentPage", () => {
     } finally {
       vi.useRealTimers();
     }
+
+    await selectCategory("固定会话");
+    expect(
+      screen.getByRole("button", { name: "固定会话说明" }),
+    ).toBeInTheDocument();
+    await selectCategory("角色定义");
+    expect(
+      screen.getByRole("button", { name: "角色定义说明" }),
+    ).toBeInTheDocument();
   });
 
   it("uses the same far-right collapse button with visible text for config and roles", async () => {
@@ -1185,6 +1263,7 @@ describe("CollabAgentPage", () => {
     ).toBeTruthy();
 
     // 角色定义默认收起：同一组件/类名，显示「展开」，且位于「添加角色」之后（最右侧）。
+    await selectCategory("角色定义");
     const rolesToggle = screen.getByRole("button", { name: "展开角色定义" });
     expect(rolesToggle).toHaveTextContent("展开");
     expect(rolesToggle).toHaveAttribute("aria-expanded", "false");
@@ -1199,6 +1278,7 @@ describe("CollabAgentPage", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
+    await selectCategory("概览");
     fireEvent.click(configToggle);
     expect(
       screen.getByRole("button", { name: "展开协作配置" }),
@@ -1207,6 +1287,7 @@ describe("CollabAgentPage", () => {
       screen.getByRole("button", { name: "展开协作配置" }),
     ).toHaveTextContent("展开");
 
+    await selectCategory("角色定义");
     fireEvent.click(rolesToggle);
     expect(
       screen.getByRole("button", { name: "收起角色定义" }),
@@ -1256,6 +1337,7 @@ describe("CollabAgentPage", () => {
 
   it("shows fixed sessions flat under the project group and collapses the project", async () => {
     renderPage();
+    await selectCategory("固定会话");
     const projectToggle = await screen.findByRole("button", {
       name: /D:\/project/,
     });
@@ -1277,6 +1359,7 @@ describe("CollabAgentPage", () => {
   it("opens the fixed worker's Pi session history", async () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
+    await selectCategory("固定会话");
     const button = await screen.findByRole("button", {
       name: "查看会话历史",
     });
