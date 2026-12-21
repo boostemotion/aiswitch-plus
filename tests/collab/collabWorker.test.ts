@@ -460,7 +460,7 @@ describe("aiswitch-collab worker bridge v2", () => {
       expect(prompt).toContain("not a new user task");
       expect(prompt).toContain("finished: done");
       expect(prompt).toContain("MOCK_PI_COMPLETED");
-      expect(prompt).toContain("Only report done/failed");
+      expect(prompt).toContain("Continue the collaboration loop");
       expect(prompt).toContain("Do not read source or diffs");
       expect(prompt).toContain("do not review the implementation");
       expect(prompt).toContain("do not rerun tests");
@@ -468,7 +468,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     }
   });
 
-  it("keeps failure errors and still asks the wake target to report failure only", async () => {
+  it("keeps failure errors and still asks the wake target to continue the collaboration loop", async () => {
     const { root, project, mockWake, env } = makeWorkspace();
     const wakeLog = path.join(root, "wake-failure.log");
     const sent = send(root, project, ["--prompt", "TASK_FAIL break it"], env, {
@@ -495,7 +495,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     const prompt: string = wakePrompt(entry);
     expect(prompt).toContain("finished: failed");
     expect(prompt).toContain("MOCK_PI_FAILURE: boom");
-    expect(prompt).toContain("Only report done/failed and this worker summary");
+    expect(prompt).toContain("Continue the collaboration loop");
     expect(prompt).toContain("Do not read source or diffs");
     expect(prompt).toContain("do not rerun tests");
     expect(prompt).toContain(job.logPath);
@@ -1119,6 +1119,56 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.json.projectActivated).toBe(true);
+  });
+
+  it("installs per-turn instruction files on activation and removes only the managed block on disable", () => {
+    const { root, project, env } = makeWorkspace();
+    fs.writeFileSync(
+      path.join(project, "AGENTS.md"),
+      "# Mine\n\nKeep this.\n",
+      "utf8",
+    );
+
+    const quoted = `"${project}"`;
+    const enabled = runBridge(
+      root,
+      ["project", "--project", quoted, "enable"],
+      env,
+    );
+    expect(enabled.result.status).toBe(0);
+    expect(enabled.json.activated).toBe(true);
+    expect(enabled.json.project).toBe(project);
+
+    const status = runBridge(
+      root,
+      ["project", "--project", project, "status"],
+      env,
+    );
+    expect(status.json.activated).toBe(true);
+
+    for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+      const text = fs.readFileSync(path.join(project, name), "utf8");
+      expect(text).toContain("AISWITCH_COLLAB:BEGIN");
+      expect(text).toContain(
+        "must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself",
+      );
+      expect(text).toContain("do not default every task to coder");
+      expect(text).toContain("continue the loop in the same turn");
+    }
+    expect(fs.readFileSync(path.join(project, "AGENTS.md"), "utf8")).toContain(
+      "Keep this.",
+    );
+
+    const disabled = runBridge(
+      root,
+      ["project", "--project", project, "disable"],
+      env,
+    );
+    expect(disabled.json.activated).toBe(false);
+    const agents = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
+    expect(agents).toContain("Keep this.");
+    expect(agents).not.toContain("AISWITCH_COLLAB:BEGIN");
+    expect(fs.existsSync(path.join(project, "CLAUDE.md"))).toBe(false);
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

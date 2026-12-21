@@ -26,6 +26,9 @@ const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
+const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
+const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
+const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
 const MAX_ROLE_DESCRIPTION_CHARS = 200;
 const MAX_ROLE_PROMPT_CHARS = 10000;
 const DEFAULT_ROLE_DEFINITIONS = [
@@ -110,6 +113,18 @@ function writeJsonFile(file, value) {
   }
 }
 
+function writeTextFileAtomic(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, value, "utf8");
+  try {
+    fs.renameSync(tmp, file);
+  } catch {
+    fs.rmSync(file, { force: true });
+    fs.renameSync(tmp, file);
+  }
+}
+
 function pickArg(args, name, fallback = "") {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] !== undefined
@@ -122,7 +137,13 @@ function hasFlag(args, name) {
 }
 
 function normalizeProject(value) {
-  return path.resolve(value || process.cwd());
+  let raw = typeof value === "string" ? value.trim() : "";
+  raw = raw.replace(/\\"/g, '"').trim();
+  while (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    raw = raw.slice(1, -1).trim();
+  }
+  const resolved = path.resolve(raw || process.cwd());
+  return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
 }
 
 function projectKey(project) {
@@ -601,12 +622,168 @@ function setProjectActivated(project, activated) {
     updatedAt: now,
   };
   writeJsonFile(projectStatePath(project), next);
-  return next;
+  let instructionFiles = [];
+  try {
+    instructionFiles = syncCollabInstructionFiles(project, Boolean(activated));
+  } catch (error) {
+    instructionFiles = [
+      { status: "error", error: String(error?.message || error) },
+    ];
+  }
+  return { ...next, instructionFiles };
 }
 
 function ensureProjectActivated(project) {
   const current = readProjectState(project);
-  return current.activated ? current : setProjectActivated(project, true);
+  if (!current.activated) return setProjectActivated(project, true);
+  let instructionFiles = [];
+  try {
+    instructionFiles = syncCollabInstructionFiles(project, true);
+  } catch (error) {
+    instructionFiles = [
+      { status: "error", error: String(error?.message || error) },
+    ];
+  }
+  return { ...current, instructionFiles };
+}
+
+function collabInstructionBlock(project) {
+  const statusCommand = `node ${JSON.stringify(SCRIPT_PATH)} project --project ${JSON.stringify(project)} status`;
+  return [
+    COLLAB_INSTRUCTION_BEGIN,
+    "## AIswitch Collaboration — activated project",
+    "",
+    "This project is activated for AIswitch Collaboration. Before planning or acting on any task that may inspect or modify workspace files, run code/tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups:",
+    "",
+    `1. Run \`${statusCommand}\`. If \`activated\` is false, ignore this managed block.`,
+    "2. If activated is true, load and follow the `aiswitch-collab` Skill for this turn (read its SKILL.md if the full text is not already in context), check the bridge role library if needed, and dispatch workspace work to the appropriate fixed Pi Worker role. Choose the role by immediate phase and domain (implementation/fixes to a matching domain role or coder, tests/acceptance to verifier, build/CI/package to builder, inspection to explore, diff review to reviewer); do not default every task to coder. For multi-phase work, dispatch only the current phase and dispatch the next phase after the wake.",
+    "3. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in this project. This includes acceptance checks after a worker completes.",
+    "4. This applies even when the Skill was not invoked again, immediately after a worker completion wake, and when the user only says “next step”, “continue”, or “ok”.",
+    "5. After dispatch, report the role, job id, and wake status, then end the turn. Do not poll or wait.",
+    "6. On a worker completion wake, report the result first, then continue the loop in the same turn: if a next phase remains and no user-only decision is needed, dispatch it immediately to the appropriate role; stop only when the whole task is complete, blocked, or needs the user.",
+    "",
+    "Handle directly only pure conversation that needs no workspace inspection or action.",
+    COLLAB_INSTRUCTION_END,
+  ].join("\n");
+}
+
+function managedCollabBlockRange(content) {
+  const begin = content.indexOf(COLLAB_INSTRUCTION_BEGIN);
+  if (begin < 0) return null;
+  const endMarker = content.indexOf(
+    COLLAB_INSTRUCTION_END,
+    begin + COLLAB_INSTRUCTION_BEGIN.length,
+  );
+  if (endMarker < 0) return { begin, end: content.length };
+  return { begin, end: endMarker + COLLAB_INSTRUCTION_END.length };
+}
+
+function upsertCollabInstructionBlock(content, block) {
+  const range = managedCollabBlockRange(content);
+  if (range)
+    return content.slice(0, range.begin) + block + content.slice(range.end);
+  const separator =
+    content.length === 0
+      ? ""
+      : content.endsWith("\n\n")
+        ? ""
+        : content.endsWith("\n")
+          ? "\n"
+          : "\n\n";
+  return content + separator + block + "\n";
+}
+
+function removeCollabInstructionBlock(content) {
+  const range = managedCollabBlockRange(content);
+  if (!range) return content;
+  const cleaned = (content.slice(0, range.begin) + content.slice(range.end))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return cleaned.trim() ? cleaned.replace(/\s+$/, "\n") : "";
+}
+
+function syncCollabInstructionFiles(project, enabled) {
+  const results = [];
+  let isProjectDir = false;
+  try {
+    isProjectDir = fs.statSync(project).isDirectory();
+  } catch {}
+  if (!isProjectDir) {
+    for (const file of COLLAB_INSTRUCTION_FILES) {
+      results.push({
+        file,
+        path: path.join(project, file),
+        status: "skipped",
+        reason: "project directory not found",
+      });
+    }
+    return results;
+  }
+  const block = enabled ? collabInstructionBlock(project) : "";
+  for (const file of COLLAB_INSTRUCTION_FILES) {
+    const target = path.join(project, file);
+    try {
+      let original = "";
+      try {
+        original = fs.readFileSync(target, "utf8");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+      const next = enabled
+        ? upsertCollabInstructionBlock(original, block)
+        : removeCollabInstructionBlock(original);
+      if (next === original) {
+        results.push({ file, path: target, status: "unchanged" });
+        continue;
+      }
+      if (next.trim() === "") {
+        fs.rmSync(target, { force: true });
+        results.push({ file, path: target, status: "removed" });
+        continue;
+      }
+      writeTextFileAtomic(target, next);
+      results.push({
+        file,
+        path: target,
+        status: enabled ? "installed" : "updated",
+      });
+    } catch (error) {
+      results.push({
+        file,
+        path: target,
+        status: "error",
+        error: String(error?.message || error),
+      });
+    }
+  }
+  return results;
+}
+
+function syncAllCollabInstructionFiles() {
+  ensureDirs();
+  const projects = [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(projectDir);
+  } catch {}
+  for (const name of entries.sort()) {
+    if (!name.endsWith(".project.json")) continue;
+    const stored = readJsonFile(path.join(projectDir, name));
+    if (
+      !stored?.activated ||
+      typeof stored.project !== "string" ||
+      !stored.project.trim()
+    ) {
+      continue;
+    }
+    const project = normalizeProject(stored.project);
+    projects.push({
+      project,
+      files: syncCollabInstructionFiles(project, true),
+    });
+  }
+  printJson({ ok: true, projects });
+  return 0;
 }
 
 function projectIsBusy(project, role = DEFAULT_ROLE, accessMode = null) {
@@ -767,9 +944,13 @@ function buildWakePrompt({ job, summary, logPath }) {
   return [
     "[aiswitch-collab] Worker completion event — this is not a new user task.",
     `Job ${job.id} for ${job.project} finished: ${status}.`,
+    `Role: ${job.role || "coder"}${job.accessMode ? ` (${job.accessMode})` : ""}`,
     `Worker summary: ${shortSummary}`,
     `Full log: ${logPath}`,
-    "Only report done/failed and this worker summary to the user. Do not read source or diffs, do not review the implementation, do not rerun tests, and do not modify files unless the user explicitly asks later. Do not treat this event as a new user request.",
+    "Continue the collaboration loop in this same turn: first report done/failed, the role, and this short summary to the user.",
+    "Then check the original user request and this job scope: if a next phase remains (for example acceptance/tests after implementation, build/CI/package after verification, or a fix for an actionable failure) and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase to the appropriate fixed Pi Worker role using the bridge, then end the turn after reporting the dispatch. Do not ask the user to say continue or next step.",
+    "If the whole task is complete, blocked, or needs a user decision, give the final report and stop.",
+    "Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route any such follow-up work to coder, builder, verifier, explore, or reviewer as appropriate. Do not treat this event as a new user request.",
   ].join("\n");
 }
 
@@ -1578,7 +1759,7 @@ function projectCommand(project, action) {
 
 function usage() {
   console.log(
-    "Usage: node aiswitch-collab.mjs <send|status|project|jobs|result|reset|config|roles|run-job> [options]",
+    "Usage: node aiswitch-collab.mjs <send|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
   );
   console.log(
     "  send --project <dir> [--role <role>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
@@ -1623,6 +1804,7 @@ async function main() {
     return 0;
   }
   if (command === "roles") return listRoles();
+  if (command === "sync-instructions") return syncAllCollabInstructionFiles();
   const project = normalizeProject(pickArg(argv, "--project", process.cwd()));
   const parsedRole = parseRole(pickArg(argv, "--role", DEFAULT_ROLE));
   if (!parsedRole.ok) {
@@ -1689,6 +1871,10 @@ export {
   readProjectState,
   setProjectActivated,
   ensureProjectActivated,
+  normalizeProject,
+  collabInstructionBlock,
+  syncCollabInstructionFiles,
+  syncAllCollabInstructionFiles,
   runWake,
   truncateText,
   validateRoleDefinition,
