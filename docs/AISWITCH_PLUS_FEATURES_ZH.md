@@ -27,4 +27,5 @@
 - [功能对照审计及待办](./maintenance/feature-parity-audit-zh.md)
 - [上游基线、移植与验证记录](./maintenance/upstream-rebuild-zh.md)
 - [Windows 构建与项目目录](./maintenance/windows-build-zh.md)
+- [协作代理队列模式设计（已实施）](./AISWITCH_COLLAB_QUEUE_PLAN_ZH.md)
 - [用户手册](./user-manual/README.md)

@@ -21,7 +21,7 @@
 - **可移植恢复命令**：从会话列表和阅读器复制或直接打开“进入项目目录并恢复会话”的命令；Linux 使用 POSIX shell 语法，不使用 Windows 的 `Set-Location` 和 PowerShell 环境变量写法。
 - **YOLO**：保留 Claude Code / Codex 的单独或一键开关、状态检查、自动备份和最近备份保留，备份位置按 Linux 配置目录调整。
 - **完成通知**：保留 Codex、Claude Code、OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成/错误通知、测试通知、增量扫描和去重；通知方式改用 Linux 桌面通知。
-- **协作代理**：保留项目级激活、为 Codex / Claude Code / OpenCode 安装更新或卸载 Skill、固定 Pi Worker、角色定义库、同一项目单写者硬锁、只读角色并行、异步派发与安全唤醒，以及页面中的模型/思考档位配置和会话联动；路径和唤醒命令改用 Linux / POSIX 形式，不再使用 Windows 隐藏控制台参数。
+- **协作代理**：保留项目级激活、为 Codex / Claude Code / OpenCode 安装更新或卸载 Skill、固定 Pi Worker、角色定义库、同一项目单写者硬锁、只读角色并行、异步派发与安全唤醒，以及三种项目模式（single/multi/queue 队列自动派发与信箱批量唤醒，页面只显示队列活跃条目）、页面四分类页签（概览/队列任务/固定会话/角色定义）和模型/思考档位配置、会话联动；路径和唤醒命令改用 Linux / POSIX 形式，不再使用 Windows 隐藏控制台参数。
 - **RTK 与 Billion-context**：保留设置页、版本/路径检测、安装和各 Agent 开关；配置目录、命令参数和后台调用按 Linux 环境适配，行为仍以实际检测结果为准。
 - **统一供应商复用**：保留 Claude、Codex、Gemini、Pi、OpenCode、Hermes 共用 API 地址和 Key、各应用独立保存模型和协议，以及自定义供应商复制到其他应用。
 - **工具日志与检测**：保留工具安装/更新日志，以及 Oh My Pi 等程序的 PATH、用户目录和受管程序目录检测，路径规则改为 Linux 约定（如 `~/.local/bin`、`$XDG_DATA_HOME`）。
