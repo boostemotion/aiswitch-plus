@@ -27,7 +27,7 @@ pnpm build:installer:msi
 
 所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布两个通道：
 
-- 正式通道使用版本标签 `v<版本>`（例如 `v4.0.59`；旧 `+N` 版本按显示版本生成标签，如 `v4.0.58.1`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
+- 正式通道使用版本标签 `v<版本>`（例如 `v4.0.62`；旧 `+N` 版本按显示版本生成标签，如 `v4.0.58.1`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
 - 兼容通道继续更新 `builds-latest`，但将其标记为预发布兼容镜像，供仍使用旧更新地址的已安装客户端升级迁移。新版更新器读取 `https://github.com/boostemotion/aiswitch-plus/releases/latest/download/latest.json`，再按清单中的版本标签下载正式 Release 资产。
 
 发布脚本会先创建或更新正式 Release 并将其设为 Latest，再更新兼容镜像；安装包、`<文件名>.sha256` 和 `latest.json` 会一起上传。兼容清单里的下载地址必须指向 `builds-latest`，正式清单里的下载地址必须指向当前 `v<显示版本>`；版本或地址不匹配时脚本会在上传前失败。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。

@@ -21,6 +21,13 @@
       "zh-TW": "協作頁改為頂部分類頁籤，固定會話依專案分組顯示",
       "en": "Collab page gains top category tabs; fixed sessions are grouped by project",
       "ja": "協業ページに上部カテゴリタブを追加、固定セッションをプロジェクト別に表示"
+    },
+    {
+      "type": "improve",
+      "zh": "同步上游 4.0.61：DeepSeek 峰谷定价、新模型预设与多项修复",
+      "zh-TW": "同步上游 4.0.61：DeepSeek 峰谷定價、新模型預設與多項修復",
+      "en": "Synced with upstream 4.0.61: peak pricing, new model presets, many fixes",
+      "ja": "上流4.0.61に同期：DeepSeekのピーク料金、新モデルプリセット、多数の修正"
     }
   ]
 }
