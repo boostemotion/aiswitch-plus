@@ -12,6 +12,8 @@ describe("compareVersions", () => {
     expect(compareVersions("2.2.0", "2.1.999")).toBeGreaterThan(0);
     expect(compareVersions("3.0.0", "2.9.9")).toBeGreaterThan(0);
     expect(compareVersions("2.1.156", "2.1.156")).toBe(0);
+    // AIswitch+ 三段 SemVer 新版本高于旧 build-metadata 版本。
+    expect(compareVersions("4.0.59", "4.0.58+10")).toBeGreaterThan(0);
   });
 
   it("预发布版低于同核心的正式版", () => {

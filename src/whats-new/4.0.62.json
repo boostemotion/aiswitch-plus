@@ -1,0 +1,26 @@
+{
+  "version": "4.0.62",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "版本号切换为标准三段 SemVer（4.0.62），旧版本可直接升级",
+      "zh-TW": "版本號切換為標準三段 SemVer（4.0.62），舊版可直接升級",
+      "en": "Versions now use plain three-part SemVer (4.0.62); older builds upgrade directly",
+      "ja": "バージョンを標準の3要素SemVer（4.0.62）に移行、旧版から直接アップグレード可能"
+    },
+    {
+      "type": "new",
+      "zh": "队列模式支持自动派发、优先级与依赖，完成后批量唤醒",
+      "zh-TW": "佇列模式支援自動派發、優先順序與相依，完成後批量喚醒",
+      "en": "Queue mode gains auto-dispatch, priorities and dependencies with batch wake-ups",
+      "ja": "キューモードに自動ディスパッチ、優先度と依存関係、完了時の一括ウェイクを追加"
+    },
+    {
+      "type": "improve",
+      "zh": "协作页改为顶部四分类页签，固定会话按项目分组展示",
+      "zh-TW": "協作頁改為頂部分類頁籤，固定會話依專案分組顯示",
+      "en": "Collab page gains top category tabs; fixed sessions are grouped by project",
+      "ja": "協業ページに上部カテゴリタブを追加、固定セッションをプロジェクト別に表示"
+    }
+  ]
+}

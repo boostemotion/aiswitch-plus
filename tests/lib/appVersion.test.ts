@@ -9,5 +9,7 @@ describe("formatAppVersion", () => {
 
   it("keeps versions that do not use build metadata unchanged", () => {
     expect(formatAppVersion("4.0.53")).toBe("4.0.53");
+    expect(formatAppVersion("4.0.59")).toBe("4.0.59");
+    expect(formatAppVersion("v4.0.59")).toBe("4.0.59");
   });
 });

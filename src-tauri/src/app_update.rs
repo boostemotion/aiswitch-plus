@@ -444,6 +444,7 @@ mod tests {
         assert_eq!(display_app_version("4.0.53+1"), "4.0.53.1");
         assert_eq!(display_app_version("4.0.53.1"), "4.0.53.1");
         assert_eq!(display_app_version("4.0.54"), "4.0.54");
+        assert_eq!(display_app_version("4.0.59"), "4.0.59");
     }
 
     #[test]
@@ -459,6 +460,15 @@ mod tests {
         assert_eq!(
             compare_app_versions("4.0.53.1", "4.0.53+1"),
             Some(Ordering::Equal)
+        );
+        // 三段 SemVer 新版本必须大于旧 +N / 四段显示版本，旧客户端才能升级。
+        assert_eq!(
+            compare_app_versions("4.0.59", "4.0.58.10"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_app_versions("4.0.59", "4.0.58+10"),
+            Some(Ordering::Greater)
         );
     }
 
