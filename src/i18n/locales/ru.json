@@ -176,7 +176,7 @@
     "stackPartial": "Записано частично; запись завершится при следующем изменении или перезапуске AIswitch+",
     "stackFailed": "Не удалось сохранить агрегированные модели: {{error}}",
     "stackDefaultCannotRemove": "Провайдера по умолчанию нельзя удалить; сначала назначьте по умолчанию другого провайдера",
-    "stackDefaultHint": "Это провайдер по умолчанию: первая модель в его списке обрабатывает запуск и фоновые задачи Claude Code",
+    "stackDefaultHint": "Это провайдер по умолчанию: Claude Code запускается с первой моделью из его списка",
     "officialModelsBundled": "Официальный список моделей пока недоступен, поэтому временно используется встроенный список Codex; модели, доступные только вашему аккаунту, могут отсутствовать",
     "officialModelsUnavailable": "Агрегированные модели пока недоступны: не удаётся прочитать список моделей Codex",
     "officialModelsOutdated": "Codex на этом компьютере слишком старый, чтобы получить полный официальный список моделей: обновите Codex (включая CLI) до последней версии",
@@ -384,7 +384,9 @@
     "shareUnavailable": "У этого провайдера нет URL, ключа и модели для повторного использования, поэтому создать общий провайдер нельзя.",
     "sharedAndSynced": "Общий провайдер создан и синхронизирован с выбранными приложениями",
     "shareFailed": "Не удалось создать или синхронизировать общего провайдера",
-    "noRoutingSupport": "No Routing Support"
+    "noRoutingSupport": "No Routing Support",
+    "roleBindingsSaved": "Привязки моделей сохранены",
+    "roleBindingsFailed": "Не удалось сохранить привязки моделей: {{error}}"
   },
   "claudeCode": {
     "needsRouting": "Требуется маршрутизация"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "Только в трее",
       "quotaPaceDisplayMain": "Только в приложении",
       "quotaPaceDisplayOff": "Выкл.",
-      "quotaPaceDisplayHelp": "Выберите, где показывать значки темпа расхода и отметки времени на шкалах квот."
+      "quotaPaceDisplayHelp": "Выберите, где показывать значки темпа расхода и отметки времени на шкалах квот.",
+      "confirmDesktopRestartHelp": "Если отключено, нажатие «Перезапустить приложение» в уведомлении пропускает окно подтверждения и сразу перезапускает запущенное настольное приложение."
     },
     "tabGeneral": "Основные",
     "tabAuth": "Авторизация",
     "tabAdvanced": "Дополнительно",
     "tabProxy": "Маршрутизация",
     "authCenter": {
-      "description": "Используйте подписки GitHub Copilot, ChatGPT и xAI как провайдеров. Служба маршрутизации подставляет их учётные данные, поэтому такие провайдеры работают в режиме маршрутизации (кроме привязки к официальному входу Codex). Аккаунты Antigravity переключают официальный вход agy. Аккаунты Qoder переключают официальный вход Qoder CLI для редакции, выбранной на странице «Приложения».",
+      "description": "Управляйте OAuth-подписками, учётные данные которых подставляет служба маршрутизации (GitHub Copilot, ChatGPT и xAI — используются как провайдеры в режиме маршрутизации, кроме привязки к официальному входу Codex), переключением официальных аккаунтов Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy и Qoder (для редакции, выбранной на странице «Приложения»), а также официальным входом DeepSeek Harness (один аккаунт).",
       "beta": "Бета"
     },
     "advanced": {
       "configDir": {
         "title": "Каталоги конфигурации",
-        "description": "Управление путями хранения конфигураций Claude, Codex и Gemini"
+        "description": "Управление путями хранения конфигураций поддерживаемых приложений"
       },
       "proxy": {
         "title": "Локальная маршрутизация",
@@ -1415,7 +1418,8 @@
     },
     "repairCodexSessionVisibilityFailed": "恢复 Codex 会话历史失败，请重试",
     "repairCodexSessionVisibilityAction": "恢复历史",
-    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复"
+    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复",
+    "confirmDesktopRestart": "Подтверждать перезапуск настольных приложений"
   },
   "apps": {
     "claude": "Claude",
@@ -1912,7 +1916,8 @@
           "usageLimited": "Достигнут лимит использования",
           "budgetLimited": "Достигнут бюджет",
           "complete": "Выполнена"
-        }
+        },
+        "coldStorage": "Содержимое перенесено в архив OpenClaw. Откройте его в OpenClaw"
       },
       "injectedToggle": "Показать внедрённый контекст",
       "injectedRow": "Контекст · {{label}} · {{chars}} симв.",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "Сеансы OpenCode в SQLite будут удалены безвозвратно и не могут быть восстановлены.",
     "deleteLeadMixed": "Файловые сеансы будут перемещены в корзину, а сеансы OpenCode в SQLite удалены безвозвратно.",
     "consequenceOpencode": "Удаляется безвозвратно из базы OpenCode SQLite и не попадает в корзину.",
-    "consequenceOpencodeMixed": "Старые файловые сеансы перемещаются в корзину; сеансы OpenCode SQLite удаляются безвозвратно."
+    "consequenceOpencodeMixed": "Старые файловые сеансы перемещаются в корзину; сеансы OpenCode SQLite удаляются безвозвратно.",
+    "openclawDeleteHint": "Удалите эту сессию в OpenClaw, чтобы база данных и архивы оставались согласованными"
   },
   "console": {
     "openLinkFailed": "Не удалось открыть ссылку:",
@@ -2201,7 +2207,7 @@
     "addStackModel": "Добавить вручную",
     "stackModelDefaultHelp": "Эти модели появляются в меню /model Claude Code, и выбор одной из них отправляет запросы напрямую этому провайдеру. Первая строка — модель по умолчанию; она также записывается как ANTHROPIC_MODEL этой карточки.",
     "stackModelsEmpty": "Модели не настроены: после добавления в агрегацию этот провайдер не появится в выборе модели",
-    "stackModelPlaceholder": "например, deepseek-v4-pro",
+    "stackModelPlaceholder": "например, deepseek-flash",
     "stackModelDefault": "Модель по умолчанию",
     "stackLayout": {
       "noModels": "Список моделей пуст: после добавления в агрегацию этот провайдер не появится в выборе модели"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "Подагент",
     "modelDisplayNameLabel": "Отображаемое имя",
-    "modelDisplayNamePlaceholder": "например, DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "например, DeepSeek V4.1 Flash",
     "modelNoDisplayName": "Не отображается в /model",
     "requestModelLabel": "Запрашиваемая модель",
     "modelOneMHeader": "Заявить 1M",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "например, 32000"
     },
     "modelMetadataSourceProvider": "список моделей провайдера",
-    "modelMetadataSourceBuiltin": "встроенный каталог моделей"
+    "modelMetadataSourceBuiltin": "встроенный каталог моделей",
+    "peakPricing": "Пиковые цены DeepSeek",
+    "peakPricingHelp": "Включите, если у этого провайдера для моделей DeepSeek разные цены в пиковые и непиковые часы: в пиковые цена вдвое выше. У самого DeepSeek пиковые часы — с понедельника по пятницу, 9:00–12:00 и 14:00–18:00 по пекинскому времени, кроме государственных праздников Китая; для провайдеров, о которых известно, что часы у них другие, используются их собственные. Работает и при прямом подключении, и при маршрутизации, влияет только на будущие запросы. По умолчанию включено для провайдеров, у которых такие цены подтверждены, например DeepSeek, OpenCode Go и Ollama Cloud."
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
@@ -2510,7 +2518,7 @@
     "autoCompactLimit": "Предел авто-сжатия",
     "autoCompactLimitPlaceholder": "например, 90000",
     "defaultModelLabel": "Модель по умолчанию",
-    "defaultModelPlaceholder": "например, gpt-5.6-sol",
+    "defaultModelPlaceholder": "например, gpt-6.2-sol",
     "defaultModelHint": "Модель, которую Codex запрашивает по умолчанию. После добавления списка моделей моделью по умолчанию становится его первая строка.",
     "subagentModelLabel": "Модель подагента",
     "subagentModelPlaceholder": "Оставьте пустым, чтобы следовать основной модели",
@@ -2547,8 +2555,8 @@
     "defaultModelNotInList": "Модели по умолчанию {{model}} нет в списке: Codex по-прежнему запрашивает её по умолчанию, но /model её не покажет.",
     "addToModelList": "Добавить в список",
     "modelListEmpty": "Модели не настроены: в режиме агрегации публикуется только модель по умолчанию, указанная ниже.",
-    "catalogDisplayNamePlaceholder": "например, DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "например, deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "например, DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "например, deepseek-flash",
     "catalogColumnDisplay": "Имя в меню",
     "catalogColumnModel": "Реальная модель запроса",
     "catalogColumnReasoning": "Уровни рассуждения",
@@ -2712,7 +2720,8 @@
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API-ключ"
+      "apiKey": "API-ключ",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "Китай",
@@ -2843,7 +2852,7 @@
     "multiplePlans": "Планов: {{count}}",
     "expand": "Развернуть",
     "collapse": "Свернуть",
-    "modelIdPlaceholder": "например, claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "например, claude-sonnet-5-5",
     "displayNamePlaceholder": "например, Claude 3.5 Sonnet",
     "appType": "Тип приложения",
     "statusCode": "Код статуса",
@@ -3096,17 +3105,20 @@
       "scanTitle": "Автоматически сканировать логи сессий",
       "scanHelpTitle": "Что такое логи сессий?",
       "scanHelp": "Записи разговоров, которые каждое приложение сохраняет на этом компьютере. AIswitch+ читает из них статистику использования, поэтому данные есть даже без маршрутизации.",
-      "coverage": "Охвачено приложений: {{total}} — {{apps}}",
-      "cadenceOn": "Сканирование при запуске и каждые 10 минут в фоне; при открытии страницы статистики — сразу, затем с выбранным интервалом",
-      "cadenceOff": "Автосканирование выключено; логи сканируются только по нажатию «Синхронизировать сейчас»",
-      "unsupported": "Hermes и OpenClaw пока не поддерживают статистику использования",
+      "cadenceOff": "Только вручную",
       "loggingHelpTitle": "Что даёт запись использования запросов?",
       "loggingHelp": "Каждый запрос через службу маршрутизации записывается с кодом статуса, длительностью и временем до первого токена.",
       "on": "Включено",
       "off": "Выключено",
       "editLogging": "Изменить «Записывать использование запросов»",
       "codexHelpTitle": "Что делает обслуживание статистики Codex?",
-      "lastSynced": "последняя синхронизация: {{time}}"
+      "lastSynced": "последняя синхронизация: {{time}}",
+      "coverageSummary": "Охвачено приложений: {{total}}",
+      "cadenceTitle": "Расписание сканирования",
+      "cadenceBackground": "В фоне: при запуске, затем каждые 10 минут",
+      "cadenceForeground": "Страница статистики: сразу при открытии, затем с выбранным интервалом",
+      "supportedLabel": "Поддерживаются ({{total}}): ",
+      "unsupportedLabel": "Пока не поддерживаются: "
     },
     "empty": {
       "title": "Данных об использовании пока нет",
@@ -3159,7 +3171,11 @@
     "firstTokenHelpRouted": "Точный замер службы маршрутизации",
     "firstTokenHelpEstimated": "По логам сессий, включает подготовку запроса (завышено); доступно для Claude Code при начале с размышлений и новых логов Codex без вызова инструмента в начале",
     "firstTokenSumHelpRouted": "Только успешные потоковые запросы за последние 30 дней",
-    "firstTokenSumHelpEstimated": "Показывается при отсутствии данных маршрутизации; по логам (завышено, не для всех запросов)"
+    "firstTokenSumHelpEstimated": "Показывается при отсутствии данных маршрутизации; по логам (завышено, не для всех запросов)",
+    "peakPrice": "Пиковая цена",
+    "offPeakPrice": "Непиковая цена",
+    "pricePeriod": "Период тарификации",
+    "peakPriceHint": "В пиковые часы цена вдвое выше, чем в непиковые; учитывается время начала запроса"
   },
   "usageScript": {
     "title": "Настройка запроса статистики",
@@ -3271,7 +3287,7 @@
   "errors": {
     "usage_query_failed": "Не удалось получить статистику использования",
     "configLoadFailedTitle": "Не удалось загрузить конфигурацию",
-    "configLoadFailedMessage": "Не удалось прочитать файл конфигурации:\n{{path}}\n\nПодробности ошибки:\n{{detail}}\n\nПроверьте, что JSON корректен, или восстановите файл из резервной копии (например, config.json.bak) в той же папке.\n\nПриложение будет закрыто, чтобы вы могли исправить проблему.",
+    "configLoadFailedMessage": "Не удалось прочитать файл конфигурации:\n{{path}}\n\nПодробности ошибки:\n{{detail}}\n\nПроверьте файл и права доступа или восстановите его из резервной копии в папке backups в той же директории.\n\nПриложение будет закрыто, чтобы вы могли исправить проблему.",
     "frontendCrashTitle": "В интерфейсе произошла ошибка",
     "frontendCrashMessage": "Мы попытались записать ошибку в диагностический журнал приложения. Перезагрузите интерфейс и приложите журнал к issue, если проблема повторится.",
     "reloadInterface": "Перезагрузить интерфейс"
@@ -3627,7 +3643,7 @@
     "addModel": "Добавить модель",
     "selectDefaultModel": "Выбрать модель по умолчанию",
     "modelId": "ID модели",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "Отображаемое имя",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Развернуть или свернуть детали модели",
@@ -3930,7 +3946,6 @@
     "skillssh": {
       "searchPlaceholder": "Поиск по skills.sh (минимум 2 символа)...",
       "installs": "Установок: {{count}}",
-      "loadMore": "Загрузить ещё",
       "loading": "Поиск по skills.sh...",
       "noResults": "По запросу «{{query}}» навыки не найдены",
       "error": "Не удалось выполнить поиск по skills.sh",
@@ -4308,7 +4323,8 @@
         "confirm": "Перезапустить",
         "restarted": "Демон Codex перезапущен. Откройте codex снова, чтобы загрузить текущий аккаунт и список моделей",
         "notRunning": "Демон Codex не запущен. Он загрузит текущий вход и список моделей при следующем запуске",
-        "failed": "Не удалось перезапустить демон Codex: {{error}}"
+        "failed": "Не удалось перезапустить демон Codex: {{error}}",
+        "restartDesktop": "Перезапустить Codex Desktop"
       },
       "failoverUnavailable": "{{appLabel}} is in Aggregation mode, which has no failover. The queue and settings are kept and apply again in routing mode"
     },
@@ -4699,7 +4715,8 @@
     "expiredHint": "Выполните команду {{tool}}, чтобы обновить вход",
     "expiredHintAccounts": "Войдите в этот аккаунт снова в разделе «Аккаунты»",
     "queryFailed": "Запрос не выполнен",
-    "refresh": "Обновить"
+    "refresh": "Обновить",
+    "copilotCountUsed": "Использовано {{used}} из {{total}}"
   },
   "nav": {
     "mainLabel": "Основная навигация",
@@ -4824,7 +4841,10 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "opencodeDesktopHelp": "Настольное приложение OpenCode обновляется само (вместе со встроенным opencode-cli); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.config/opencode с OpenCode CLI и использует общий пункт OpenCode на боковой панели; показать или скрыть его можно переключателем в строке OpenCode выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
+    "codexPlatformPackageUnavailable": "В выбранном реестре npm ещё нет пакета Codex этой версии для вашей платформы. Установленная версия сохранена. Повторите попытку позже.",
+    "otherInstallsUpdatable": "Других установок: {{count}}, можно обновить: {{updatable}}"
   },
   "appPage": {
     "moreActions": "Другие действия для {{name}}",
@@ -4837,7 +4857,16 @@
     "openclawConfig": "Конфигурация",
     "memory": "Память",
     "webUi": "Web UI",
-    "viewUsage": "Статистика использования этого приложения"
+    "viewUsage": "Статистика использования этого приложения",
+    "desktopApp": {
+      "restartApp": "Перезапустить приложение",
+      "restarted": "{{name}} перезапущено",
+      "restartFailed": "Не удалось перезапустить {{name}}: {{error}}",
+      "confirmRestartTitle": "Перезапустить {{name}}?",
+      "confirmRestartMessage": "Закрытие {{name}} прервёт выполняющиеся задачи. Продолжить и перезапустить сейчас?",
+      "confirmRestart": "Перезапустить",
+      "dontAskAgain": "Больше не спрашивать"
+    }
   },
   "mode": {
     "tabsLabel": "Режим подключения",
@@ -4958,7 +4987,15 @@
       "direct": "Напрямую: AIswitch+ не касается ваших запросов; клиент сам обращается к выбранному провайдеру — самый нативный вариант.",
       "route": "Маршрутизация: запросы идут через AIswitch+ на этом компьютере, что открывает горячую смену провайдеров, резервное переключение, преобразование форматов и другие расширенные функции.",
       "stack": "Агрегация: модели нескольких провайдеров собраны вместе в /model, и между ними можно незаметно переключаться прямо в клиенте."
-    }
+    },
+    "roleBindingsTitle": "Привязки моделей",
+    "roleBindingsLead": "Выберите модель для каждого уровня Claude Code. Уровни с пометкой «по умолчанию» следуют за провайдером по умолчанию.",
+    "roleBindingDefault": "Использовать по умолчанию",
+    "roleBindingDefaultModel": "{{model}} (по умолчанию)",
+    "roleBindingsReset": "Сбросить все",
+    "roleBindingInvalidTag": "Недоступно",
+    "roleBindingInvalid": "Этой модели больше нет в агрегации. Выберите другую или вернитесь к модели по умолчанию.",
+    "roleBindingsUnavailable": "Список агрегированных моделей пока недоступен. Повторите попытку чуть позже."
   },
   "providerCard": {
     "status": {
@@ -5124,7 +5161,10 @@
       "badgeFast": "Резко",
       "notStarted": "Период ещё не начался, ничего не израсходовано",
       "runsOutIn": "Хватит на ~{{time}}"
-    }
+    },
+    "remainingLimit": "Осталось {{value}}",
+    "remainingLimitFull": "Остаток лимита {{value}}",
+    "usedAmount": "Потрачено {{value}}"
   },
   "appMatrix": {
     "clearSearch": "Очистить поиск",
@@ -5449,7 +5489,8 @@
       "noUpdatesInSelection": "Для выбранных навыков нет обновлений",
       "selectionAlreadyOn": "Выбранные навыки ({{count}}) уже включены в {{app}}",
       "selectionAlreadyOff": "Ни один из выбранных навыков ({{count}}) не включён в {{app}}",
-      "disabledSelection": "Отключено в {{app}}: {{count}} {{noun}}"
+      "disabledSelection": "Отключено в {{app}}: {{count}} {{noun}}",
+      "missingRemoved": "Удалено записей Skills: {{count}}"
     },
     "installTo": {
       "prefix": "Установить в: ",
@@ -5528,7 +5569,19 @@
     "viewDiscover": "Обзор",
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
-    "headerUpdatesClear": "Show all Skills"
+    "headerUpdatesClear": "Show all Skills",
+    "missing": {
+      "title": "Нет файлов у Skills: {{count}}",
+      "body": "Возможно, их удалили вне CC Switch. В списке остались только записи.",
+      "review": "Просмотреть и удалить",
+      "badge": "Файлы отсутствуют",
+      "confirmTitle": "Удалить записи Skills ({{count}})?",
+      "confirmTitleOne": "Удалить запись «{{name}}»?",
+      "confirmBody": "Будут удалены только записи в CC Switch и неработающие ссылки на них в приложениях. Реальные файлы в папках приложений останутся, резервная копия не создаётся. Позже можно импортировать оставшиеся файлы или установить Skills заново. Если просто не подключён диск, где хранятся Skills, сначала нажмите «Отмена».",
+      "uninstallNote": "У {{count}} из них файлов уже нет: будут удалены только записи, реальные файлы в папках приложений останутся.",
+      "confirmButton": "Удалить записи",
+      "listAria": "Записи для удаления"
+    }
   },
   "newLayoutNotice": {
     "title": "У AIswitch+ новый интерфейс",

@@ -167,6 +167,9 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
         return hermes::load_messages_sqlite(source_path);
     }
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return openclaw::load_messages_sqlite(source_path);
+    }
     // ZCode 的会话源形如 `zcode:<sessionId>`，读的是自己的 SQLite
     if provider_id == "zcode" {
         return zcode::load_messages(source_path);
@@ -282,6 +285,12 @@ fn delete_session_source(
     // OpenCode V1/V2 store sessions in SQLite. Use OpenCode's native delete
     // command so child sessions, linked records, and the running service stay
     // consistent; the file-based trash cannot represent this store.
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return Err(
+            "Delete this session in OpenClaw so its database and archives stay consistent".into(),
+        );
+    }
+    // SQLite sessions bypass the file-based deletion path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
         return providers::opencode::delete_session_sqlite(session_id, source_path);
     }

@@ -176,7 +176,7 @@
     "stackPartial": "Teilweise geschrieben; wird bei der nächsten Änderung oder beim Neustart von AIswitch+ abgeschlossen",
     "stackFailed": "Aggregierte Modelle konnten nicht gespeichert werden: {{error}}",
     "stackDefaultCannotRemove": "Der Standardanbieter kann nicht entfernt werden; legen Sie zuerst einen anderen Anbieter als Standard fest",
-    "stackDefaultHint": "Dies ist der Standardanbieter: Das erste Modell in seiner Liste übernimmt den Start und die Hintergrundaufgaben von Claude Code",
+    "stackDefaultHint": "Dies ist der Standardanbieter: Claude Code startet mit dem ersten Modell in seiner Liste",
     "officialModelsBundled": "Die offizielle Modellliste ist noch nicht verfügbar, daher wird vorerst die integrierte Liste von Codex verwendet; kontospezifische Modelle fehlen möglicherweise",
     "officialModelsUnavailable": "Aggregierte Modelle sind derzeit nicht verfügbar: Die Codex-Modellliste kann nicht gelesen werden",
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
@@ -384,7 +384,9 @@
     "shareUnavailable": "Dieser Anbieter hat keine wiederverwendbare URL, keinen Schlüssel und kein Modell, daher kann er nicht als gemeinsamer Anbieter gespeichert werden.",
     "sharedAndSynced": "Gemeinsamer Anbieter erstellt und mit den ausgewählten Apps synchronisiert",
     "shareFailed": "Gemeinsamer Anbieter konnte nicht erstellt oder synchronisiert werden",
-    "noRoutingSupport": "No Routing Support"
+    "noRoutingSupport": "No Routing Support",
+    "roleBindingsSaved": "Modellzuordnungen gespeichert",
+    "roleBindingsFailed": "Modellzuordnungen konnten nicht gespeichert werden: {{error}}"
   },
   "claudeCode": {
     "needsRouting": "Routing erforderlich"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "Nur im Tray",
       "quotaPaceDisplayMain": "Nur in der App",
       "quotaPaceDisplayOff": "Aus",
-      "quotaPaceDisplayHelp": "Legt fest, wo Tempo-Abzeichen und Zeitmarkierungen auf Kontingentbalken angezeigt werden."
+      "quotaPaceDisplayHelp": "Legt fest, wo Tempo-Abzeichen und Zeitmarkierungen auf Kontingentbalken angezeigt werden.",
+      "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "tabGeneral": "Allgemein",
     "tabAuth": "Autorisierung",
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Konfigurationsverzeichnis",
-        "description": "Speicherpfade für die Konfigurationen von Claude, Codex und Gemini verwalten"
+        "description": "Speicherpfade für die Konfigurationen unterstützter Apps verwalten"
       },
       "proxy": {
         "title": "Lokales Routing",
@@ -1415,7 +1418,8 @@
     },
     "repairCodexSessionVisibilityFailed": "恢复 Codex 会话历史失败，请重试",
     "repairCodexSessionVisibilityAction": "恢复历史",
-    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复"
+    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复",
+    "confirmDesktopRestart": "Vor dem Neustart von Desktop-Apps bestätigen"
   },
   "apps": {
     "claude": "Claude",
@@ -1911,7 +1915,8 @@
           "usageLimited": "Nutzungslimit erreicht",
           "budgetLimited": "Budget erreicht",
           "complete": "Abgeschlossen"
-        }
+        },
+        "coldStorage": "Von OpenClaw archiviert. Bitte in OpenClaw ansehen"
       },
       "injectedToggle": "Eingefügten Kontext anzeigen",
       "injectedRow": "Kontext · {{label}} · {{chars}} Zeichen",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "OpenCode-SQLite-Sitzungen werden endgültig gelöscht und können nicht wiederhergestellt werden.",
     "deleteLeadMixed": "Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht.",
     "consequenceOpencode": "Wird endgültig aus der OpenCode-SQLite-Datenbank gelöscht und nicht in den Papierkorb verschoben.",
-    "consequenceOpencodeMixed": "Legacy-Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht."
+    "consequenceOpencodeMixed": "Legacy-Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht.",
+    "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben"
   },
   "console": {
     "openLinkFailed": "Link konnte nicht geöffnet werden:",
@@ -2201,7 +2207,7 @@
     "addStackModel": "Manuell hinzufügen",
     "stackModelDefaultHelp": "Diese Modelle erscheinen im /model-Menü von Claude Code, und die Auswahl eines Modells sendet Anfragen direkt an diesen Anbieter. Die erste Zeile ist das Standardmodell und wird auch als ANTHROPIC_MODEL dieser Karte geschrieben.",
     "stackModelsEmpty": "Keine Modelle konfiguriert: Dieser Anbieter erscheint nach dem Hinzufügen zur Aggregation nicht in der Modellauswahl",
-    "stackModelPlaceholder": "z. B. deepseek-v4-pro",
+    "stackModelPlaceholder": "z. B. deepseek-flash",
     "stackModelDefault": "Standardmodell",
     "stackLayout": {
       "noModels": "Die Modellliste ist leer: Dieser Anbieter erscheint nach dem Hinzufügen zur Aggregation nicht in der Modellauswahl"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "Subagent",
     "modelDisplayNameLabel": "Anzeigename",
-    "modelDisplayNamePlaceholder": "z. B. DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "z. B. DeepSeek V4.1 Flash",
     "modelNoDisplayName": "Nicht in /model angezeigt",
     "requestModelLabel": "Angefordertes Modell",
     "modelOneMHeader": "1M angeben",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "z. B. 32000"
     },
     "modelMetadataSourceProvider": "Anbietermodellliste",
-    "modelMetadataSourceBuiltin": "integriertes Modellverzeichnis"
+    "modelMetadataSourceBuiltin": "integriertes Modellverzeichnis",
+    "peakPricing": "DeepSeek-Spitzenzeitpreise",
+    "peakPricingHelp": "Aktivieren, wenn dieser Anbieter für DeepSeek-Modelle getrennte Preise für Haupt- und Nebenzeit berechnet; in der Hauptzeit ist der Preis doppelt so hoch. Bei DeepSeek selbst gilt die Hauptzeit montags bis freitags von 9:00–12:00 und 14:00–18:00 Uhr Pekinger Zeit, außer an chinesischen Feiertagen; für Anbieter mit bekannten anderen Zeiten gelten deren eigene. Wirkt im Direkt- und im Routing-Modus und nur für künftige Anfragen. Standardmäßig aktiviert bei Anbietern, die nachweislich so abrechnen, etwa DeepSeek, OpenCode Go und Ollama Cloud."
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
@@ -2510,7 +2518,7 @@
     "autoCompactLimit": "Limit für automatische Komprimierung",
     "autoCompactLimitPlaceholder": "z. B. 90000",
     "defaultModelLabel": "Standardmodell",
-    "defaultModelPlaceholder": "z. B. gpt-5.6-sol",
+    "defaultModelPlaceholder": "z. B. gpt-6.2-sol",
     "defaultModelHint": "Das Modell, das Codex standardmäßig anfordert. Sobald Sie eine Modellliste hinzufügen, ist deren erste Zeile das Standardmodell.",
     "subagentModelLabel": "Subagent-Modell",
     "subagentModelPlaceholder": "Leer lassen, um dem Hauptmodell zu folgen",
@@ -2547,8 +2555,8 @@
     "defaultModelNotInList": "Das Standardmodell {{model}} steht nicht in der Liste: Codex fordert es weiterhin standardmäßig an, aber /model zeigt es nicht an.",
     "addToModelList": "Zur Liste hinzufügen",
     "modelListEmpty": "Keine Modelle konfiguriert: Im Aggregationsmodus wird nur das Standardmodell unten veröffentlicht.",
-    "catalogDisplayNamePlaceholder": "z. B. DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "z. B. deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "z. B. DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "z. B. deepseek-flash",
     "catalogColumnDisplay": "Anzeigename im Menü",
     "catalogColumnModel": "Tatsächlich angefragtes Modell",
     "catalogColumnReasoning": "Reasoning-Stufen",
@@ -2713,7 +2721,8 @@
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API-Schlüssel"
+      "apiKey": "API-Schlüssel",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "China",
@@ -2844,7 +2853,7 @@
     "multiplePlans": "{{count}} Tarife",
     "expand": "Erweitern",
     "collapse": "Einklappen",
-    "modelIdPlaceholder": "z. B. claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "z. B. claude-sonnet-5-5",
     "displayNamePlaceholder": "z. B. Claude 3.5 Sonnet",
     "appType": "App-Typ",
     "statusCode": "Statuscode",
@@ -3097,17 +3106,20 @@
       "scanTitle": "Sitzungsprotokolle automatisch scannen",
       "scanHelpTitle": "Was sind Sitzungsprotokolle?",
       "scanHelp": "Die Konversationsaufzeichnungen, die jede App auf diesem Computer schreibt. AIswitch+ liest die Nutzung daraus, sodass Sie auch ohne Routing Daten erhalten.",
-      "coverage": "Deckt {{total}} Apps ab: {{apps}}",
-      "cadenceOn": "Scannt beim Start und alle 10 Minuten im Hintergrund; beim Öffnen der Seite „Nutzung“ wird sofort gescannt, danach im gewählten Intervall",
-      "cadenceOff": "Automatischer Scan ist aus; Protokolle werden nur gescannt, wenn Sie auf „Jetzt synchronisieren“ klicken",
-      "unsupported": "Hermes und OpenClaw unterstützen die Nutzungsstatistik noch nicht",
+      "cadenceOff": "Nur manuelle Synchronisierung",
       "loggingHelpTitle": "Was bewirkt das Aufzeichnen der Anfragenutzung?",
       "loggingHelp": "Jede Anfrage über den Routing-Dienst wird mit Statuscode, Dauer und Zeit bis zum ersten Token aufgezeichnet.",
       "on": "Ein",
       "off": "Aus",
       "editLogging": "„Anfragenutzung aufzeichnen“ ändern",
       "codexHelpTitle": "Was bewirkt die Codex-Nutzungswartung?",
-      "lastSynced": "zuletzt synchronisiert: {{time}}"
+      "lastSynced": "zuletzt synchronisiert: {{time}}",
+      "coverageSummary": "Deckt {{total}} Apps ab",
+      "cadenceTitle": "Scan-Intervall",
+      "cadenceBackground": "Hintergrund: beim Start, danach alle 10 Minuten",
+      "cadenceForeground": "Nutzungsseite: beim Öffnen sofort, danach im gewählten Intervall",
+      "supportedLabel": "Unterstützt ({{total}}): ",
+      "unsupportedLabel": "Noch nicht unterstützt: "
     },
     "empty": {
       "title": "Noch keine Nutzungsdaten",
@@ -3160,7 +3172,11 @@
     "firstTokenHelpRouted": "Direkt vom Routing-Dienst gemessen",
     "firstTokenHelpEstimated": "Aus Sitzungsprotokollen, inkl. Vorbereitungszeit (höher); nur bei Claude Code mit Thinking-Start sowie neueren Codex-Logs ohne direkten Tool-Aufruf",
     "firstTokenSumHelpRouted": "Nur erfolgreiche Streaming-Anfragen der letzten 30 Tage",
-    "firstTokenSumHelpEstimated": "Nur ohne Routing-Daten aus Sitzungsprotokollen (höher, nur teilweise verfügbar)"
+    "firstTokenSumHelpEstimated": "Nur ohne Routing-Daten aus Sitzungsprotokollen (höher, nur teilweise verfügbar)",
+    "peakPrice": "Hauptzeitpreis",
+    "offPeakPrice": "Nebenzeitpreis",
+    "pricePeriod": "Preiszeitraum",
+    "peakPriceHint": "In der Hauptzeit ist der Preis doppelt so hoch wie in der Nebenzeit; maßgeblich ist der Beginn der Anfrage"
   },
   "usageScript": {
     "title": "Nutzungsabfrage konfigurieren",
@@ -3272,7 +3288,7 @@
   "errors": {
     "usage_query_failed": "Nutzungsabfrage fehlgeschlagen",
     "configLoadFailedTitle": "Konfiguration konnte nicht geladen werden",
-    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie, ob das JSON gültig ist, oder stellen Sie eine Sicherungsdatei (z. B. config.json.bak) im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
+    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie die Datei und die Berechtigungen oder stellen Sie eine Sicherung aus dem Ordner „backups“ im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
     "frontendCrashTitle": "In der Oberfläche ist etwas schiefgelaufen",
     "frontendCrashMessage": "Es wurde versucht, den Fehler in das Diagnoseprotokoll der Anwendung zu schreiben. Laden Sie die Oberfläche neu und hängen Sie das Protokoll an, wenn Sie ein Issue eröffnen und das Problem weiterbesteht.",
     "reloadInterface": "Oberfläche neu laden"
@@ -3629,7 +3645,7 @@
     "addModel": "Modell hinzufügen",
     "selectDefaultModel": "Standardmodell auswählen",
     "modelId": "Modell-ID",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "Anzeigename",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Modelldetails ein- oder ausklappen",
@@ -3932,7 +3948,6 @@
     "skillssh": {
       "searchPlaceholder": "skills.sh durchsuchen (mind. 2 Zeichen) …",
       "installs": "{{count}} Installationen",
-      "loadMore": "Mehr laden",
       "loading": "skills.sh wird durchsucht …",
       "noResults": "Keine Skills für „{{query}}“ gefunden",
       "error": "Suche in skills.sh fehlgeschlagen",
@@ -4310,7 +4325,8 @@
         "confirm": "Neu starten",
         "restarted": "Codex-Daemon neu gestartet. Öffnen Sie Codex erneut, um das aktuelle Konto und die Modellliste zu laden",
         "notRunning": "Der Codex-Daemon läuft nicht. Er lädt die aktuelle Anmeldung und Modellliste beim nächsten Start",
-        "failed": "Der Codex-Daemon konnte nicht neu gestartet werden: {{error}}"
+        "failed": "Der Codex-Daemon konnte nicht neu gestartet werden: {{error}}",
+        "restartDesktop": "Codex-Desktop neu starten"
       },
       "failoverUnavailable": "{{appLabel}} is in Aggregation mode, which has no failover. The queue and settings are kept and apply again in routing mode"
     },
@@ -4701,7 +4717,8 @@
     "expiredHint": "Führen Sie den Befehl {{tool}} aus, um Ihre Anmeldung zu erneuern",
     "expiredHintAccounts": "Melden Sie sich in den Konten erneut bei diesem Konto an",
     "queryFailed": "Abfrage fehlgeschlagen",
-    "refresh": "Aktualisieren"
+    "refresh": "Aktualisieren",
+    "copilotCountUsed": "{{used}} von {{total}} verbraucht"
   },
   "nav": {
     "skills": "Skills",
@@ -4826,7 +4843,10 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
+    "codexPlatformPackageUnavailable": "Das Codex-Paket für diese Version und Plattform ist in der konfigurierten npm-Registry noch nicht verfügbar. Die installierte Version bleibt unverändert. Bitte später erneut versuchen.",
+    "otherInstallsUpdatable": "{{count}} weitere Installation(en), {{updatable}} aktualisierbar"
   },
   "appPage": {
     "moreActions": "Weitere Aktionen für {{name}}",
@@ -4839,7 +4859,16 @@
     "openclawConfig": "Konfiguration",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "Nutzung dieser App ansehen"
+    "viewUsage": "Nutzung dieser App ansehen",
+    "desktopApp": {
+      "restartApp": "App neu starten",
+      "restarted": "{{name}} wurde neu gestartet",
+      "restartFailed": "{{name}} konnte nicht neu gestartet werden: {{error}}",
+      "confirmRestartTitle": "{{name}} neu starten?",
+      "confirmRestartMessage": "Das Schließen von {{name}} unterbricht laufende Aufgaben. Jetzt fortfahren und neu starten?",
+      "confirmRestart": "Neu starten",
+      "dontAskAgain": "Nicht erneut fragen"
+    }
   },
   "mode": {
     "tabsLabel": "Verbindungsmodus",
@@ -4960,7 +4989,15 @@
       "direct": "Direkt: AIswitch+ greift nie in Ihre Anfragen ein; der Client spricht selbst mit dem gewählten Anbieter und bietet so das nativste Erlebnis.",
       "route": "Routing: Anfragen laufen über AIswitch+ auf diesem Rechner und schalten Anbieterwechsel im laufenden Betrieb, Failover, Formatkonvertierung und weitere erweiterte Funktionen frei.",
       "stack": "Aggregation: Modelle mehrerer Anbieter stehen gemeinsam in /model, sodass Sie im Client nahtlos zwischen ihnen wechseln können."
-    }
+    },
+    "roleBindingsTitle": "Modellzuordnungen",
+    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Mit „Standard“ markierte Stufen folgen dem Standardanbieter.",
+    "roleBindingDefault": "Standard verwenden",
+    "roleBindingDefaultModel": "{{model}} (Standard)",
+    "roleBindingsReset": "Alle auf Standard zurücksetzen",
+    "roleBindingInvalidTag": "Nicht verfügbar",
+    "roleBindingInvalid": "Dieses Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes oder kehren Sie zum Standard zurück.",
+    "roleBindingsUnavailable": "Die Liste der aggregierten Modelle ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut."
   },
   "providerCard": {
     "status": {
@@ -5126,7 +5163,10 @@
       "badgeFast": "Rapide",
       "notStarted": "Zeitraum noch nicht begonnen, nichts verbraucht",
       "runsOutIn": "Leer in ~{{time}}"
-    }
+    },
+    "remainingLimit": "Restlimit {{value}}",
+    "remainingLimitFull": "Verbleibendes Limit {{value}}",
+    "usedAmount": "Verbraucht {{value}}"
   },
   "appMatrix": {
     "clearSearch": "Suche löschen",
@@ -5451,7 +5491,8 @@
       "noUpdatesInSelection": "Für keinen der ausgewählten Skills gibt es Updates",
       "selectionAlreadyOn": "Die {{count}} ausgewählten Skills sind in {{app}} bereits aktiviert",
       "selectionAlreadyOff": "Keiner der {{count}} ausgewählten Skills ist in {{app}} aktiviert",
-      "disabledSelection": "{{count}} {{noun}} in {{app}} ausgeschaltet"
+      "disabledSelection": "{{count}} {{noun}} in {{app}} ausgeschaltet",
+      "missingRemoved": "Entfernte Skill-Einträge: {{count}}"
     },
     "installTo": {
       "prefix": "Installieren für: ",
@@ -5530,7 +5571,19 @@
     "viewDiscover": "Entdecken",
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
-    "headerUpdatesClear": "Show all Skills"
+    "headerUpdatesClear": "Show all Skills",
+    "missing": {
+      "title": "Bei {{count}} Skills fehlen die Dateien",
+      "body": "Sie wurden möglicherweise außerhalb von CC Switch gelöscht. In der Liste sind nur noch die Einträge übrig.",
+      "review": "Prüfen und entfernen",
+      "badge": "Dateien fehlen",
+      "confirmTitle": "{{count}} Skill-Einträge entfernen?",
+      "confirmTitleOne": "Eintrag für {{name}} entfernen?",
+      "confirmBody": "Es werden nur die Einträge in CC Switch entfernt und defekte Verknüpfungen darauf in deinen Apps bereinigt. Vorhandene Dateien in den App-Ordnern bleiben erhalten, eine Sicherung wird nicht erstellt. Später kannst du die erhaltenen Dateien importieren oder die Skills neu installieren. Falls nur das Laufwerk mit den Skills nicht verbunden ist, brich zuerst ab.",
+      "uninstallNote": "Bei {{count}} davon fehlen die Dateien bereits: Es werden nur die Einträge entfernt, vorhandene Dateien in den App-Ordnern bleiben erhalten.",
+      "confirmButton": "Einträge entfernen",
+      "listAria": "Zu entfernende Einträge"
+    }
   },
   "newLayoutNotice": {
     "title": "AIswitch+ hat ein neues Aussehen",

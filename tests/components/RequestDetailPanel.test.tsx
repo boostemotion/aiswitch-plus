@@ -56,6 +56,26 @@ const renderWith = (request: RequestLog) => {
 };
 
 describe("RequestDetailPanel", () => {
+  it("shows the stream error without presenting absent usage as free", () => {
+    renderWith(
+      log({
+        appType: "agy",
+        requestId: "agy:s:1",
+        statusCode: 429,
+        errorMessage: "HTTP 200 / SSE 429",
+        inputTokens: 0,
+        freshInputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: "0",
+      }),
+    );
+    expect(screen.getByText("HTTP 200 / SSE 429")).toBeInTheDocument();
+    expect(screen.getAllByText("common.unknown")).toHaveLength(2);
+    expect(screen.queryByText("usage.freshInput")).not.toBeInTheDocument();
+  });
+
   it("copies the full request ID even when the row truncates it", async () => {
     const longId =
       "resp_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -108,6 +128,18 @@ describe("RequestDetailPanel", () => {
 
     expect(screen.getByText("usage.fastMode")).toBeInTheDocument();
     expect(screen.queryByText("usage.costMultiplier")).toBeNull();
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
+  it.each([
+    ["peak", "usage.peakPrice"],
+    ["off_peak", "usage.offPeakPrice"],
+  ])("names the DeepSeek price period (%s)", (pricingTier, expected) => {
+    renderWith(log({ model: "deepseek-v4.1-flash", pricingTier }));
+
+    expect(
+      screen.getByText("usage.pricePeriod").nextElementSibling,
+    ).toHaveTextContent(expected);
     expect(screen.queryByText("usage.longContext")).toBeNull();
   });
 

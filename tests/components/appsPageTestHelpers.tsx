@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
+  getOpencodeDesktopStatus: vi.fn(),
   getInstallManagerAvailability: vi.fn().mockResolvedValue({}),
   getToolInstallationUpdates: vi.fn(),
   getPreferredToolInstallation: vi.fn(),
@@ -58,6 +59,12 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
   },
   dshDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  opencodeDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -297,6 +304,12 @@ beforeEach(() => {
     version: null,
     installPath: null,
   };
+  mocks.opencodeDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+  };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",
@@ -308,6 +321,9 @@ beforeEach(() => {
   mocks.getDshDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.dshDesktopStatus);
+  mocks.getOpencodeDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.opencodeDesktopStatus);
   mocks.updateSettings.mockReset();
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);

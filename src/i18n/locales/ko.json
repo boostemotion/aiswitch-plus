@@ -176,7 +176,7 @@
     "stackPartial": "설정이 일부만 저장되었습니다. 다음 작업을 수행하거나 AIswitch+를 다시 시작하면 나머지 설정이 저장됩니다.",
     "stackFailed": "통합된 모델 저장 실패: {{error}}",
     "stackDefaultCannotRemove": "기본 공급자는 제거할 수 없습니다. 먼저 다른 공급자를 기본값으로 설정하세요",
-    "stackDefaultHint": "기본 공급자입니다. 이 공급자의 모델 목록에서 첫 번째 모델이 Claude Code의 시작 및 백그라운드 작업을 처리합니다.",
+    "stackDefaultHint": "기본 공급자입니다. Claude Code는 이 공급자의 모델 목록에서 첫 번째 모델로 시작합니다.",
     "officialModelsBundled": "공식 모델 목록을 아직 가져오지 못해 임시로 Codex 내장 목록을 사용합니다. 해당 계정에서만 제공되는 모델이 누락될 수 있습니다.",
     "officialModelsUnavailable": "현재 통합된 모델을 사용할 수 없습니다. Codex 모델 목록을 읽을 수 없습니다",
     "officialModelsOutdated": "이 컴퓨터에 설치된 Codex 버전이 오래되어 전체 공식 모델 목록을 가져올 수 없습니다. Codex(CLI 포함)를 최신 버전으로 업데이트하세요.",
@@ -384,7 +384,9 @@
     "shareUnavailable": "이 공급자에는 재사용할 수 있는 URL, 키 및 모델이 없어 공유 공급자를 만들 수 없습니다.",
     "sharedAndSynced": "공유 공급자를 만들고 선택한 앱에 동기화했습니다",
     "shareFailed": "공유 공급자를 만들거나 동기화하지 못했습니다",
-    "noRoutingSupport": "No Routing Support"
+    "noRoutingSupport": "No Routing Support",
+    "roleBindingsSaved": "모델 할당이 저장되었습니다.",
+    "roleBindingsFailed": "모델 할당을 저장하지 못했습니다: {{error}}"
   },
   "claudeCode": {
     "needsRouting": "라우팅 필요"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "트레이만",
       "quotaPaceDisplayMain": "앱만",
       "quotaPaceDisplayOff": "끄기",
-      "quotaPaceDisplayHelp": "주기 대비 소비 속도 배지(여유/적정/빠름/과속)와 진행 막대의 시간 기준선을 표시할 위치를 선택합니다."
+      "quotaPaceDisplayHelp": "주기 대비 소비 속도 배지(여유/적정/빠름/과속)와 진행 막대의 시간 기준선을 표시할 위치를 선택합니다.",
+      "confirmDesktopRestartHelp": "끄면 알림에서 '앱 다시 시작'을 클릭할 때 확인 대화상자를 건너뛰고 실행 중인 데스크톱 앱을 즉시 다시 시작합니다."
     },
     "tabGeneral": "일반",
     "tabAuth": "인증",
     "tabAdvanced": "고급",
     "tabProxy": "라우팅",
     "authCenter": {
-      "description": "GitHub Copilot, ChatGPT 및 xAI 구독을 공급자로 사용할 수 있습니다. 자격 증명은 라우팅 서비스가 주입하므로 관련 공급자는 라우팅 모드에서 사용해야 합니다(Codex 공식 로그인 연결 제외). Antigravity 계정은 agy의 공식 로그인을 전환하는 데 사용합니다. Qoder 계정은 앱 페이지에서 선택한 에디션의 Qoder CLI 공식 로그인을 전환합니다.",
+      "description": "라우팅 서비스가 자격 증명을 주입하는 OAuth 구독(GitHub Copilot, ChatGPT, xAI — 라우팅 모드에서 공급자로 사용, Codex 공식 로그인 연결 제외), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy 및 Qoder(앱 페이지에서 선택한 에디션 대상)의 공식 멀티 계정 전환, 그리고 DeepSeek Harness 공식 로그인(단일 계정)을 관리합니다.",
       "beta": "베타"
     },
     "advanced": {
       "configDir": {
         "title": "설정 디렉터리",
-        "description": "Claude, Codex 및 Gemini 설정에 대한 스토리지 경로 관리"
+        "description": "지원되는 앱의 설정 스토리지 경로 관리"
       },
       "proxy": {
         "title": "로컬 라우팅",
@@ -1415,7 +1418,8 @@
     },
     "repairCodexSessionVisibilityFailed": "恢复 Codex 会话历史失败，请重试",
     "repairCodexSessionVisibilityAction": "恢复历史",
-    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复"
+    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复",
+    "confirmDesktopRestart": "데스크톱 앱 다시 시작 전 확인"
   },
   "apps": {
     "claude": "Claude",
@@ -1910,7 +1914,8 @@
           "usageLimited": "사용 한도 도달",
           "budgetLimited": "예산 한도 도달",
           "complete": "완료"
-        }
+        },
+        "coldStorage": "OpenClaw가 내용을 보관 처리했습니다. OpenClaw에서 확인하세요."
       },
       "injectedToggle": "주입된 컨텍스트 표시",
       "injectedRow": "컨텍스트 · {{label}} · {{chars}}자",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "OpenCode SQLite 세션은 영구 삭제되며 복구할 수 없습니다.",
     "deleteLeadMixed": "파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다.",
     "consequenceOpencode": "OpenCode SQLite 데이터베이스에서 영구 삭제되며 휴지통에 들어가지 않습니다.",
-    "consequenceOpencodeMixed": "기존 파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다."
+    "consequenceOpencodeMixed": "기존 파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다.",
+    "openclawDeleteHint": "데이터베이스와 보관 파일이 일치하도록 OpenClaw에서 이 세션을 삭제하세요."
   },
   "console": {
     "openLinkFailed": "링크를 열지 못했습니다:",
@@ -2201,7 +2207,7 @@
     "addStackModel": "수동으로 추가",
     "stackModelDefaultHelp": "이러한 모델은 Claude Code의 /model 메뉴에 표시되며 하나를 선택하면 이 공급자에게 바로 요청이 전송됩니다. 첫 번째 행은 기본 모델이며 이 카드의 ANTHROPIC_MODEL로도 작성됩니다.",
     "stackModelsEmpty": "설정된 모델이 없습니다. 통합에 추가해도 모델 선택 메뉴에 이 공급자의 모델이 표시되지 않습니다",
-    "stackModelPlaceholder": "예를 들어 deepseek-v4-pro",
+    "stackModelPlaceholder": "예를 들어 deepseek-flash",
     "stackModelDefault": "기본 모델",
     "stackLayout": {
       "noModels": "모델 목록이 비어 있습니다. 통합에 추가해도 모델 선택 메뉴에 이 공급자의 모델이 표시되지 않습니다"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "서브에이전트",
     "modelDisplayNameLabel": "표시 이름",
-    "modelDisplayNamePlaceholder": "예: DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "예: DeepSeek V4.1 Flash",
     "modelNoDisplayName": "/model에 표시되지 않음",
     "requestModelLabel": "실제 요청에 사용할 모델",
     "modelOneMHeader": "1M 컨텍스트 지원 명시",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "예: 32000"
     },
     "modelMetadataSourceProvider": "공급자 모델 목록",
-    "modelMetadataSourceBuiltin": "내장 모델 카탈로그"
+    "modelMetadataSourceBuiltin": "내장 모델 카탈로그",
+    "peakPricing": "DeepSeek 피크 요금",
+    "peakPricingHelp": "이 공급자의 DeepSeek 모델에 피크와 비피크 두 가지 요금이 있으면 켜세요. 피크 시간의 단가는 비피크의 2배입니다. DeepSeek 공식 피크 시간은 베이징 시간 월~금 9:00–12:00, 14:00–18:00이며 중국 법정 공휴일은 제외됩니다. 시간대가 다른 것으로 알려진 공급자는 해당 공급자의 시간대로 계산합니다. 직접 연결과 라우팅 모두에 적용되며 이후 요청에만 영향을 줍니다. DeepSeek 공식, OpenCode Go, Ollama Cloud 등 피크 요금이 확인된 공급자에서는 기본으로 켜져 있습니다."
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
@@ -2510,7 +2518,7 @@
     "autoCompactLimit": "자동 압축 임계값",
     "autoCompactLimitPlaceholder": "예: 90000",
     "defaultModelLabel": "기본 모델",
-    "defaultModelPlaceholder": "예를 들어 gpt-5.6-sol",
+    "defaultModelPlaceholder": "예를 들어 gpt-6.2-sol",
     "defaultModelHint": "Codex가 기본으로 요청할 모델입니다. 모델 목록을 추가하면 첫 번째 행이 기본 모델이 됩니다.",
     "subagentModelLabel": "서브에이전트 모델",
     "subagentModelPlaceholder": "기본 모델을 따르려면 비워 두세요.",
@@ -2547,8 +2555,8 @@
     "defaultModelNotInList": "기본 모델 {{model}} 항목이 목록에 없습니다. Codex는 여전히 이 모델을 기본으로 요청하지만 /model 메뉴에는 표시되지 않습니다.",
     "addToModelList": "목록에 추가",
     "modelListEmpty": "설정된 모델이 없습니다. 통합 모드에서는 아래 기본 모델만 제공됩니다.",
-    "catalogDisplayNamePlaceholder": "예: DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "예: deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "예: DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "예: deepseek-flash",
     "catalogColumnDisplay": "메뉴 표시 이름",
     "catalogColumnModel": "실제 요청 모델",
     "catalogColumnReasoning": "추론 수준",
@@ -2713,7 +2721,8 @@
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API 키"
+      "apiKey": "API 키",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "중국",
@@ -2839,7 +2848,7 @@
     "multiplePlans": "요금제 {{count}}개",
     "expand": "펼치기",
     "collapse": "접기",
-    "modelIdPlaceholder": "예: claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "예: claude-sonnet-5-5",
     "displayNamePlaceholder": "예: Claude 3.5 Sonnet",
     "appType": "앱 유형",
     "statusCode": "상태 코드",
@@ -3092,17 +3101,20 @@
       "scanTitle": "세션 로그를 자동으로 스캔",
       "scanHelpTitle": "세션 로그란?",
       "scanHelp": "각 앱이 이 컴퓨터에 저장하는 대화 기록입니다. AIswitch+가 여기에서 사용량을 읽으므로 라우팅을 사용하지 않아도 데이터가 표시됩니다.",
-      "coverage": "{{total}}개 앱 포함: {{apps}}",
-      "cadenceOn": "시작 시 한 번, 이후 백그라운드에서 10분마다 스캔합니다. 사용량 페이지를 열면 즉시 스캔한 뒤 선택한 간격으로 계속 스캔합니다",
-      "cadenceOff": "자동 스캔이 꺼져 있습니다. 지금 동기화를 클릭한 경우에만 로그가 검사됩니다.",
-      "unsupported": "Hermes 및 OpenClaw는 아직 사용 통계를 지원하지 않습니다.",
+      "cadenceOff": "수동 동기화만 사용",
       "loggingHelpTitle": "요청 사용량 기록이란?",
       "loggingHelp": "라우팅 서비스를 거친 각 요청의 상태 코드, 소요 시간 및 첫 토큰 대기 시간을 기록합니다.",
       "on": "켜짐",
       "off": "꺼짐",
       "editLogging": "‘요청 사용량 기록’ 변경",
       "codexHelpTitle": "Codex 사용량 유지관리란?",
-      "lastSynced": "마지막 동기화: {{time}}"
+      "lastSynced": "마지막 동기화: {{time}}",
+      "coverageSummary": "{{total}}개 앱 지원",
+      "cadenceTitle": "스캔 주기",
+      "cadenceBackground": "백그라운드: 시작 시 1회, 이후 10분마다",
+      "cadenceForeground": "사용량 페이지: 열 때 즉시 스캔, 이후 선택한 간격으로 스캔",
+      "supportedLabel": "지원({{total}}개): ",
+      "unsupportedLabel": "미지원: "
     },
     "empty": {
       "title": "아직 사용량 데이터가 없습니다.",
@@ -3160,7 +3172,11 @@
     "firstTokenHelpRouted": "라우팅 서비스로 정확하게 측정",
     "firstTokenHelpEstimated": "로그 기반 추정, 요청 준비 시간 포함(실제보다 높음). Claude Code는 추론 시작 응답, Codex는 최신 로그에서 도구 호출로 시작하지 않을 때만 지원",
     "firstTokenSumHelpRouted": "최근 30일 내 성공한 스트리밍 요청만 계산",
-    "firstTokenSumHelpEstimated": "라우팅 데이터가 없을 때만 로그로 추정(실제보다 높음, 일부 요청만 지원)"
+    "firstTokenSumHelpEstimated": "라우팅 데이터가 없을 때만 로그로 추정(실제보다 높음, 일부 요청만 지원)",
+    "peakPrice": "피크 요금",
+    "offPeakPrice": "비피크 요금",
+    "pricePeriod": "요금 시간대",
+    "peakPriceHint": "피크 시간의 단가는 비피크의 2배이며, 요청이 시작된 시각을 기준으로 합니다"
   },
   "usageScript": {
     "title": "사용량 조회 설정",
@@ -3272,7 +3288,7 @@
   "errors": {
     "usage_query_failed": "사용량 조회 실패",
     "configLoadFailedTitle": "설정 로드 실패",
-    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\nJSON이 유효한지 직접 확인하거나 같은 디렉터리의 백업 파일(예: config.json.bak)에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
+    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\n파일이나 권한을 확인하거나 같은 디렉터리의 backups 폴더에 있는 백업에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
     "frontendCrashTitle": "인터페이스에 문제가 발생했습니다.",
     "frontendCrashMessage": "오류를 앱 진단 로그에 기록하려고 시도했습니다. 인터페이스를 다시 불러오세요. 문제가 계속되면 Issue를 제출할 때 로그를 첨부하세요.",
     "reloadInterface": "인터페이스 새로 고침"
@@ -3629,7 +3645,7 @@
     "addModel": "모델 추가",
     "selectDefaultModel": "기본 모델 선택",
     "modelId": "모델 ID",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "표시 이름",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "모델 세부 정보 펼치기/접기",
@@ -3932,7 +3948,6 @@
     "skillssh": {
       "searchPlaceholder": "skills.sh 검색 (최소 2자)...",
       "installs": "설치 {{count}}회",
-      "loadMore": "더 로드하기",
       "loading": "skills.sh 검색 중...",
       "noResults": "‘{{query}}’ 관련 스킬이 없습니다",
       "error": "skills.sh 검색 실패",
@@ -4310,7 +4325,8 @@
         "confirm": "다시 시작",
         "restarted": "Codex 데몬을 다시 시작했습니다. codex를 다시 열어 현재 계정과 모델 목록을 불러오세요",
         "notRunning": "Codex 데몬이 실행되고 있지 않습니다. 다음에 시작할 때 현재 로그인 및 모델 목록을 로드합니다.",
-        "failed": "Codex 데몬을 다시 시작하지 못했습니다: {{error}}"
+        "failed": "Codex 데몬을 다시 시작하지 못했습니다: {{error}}",
+        "restartDesktop": "Codex 데스크톱 다시 시작"
       },
       "failoverUnavailable": "{{appLabel}} is in Aggregation mode, which has no failover. The queue and settings are kept and apply again in routing mode"
     },
@@ -4701,7 +4717,8 @@
     "expiredHint": "{{tool}} 명령을 실행해 로그인을 갱신하세요.",
     "queryFailed": "조회 실패",
     "refresh": "새로 고침",
-    "expiredHintAccounts": "인증 센터에서 이 계정에 다시 로그인하세요"
+    "expiredHintAccounts": "인증 센터에서 이 계정에 다시 로그인하세요",
+    "copilotCountUsed": "총 {{total}}개 중 {{used}}개 사용됨"
   },
   "nav": {
     "mainLabel": "메인 네비게이션",
@@ -4826,7 +4843,10 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
+    "codexPlatformPackageUnavailable": "현재 npm 레지스트리에 이 플랫폼용 Codex 패키지가 아직 없어 기존 버전을 유지했습니다. 나중에 다시 시도하세요.",
+    "otherInstallsUpdatable": "추가 설치 {{count}}개, {{updatable}}개 업데이트 가능"
   },
   "appPage": {
     "moreActions": "{{name}}에 대한 추가 작업",
@@ -4839,7 +4859,16 @@
     "openclawConfig": "설정",
     "memory": "메모리",
     "webUi": "웹 UI",
-    "viewUsage": "이 앱의 사용량 보기"
+    "viewUsage": "이 앱의 사용량 보기",
+    "desktopApp": {
+      "restartApp": "앱 다시 시작",
+      "restarted": "{{name}}을(를) 다시 시작했습니다",
+      "restartFailed": "{{name}} 다시 시작 실패: {{error}}",
+      "confirmRestartTitle": "{{name}}을(를) 다시 시작할까요?",
+      "confirmRestartMessage": "{{name}}을(를) 종료하면 실행 중인 작업이 중단됩니다. 지금 다시 시작할까요?",
+      "confirmRestart": "다시 시작",
+      "dontAskAgain": "다시 묻지 않기"
+    }
   },
   "mode": {
     "tabsLabel": "연결 모드",
@@ -4960,7 +4989,15 @@
       "direct": "직접 연결: 요청이 AIswitch+를 거치지 않고 클라이언트에서 선택한 공급자로 바로 전달됩니다. 클라이언트 본연의 동작을 그대로 사용할 수 있습니다.",
       "route": "라우팅: 이 컴퓨터의 AIswitch+가 요청을 전달합니다. 공급자 실시간 전환, 장애 조치, 형식 변환 등 고급 기능을 사용할 수 있습니다.",
       "stack": "통합: 여러 공급자의 모델을 /model에 함께 표시하여 클라이언트 안에서 간편하게 전환할 수 있습니다."
-    }
+    },
+    "roleBindingsTitle": "모델 할당",
+    "roleBindingsLead": "Claude Code의 각 모델 등급에 사용할 모델을 선택하세요. ‘기본값’으로 표시된 등급은 기본 공급자를 따릅니다.",
+    "roleBindingDefault": "기본값 따르기",
+    "roleBindingDefaultModel": "{{model}}(기본값)",
+    "roleBindingsReset": "모두 기본값으로 되돌리기",
+    "roleBindingInvalidTag": "사용할 수 없음",
+    "roleBindingInvalid": "이 모델은 더 이상 통합 목록에 없습니다. 다른 모델을 선택하거나 기본값으로 되돌리세요.",
+    "roleBindingsUnavailable": "현재 통합 모델 목록을 불러올 수 없습니다. 잠시 후 다시 시도하세요."
   },
   "providerCard": {
     "status": {
@@ -5126,7 +5163,10 @@
       "badgeFast": "과속",
       "notStarted": "아직 기간이 시작되지 않았습니다(미사용)",
       "runsOutIn": "약 {{time}} 후 소진"
-    }
+    },
+    "remainingLimit": "남은 한도 {{value}}",
+    "remainingLimitFull": "남은 한도 {{value}}",
+    "usedAmount": "사용됨 {{value}}"
   },
   "appMatrix": {
     "clearSearch": "검색 지우기",
@@ -5451,7 +5491,8 @@
       "noUpdatesInSelection": "선택한 스킬에 업데이트가 없습니다",
       "selectionAlreadyOn": "선택한 스킬 {{count}}개가 이미 {{app}}에서 활성화되어 있습니다",
       "selectionAlreadyOff": "선택한 스킬 {{count}}개 중 {{app}}에서 활성화된 항목이 없습니다",
-      "disabledSelection": "{{app}}에서 {{noun}} {{count}}개를 비활성화했습니다."
+      "disabledSelection": "{{app}}에서 {{noun}} {{count}}개를 비활성화했습니다.",
+      "missingRemoved": "Skill 기록 {{count}}개를 제거했습니다"
     },
     "installTo": {
       "prefix": "설치 대상: ",
@@ -5530,7 +5571,19 @@
     "viewDiscover": "탐색",
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
-    "headerUpdatesClear": "Show all Skills"
+    "headerUpdatesClear": "Show all Skills",
+    "missing": {
+      "title": "Skill {{count}}개의 파일이 없습니다",
+      "body": "CC Switch 밖에서 삭제되었을 수 있습니다. 목록에는 기록만 남아 있습니다.",
+      "review": "확인 후 제거",
+      "badge": "파일 없음",
+      "confirmTitle": "Skill 기록 {{count}}개를 제거할까요?",
+      "confirmTitleOne": "{{name}}의 기록을 제거할까요?",
+      "confirmBody": "CC Switch의 기록만 제거하고 각 앱에 남은 끊어진 링크를 정리합니다. 앱 폴더에 있는 실제 파일은 그대로 두며 백업은 만들지 않습니다. 남은 파일은 나중에 가져오거나 다시 설치할 수 있습니다. Skill을 저장한 디스크가 연결되지 않은 것뿐이라면 먼저 취소하세요.",
+      "uninstallNote": "이 중 {{count}}개는 파일이 이미 없어 기록만 제거하고, 앱 폴더에 있는 실제 파일은 그대로 둡니다.",
+      "confirmButton": "기록 제거",
+      "listAria": "제거할 기록"
+    }
   },
   "newLayoutNotice": {
     "title": "AIswitch+의 디자인이 새로워졌습니다",

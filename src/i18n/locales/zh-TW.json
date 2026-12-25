@@ -176,7 +176,7 @@
     "stackPartial": "已部分寫入，將在下次操作或重新啟動 AIswitch+ 時補完",
     "stackFailed": "聚合的模型儲存失敗：{{error}}",
     "stackDefaultCannotRemove": "預設供應商不能移除，請先把別的供應商設為預設",
-    "stackDefaultHint": "它是預設供應商：列表裡的第一個模型負責 Claude Code 啟動和背景任務",
+    "stackDefaultHint": "它是預設供應商：Claude Code 啟動時使用列表裡的第一個模型",
     "officialModelsBundled": "官方模型列表暫未取得，暫用 Codex 內建列表，可能缺少帳號專屬模型",
     "officialModelsUnavailable": "聚合的模型暫不可用：讀取不到 Codex 模型列表",
     "officialModelsOutdated": "本機 Codex 版本過舊，無法取得完整的官方模型列表：請把 Codex（包括命令列）升級到最新版",
@@ -384,7 +384,9 @@
     "shareUnavailable": "這張供應商卡沒有可重複使用的 API 位址、Key 和模型，無法建立統一供應商",
     "sharedAndSynced": "已建立統一供應商並同步到所選應用",
     "shareFailed": "統一供應商建立或同步失敗",
-    "noRoutingSupport": "不支援路由"
+    "noRoutingSupport": "不支援路由",
+    "roleBindingsSaved": "模型綁定已儲存",
+    "roleBindingsFailed": "模型綁定儲存失敗：{{error}}"
   },
   "claudeCode": {
     "needsRouting": "需要路由"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "僅系統匣",
       "quotaPaceDisplayMain": "僅主介面",
       "quotaPaceDisplayOff": "關閉",
-      "quotaPaceDisplayHelp": "控制依週期時間推算的消耗快慢標籤（寬裕/正常/偏快/極快）和進度條時間基準線顯示在哪些地方。"
+      "quotaPaceDisplayHelp": "控制依週期時間推算的消耗快慢標籤（寬裕/正常/偏快/極快）和進度條時間基準線顯示在哪些地方。",
+      "confirmDesktopRestartHelp": "關閉後，點擊提示中的「重啟應用」將略過確認對話框並直接重啟正在執行的桌面應用。"
     },
     "tabGeneral": "通用",
     "tabAuth": "驗證",
     "tabAdvanced": "進階",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 訂閱當作供應商用。憑證由路由服務注入，相關供應商要在路由模式下使用（Codex 官方登入綁定除外）。Antigravity 帳號用來切換 agy 的官方登入。Qoder 帳號用來切換 Qoder CLI 的官方登入，管理的是「應用」頁所選的版本。",
+      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "設定檔目錄",
-        "description": "管理 Claude、Codex 和 Gemini 的設定儲存路徑"
+        "description": "管理受支援應用的設定儲存路徑"
       },
       "proxy": {
         "title": "本地路由",
@@ -1415,7 +1418,8 @@
       "noNotes": "上游未提供更新說明",
       "check": "檢查上游版本",
       "releases": "開啟上游發布頁"
-    }
+    },
+    "confirmDesktopRestart": "重啟桌面應用前確認"
   },
   "apps": {
     "claude": "Claude",
@@ -1911,7 +1915,8 @@
           "usageLimited": "額度已用盡",
           "budgetLimited": "已達預算",
           "complete": "已完成"
-        }
+        },
+        "coldStorage": "對話內容已被 OpenClaw 封存，請在 OpenClaw 中檢視"
       },
       "injectedToggle": "顯示注入的上下文",
       "injectedRow": "上下文 · {{label}} · {{chars}} 字",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "OpenCode 的 SQLite 工作階段會被永久刪除，無法復原。",
     "deleteLeadMixed": "檔案工作階段會移入資源回收筒；OpenCode SQLite 工作階段會被永久刪除。",
     "consequenceOpencode": "從 OpenCode SQLite 資料庫永久刪除，不會進入資源回收筒。",
-    "consequenceOpencodeMixed": "舊版檔案工作階段會移至資源回收筒；OpenCode SQLite 工作階段會永久刪除。"
+    "consequenceOpencodeMixed": "舊版檔案工作階段會移至資源回收筒；OpenCode SQLite 工作階段會永久刪除。",
+    "openclawDeleteHint": "請在 OpenClaw 中刪除此會話，以保持它的資料庫和封存一致"
   },
   "console": {
     "openLinkFailed": "開啟連結失敗：",
@@ -2201,7 +2207,7 @@
     "addStackModel": "手動新增",
     "stackModelDefaultHelp": "這些模型會出現在 Claude Code 的 /model 裡，選中後請求直達這家。第一行是預設模型，也會寫成這張卡的 ANTHROPIC_MODEL。",
     "stackModelsEmpty": "未設定模型：把這家加入聚合後，模型選擇器裡不會多出它的模型",
-    "stackModelPlaceholder": "例如 deepseek-v4-pro",
+    "stackModelPlaceholder": "例如 deepseek-flash",
     "stackModelDefault": "預設模型",
     "stackLayout": {
       "noModels": "模型列表為空：把這家加入聚合後，模型選擇器裡不會多出它的模型"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "Subagent",
     "modelDisplayNameLabel": "顯示名稱",
-    "modelDisplayNamePlaceholder": "例如 DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "例如 DeepSeek V4.1 Flash",
     "modelNoDisplayName": "不顯示於 /model 選單",
     "requestModelLabel": "實際請求模型",
     "modelOneMHeader": "聲明支援 1M",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "例如 32000"
     },
     "modelMetadataSourceProvider": "供應商模型列表",
-    "modelMetadataSourceBuiltin": "內建模型目錄"
+    "modelMetadataSourceBuiltin": "內建模型目錄",
+    "peakPricing": "DeepSeek 尖離峰計價",
+    "peakPricingHelp": "供應商的 DeepSeek 模型分尖峰、離峰兩檔價時開啟，尖峰時段的單價是離峰時段的 2 倍。官方的尖峰時段是北京時間週一至週五 9:00–12:00、14:00–18:00，中國法定節假日除外；時段不同的供應商，已知的按它自己的算。直連和路由都生效，只影響之後的請求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已確認分尖峰離峰的供應商預設開啟。"
   },
   "copilot": {
     "automaticFormat": "由路由依模型自動選擇",
@@ -2510,7 +2518,7 @@
     "promptCacheRoutingDisabled": "關閉",
     "promptCacheRoutingHint": "自動：只對確認相容的上游發送 prompt_cache_key。開啟：用於其他相容閘道。關閉：避免嚴格閘道因未知欄位回傳 400。",
     "defaultModelLabel": "預設模型",
-    "defaultModelPlaceholder": "例如: gpt-5.6-sol",
+    "defaultModelPlaceholder": "例如: gpt-6.2-sol",
     "defaultModelHint": "Codex 預設請求的模型。加入模型列表後，列表第一行就是預設模型。",
     "subagentModelLabel": "子代理模型",
     "subagentModelPlaceholder": "留空則跟隨主模型",
@@ -2556,8 +2564,8 @@
     "defaultReasoningLevelLabel": "預設等級",
     "defaultReasoningLevelPlaceholder": "自動",
     "defaultReasoningLevelTip": "預設等級：{{level}}",
-    "catalogDisplayNamePlaceholder": "例如: DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "例如: deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "例如: DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "例如: deepseek-flash",
     "reasoningModeToggle": "支援思考模式",
     "reasoningModeHint": "上游 Chat 介面能開關 thinking 時開啟，Kimi、GLM、Qwen 等通常屬於這一類。",
     "reasoningEffortToggle": "支援思考等級",
@@ -2713,7 +2721,8 @@
       "enterprisePro": "企業 Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API Key"
+      "apiKey": "API Key",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "國內",
@@ -2844,7 +2853,7 @@
     "multiplePlans": "{{count}} 個方案",
     "expand": "展開",
     "collapse": "收起",
-    "modelIdPlaceholder": "例如: claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "例如: claude-sonnet-5-5",
     "displayNamePlaceholder": "例如: Claude 3.5 Sonnet",
     "appType": "應用程式類型",
     "statusCode": "狀態碼",
@@ -3097,17 +3106,20 @@
       "scanTitle": "自動掃描工作階段日誌",
       "scanHelpTitle": "工作階段日誌是什麼",
       "scanHelp": "各應用程式寫在本機的工作階段記錄。AIswitch+ 從中讀取用量，不開路由也有資料。",
-      "coverage": "涵蓋 {{total}} 個應用程式：{{apps}}",
-      "cadenceOn": "啟動時掃描一次，背景每 10 分鐘一次；開啟用量頁時立即掃描，之後依所選間隔掃描",
-      "cadenceOff": "自動掃描已關閉，只在點「立即同步」時掃描",
-      "unsupported": "Hermes、OpenClaw 暫不支援用量統計",
+      "cadenceOff": "已關閉，僅手動同步",
       "loggingHelpTitle": "記錄請求用量是什麼",
       "loggingHelp": "經路由服務的請求逐筆記錄，帶狀態碼、耗時和首字時間。",
       "on": "已開啟",
       "off": "已關閉",
       "editLogging": "修改「記錄請求用量」",
       "codexHelpTitle": "Codex 用量維護做什麼",
-      "lastSynced": "上次同步：{{time}}"
+      "lastSynced": "上次同步：{{time}}",
+      "coverageSummary": "涵蓋 {{total}} 個應用程式",
+      "cadenceTitle": "掃描頻率",
+      "cadenceBackground": "背景：啟動時一次，之後每 10 分鐘一次",
+      "cadenceForeground": "用量頁：開啟時立即掃描，之後依所選間隔",
+      "supportedLabel": "支援（{{total}} 個）：",
+      "unsupportedLabel": "暫不支援："
     },
     "empty": {
       "title": "還沒有用量資料",
@@ -3160,7 +3172,11 @@
     "firstTokenHelpRouted": "經路由服務精確計時",
     "firstTokenHelpEstimated": "依日誌推算，含請求準備耗時（偏高）；Claude Code 需以思考開頭、Codex 需新版日誌且非直接呼叫工具時可用",
     "firstTokenSumHelpRouted": "僅計近 30 天成功的串流請求",
-    "firstTokenSumHelpEstimated": "無路由資料時依日誌推算（偏高，僅部分請求可用）"
+    "firstTokenSumHelpEstimated": "無路由資料時依日誌推算（偏高，僅部分請求可用）",
+    "peakPrice": "尖峰時段價",
+    "offPeakPrice": "離峰時段價",
+    "pricePeriod": "計費時段",
+    "peakPriceHint": "尖峰時段的單價是離峰時段的 2 倍，按請求開始的時間算"
   },
   "usageScript": {
     "title": "設定用量查詢",
@@ -3272,7 +3288,7 @@
   "errors": {
     "usage_query_failed": "用量查詢失敗",
     "configLoadFailedTitle": "設定載入失敗",
-    "configLoadFailedMessage": "無法讀取設定檔：\n{{path}}\n\n錯誤詳情：\n{{detail}}\n\n請手動檢查 JSON 是否有效，或從同目錄的備份檔案（如 config.json.bak）還原。\n\n應用程式將退出以便您進行修復。",
+    "configLoadFailedMessage": "無法讀取設定檔：\n{{path}}\n\n錯誤詳情：\n{{detail}}\n\n請檢查檔案或權限，或從同目錄的 backups 備份資料夾中還原。\n\n應用程式將退出以便您進行修復。",
     "frontendCrashTitle": "介面遇到了問題",
     "frontendCrashMessage": "已嘗試將錯誤資訊寫入應用程式診斷日誌。請重新載入介面；如果問題持續，請在提交 Issue 時附上日誌。",
     "reloadInterface": "重新載入介面"
@@ -3629,7 +3645,7 @@
     "addModel": "新增模型",
     "selectDefaultModel": "選擇預設模型",
     "modelId": "模型 ID",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "顯示名稱",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "展開或收合模型詳情",
@@ -3932,7 +3948,6 @@
     "skillssh": {
       "searchPlaceholder": "搜尋 skills.sh（至少 2 個字元）...",
       "installs": "{{count}} 次安裝",
-      "loadMore": "載入更多",
       "loading": "正在搜尋 skills.sh...",
       "noResults": "未找到 \"{{query}}\" 相關技能",
       "error": "搜尋 skills.sh 失敗",
@@ -4310,7 +4325,8 @@
         "confirm": "重新啟動",
         "restarted": "Codex 守護行程已重新啟動，重開 codex 以載入最新帳號和模型清單",
         "notRunning": "Codex 守護行程沒有在執行，下次啟動時會載入目前的登入和模型清單",
-        "failed": "重新啟動 Codex 守護行程失敗：{{error}}"
+        "failed": "重新啟動 Codex 守護行程失敗：{{error}}",
+        "restartDesktop": "重新啟動 Codex 桌面版"
       },
       "failoverUnavailable": "{{appLabel}} 在聚合模式下不做故障轉移。佇列和設定保留，回到路由模式後恢復"
     },
@@ -4701,7 +4717,8 @@
     "expiredHint": "請執行 {{tool}} 命令重新整理登入",
     "expiredHintAccounts": "請在授權中心重新登入這個帳號",
     "queryFailed": "查詢失敗",
-    "refresh": "重新整理"
+    "refresh": "重新整理",
+    "copilotCountUsed": "已用 {{used}} / 共 {{total}}"
   },
   "nav": {
     "mainLabel": "主導覽",
@@ -4826,7 +4843,10 @@
     "npmJunctionHint": "npm 的原包路径会保留为兼容 Junction。",
     "dataLocationHint": "数据目录仍由「设置 → 应用增强 → CLI 数据目录迁移」单独管理。",
     "installHere": "安装到此位置",
-    "programPath": "程序：{{path}}"
+    "programPath": "程序：{{path}}",
+    "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
+    "codexPlatformPackageUnavailable": "目前的 npm 來源尚未提供此版本的 Codex 平台套件，已保留現有版本。請稍後再試。",
+    "otherInstallsUpdatable": "另有 {{count}} 處安裝，{{updatable}} 處可更新"
   },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
@@ -4839,7 +4859,16 @@
     "openclawConfig": "設定",
     "memory": "記憶",
     "webUi": "Web UI",
-    "viewUsage": "查看此應用的用量"
+    "viewUsage": "查看此應用的用量",
+    "desktopApp": {
+      "restartApp": "重新啟動應用",
+      "restarted": "已重新啟動 {{name}}",
+      "restartFailed": "重新啟動 {{name}} 失敗：{{error}}",
+      "confirmRestartTitle": "重新啟動 {{name}}？",
+      "confirmRestartMessage": "關閉 {{name}} 會中斷正在執行的任務，是否繼續立即重新啟動？",
+      "confirmRestart": "立即重新啟動",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "連線模式",
@@ -4960,7 +4989,15 @@
       "direct": "直連：AIswitch+ 不經手任何請求，用戶端直接連所選供應商，體驗最原生。",
       "route": "路由：請求經本機 AIswitch+ 轉發，可熱切換供應商，並支援故障轉移、格式轉換等進階功能。",
       "stack": "聚合：多家供應商的模型同列在 /model，在用戶端內即可無感切換。"
-    }
+    },
+    "roleBindingsTitle": "模型綁定",
+    "roleBindingsLead": "為 Claude Code 的四個模型檔位分別選擇模型。標示「預設」的會跟隨預設供應商。",
+    "roleBindingDefault": "跟隨預設",
+    "roleBindingDefaultModel": "{{model}}（預設）",
+    "roleBindingsReset": "全部恢復預設",
+    "roleBindingInvalidTag": "已失效",
+    "roleBindingInvalid": "這個模型已不在聚合裡；請重新選擇，或改回預設。",
+    "roleBindingsUnavailable": "暫時無法讀取聚合模型清單，請稍後重試。"
   },
   "providerCard": {
     "status": {
@@ -5126,7 +5163,10 @@
       "badgeFast": "極快",
       "notStarted": "週期尚未開始，額度未使用",
       "runsOutIn": "約 {{time}} 用完"
-    }
+    },
+    "remainingLimit": "Key 剩餘 {{value}}",
+    "remainingLimitFull": "剩餘額度 {{value}}",
+    "usedAmount": "已用 {{value}}"
   },
   "appMatrix": {
     "clearSearch": "清除搜尋",
@@ -5451,7 +5491,8 @@
       "noUpdatesInSelection": "選中的 Skill 沒有可用的更新",
       "selectionAlreadyOn": "選中的 {{count}} 個 Skill 已經在 {{app}} 啟用",
       "selectionAlreadyOff": "選中的 {{count}} 個 Skill 都沒有在 {{app}} 啟用",
-      "disabledSelection": "已在 {{app}} 停用 {{count}} 個 {{noun}}"
+      "disabledSelection": "已在 {{app}} 停用 {{count}} 個 {{noun}}",
+      "missingRemoved": "已移除 {{count}} 筆 Skill 記錄"
     },
     "installTo": {
       "prefix": "安裝到：",
@@ -5530,7 +5571,19 @@
     "viewDiscover": "探索",
     "headerUpdates": "{{count}} 個可更新",
     "headerUpdatesShow": "只看可更新的 Skill",
-    "headerUpdatesClear": "顯示全部 Skill"
+    "headerUpdatesClear": "顯示全部 Skill",
+    "missing": {
+      "title": "{{count}} 個 Skill 的檔案已不在",
+      "body": "檔案可能在 CC Switch 之外被刪除了，清單裡只剩記錄。",
+      "review": "檢視並移除",
+      "badge": "檔案遺失",
+      "confirmTitle": "移除 {{count}} 筆 Skill 記錄？",
+      "confirmTitleOne": "移除 {{name}} 的記錄？",
+      "confirmBody": "只移除 CC Switch 裡的記錄，並清理各應用中指向它們的失效連結。應用目錄裡的實際檔案會保留，移除時不產生備份。之後可以重新匯入保留下來的檔案，或重新安裝。如果只是存放 Skill 的磁碟沒有連接，請先取消。",
+      "uninstallNote": "其中 {{count}} 個的檔案已不在，只移除記錄，應用目錄裡的實際檔案會保留。",
+      "confirmButton": "移除記錄",
+      "listAria": "將要移除的記錄"
+    }
   },
   "newLayoutNotice": {
     "title": "介面改版了",

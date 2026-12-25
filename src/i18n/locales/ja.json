@@ -176,7 +176,7 @@
     "stackPartial": "一部だけ書き込まれました。次の操作時または AIswitch+ の再起動時に完了します",
     "stackFailed": "集約したモデルの保存に失敗しました：{{error}}",
     "stackDefaultCannotRemove": "デフォルトのプロバイダーは削除できません。先に別のプロバイダーをデフォルトに設定してください",
-    "stackDefaultHint": "デフォルトのプロバイダーです：一覧の先頭のモデルが Claude Code の起動時とバックグラウンドタスクを担当します",
+    "stackDefaultHint": "デフォルトのプロバイダーです：Claude Code は起動時に一覧の先頭のモデルを使います",
     "officialModelsBundled": "公式モデル一覧をまだ取得できていないため、Codex 内蔵の一覧を使っています。アカウント専用のモデルが表示されない場合があります",
     "officialModelsUnavailable": "Codex のモデル一覧を読み込めないため、集約したモデルは現在使用できません",
     "officialModelsOutdated": "このコンピューターの Codex が古いため、公式モデル一覧を完全に取得できません。Codex（CLI を含む）を最新版に更新してください",
@@ -384,7 +384,9 @@
     "shareUnavailable": "このプロバイダーには再利用できる URL、キー、モデルがないため、共有プロバイダーを作成できません。",
     "sharedAndSynced": "共有プロバイダーを作成し、選択したアプリへ同期しました",
     "shareFailed": "共有プロバイダーの作成または同期に失敗しました",
-    "noRoutingSupport": "ルーティング非対応"
+    "noRoutingSupport": "ルーティング非対応",
+    "roleBindingsSaved": "モデルの割り当てを保存しました",
+    "roleBindingsFailed": "モデルの割り当てを保存できませんでした：{{error}}"
   },
   "claudeCode": {
     "needsRouting": "ルーティングが必要"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "トレイのみ",
       "quotaPaceDisplayMain": "メイン画面のみ",
       "quotaPaceDisplayOff": "オフ",
-      "quotaPaceDisplayHelp": "周期に対する消費ペースのバッジ（余裕・適正・速め・速すぎ）とバー上の時間目安ラインを表示する場所を選びます。"
+      "quotaPaceDisplayHelp": "周期に対する消費ペースのバッジ（余裕・適正・速め・速すぎ）とバー上の時間目安ラインを表示する場所を選びます。",
+      "confirmDesktopRestartHelp": "オフにすると、通知内の「アプリを再起動」をクリックした際に確認ダイアログを省略し、実行中のデスクトップアプリをすぐに再起動します。"
     },
     "tabGeneral": "一般",
     "tabAuth": "認証",
     "tabAdvanced": "詳細",
     "tabProxy": "ルーティング",
     "authCenter": {
-      "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。Antigravity アカウントは agy の公式ログインの切り替えに使います。Qoder アカウントは Qoder CLI の公式ログインを切り替えます。対象は「アプリ」ページで選んだエディションです。",
+      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "設定ディレクトリ",
-        "description": "Claude、Codex、Gemini の設定保存パスを管理"
+        "description": "対応アプリの設定保存パスを管理"
       },
       "proxy": {
         "title": "ローカルルーティング",
@@ -1415,7 +1418,8 @@
       "noNotes": "No release notes available",
       "check": "Check upstream release",
       "releases": "Open upstream releases"
-    }
+    },
+    "confirmDesktopRestart": "デスクトップアプリの再起動前に確認"
   },
   "apps": {
     "claude": "Claude",
@@ -1911,7 +1915,8 @@
           "usageLimited": "使用上限に到達",
           "budgetLimited": "予算上限に到達",
           "complete": "完了"
-        }
+        },
+        "coldStorage": "内容は OpenClaw によりアーカイブ済みです。OpenClaw で確認してください"
       },
       "injectedToggle": "挿入されたコンテキストを表示",
       "injectedRow": "コンテキスト · {{label}} · {{chars}} 文字",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "OpenCode の SQLite セッションは完全に削除され、復元できません。",
     "deleteLeadMixed": "ファイルセッションはゴミ箱へ移動し、OpenCode の SQLite セッションは完全に削除されます。",
     "consequenceOpencode": "OpenCode の SQLite データベースから完全に削除され、ゴミ箱には入りません。",
-    "consequenceOpencodeMixed": "旧形式のファイルセッションはゴミ箱へ移動し、OpenCode SQLite セッションは完全に削除されます。"
+    "consequenceOpencodeMixed": "旧形式のファイルセッションはゴミ箱へ移動し、OpenCode SQLite セッションは完全に削除されます。",
+    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください"
   },
   "console": {
     "openLinkFailed": "リンクを開けませんでした:",
@@ -2201,7 +2207,7 @@
     "addStackModel": "手動で追加",
     "stackModelDefaultHelp": "これらのモデルは Claude Code の /model に表示され、選ぶとこのプロバイダーへ直接送られます。先頭の行がデフォルトモデルで、このカードの ANTHROPIC_MODEL にも書き込まれます。",
     "stackModelsEmpty": "モデルが未設定です：集約に追加してもモデル選択には表示されません",
-    "stackModelPlaceholder": "例: deepseek-v4-pro",
+    "stackModelPlaceholder": "例: deepseek-flash",
     "stackModelDefault": "デフォルトモデル",
     "stackLayout": {
       "noModels": "モデル一覧が空です：集約に追加してもモデル選択には表示されません"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "Subagent",
     "modelDisplayNameLabel": "表示名",
-    "modelDisplayNamePlaceholder": "例: DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "例: DeepSeek V4.1 Flash",
     "modelNoDisplayName": "/model には表示されません",
     "requestModelLabel": "リクエストモデル",
     "modelOneMHeader": "1M 対応を宣言",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "例: 32000"
     },
     "modelMetadataSourceProvider": "プロバイダーのモデル一覧",
-    "modelMetadataSourceBuiltin": "組み込みモデルカタログ"
+    "modelMetadataSourceBuiltin": "組み込みモデルカタログ",
+    "peakPricing": "DeepSeek のピーク料金",
+    "peakPricingHelp": "このプロバイダーの DeepSeek モデルにピークとオフピークの 2 つの料金がある場合にオンにします。ピーク時の単価はオフピークの 2 倍です。DeepSeek 公式のピーク時間は北京時間の月〜金 9:00〜12:00 と 14:00〜18:00（中国の祝日を除く）で、別の時間帯を使うことが分かっているプロバイダーはその時間帯で計算します。直結・ルーティングの両方で有効で、今後のリクエストにのみ適用されます。DeepSeek 公式、OpenCode Go、Ollama Cloud など、この料金体系を確認済みのプロバイダーでは既定でオンです。"
   },
   "copilot": {
     "automaticFormat": "モデルに応じてルーティングが自動選択",
@@ -2510,7 +2518,7 @@
     "autoCompactLimit": "自動圧縮しきい値",
     "autoCompactLimitPlaceholder": "例: 90000",
     "defaultModelLabel": "デフォルトモデル",
-    "defaultModelPlaceholder": "例: gpt-5.6-sol",
+    "defaultModelPlaceholder": "例: gpt-6.2-sol",
     "defaultModelHint": "Codex がデフォルトでリクエストするモデルです。モデル一覧を追加すると、その先頭行がデフォルトモデルになります。",
     "subagentModelLabel": "サブエージェントモデル",
     "subagentModelPlaceholder": "空欄ならメインモデルに従う",
@@ -2547,8 +2555,8 @@
     "defaultModelNotInList": "デフォルトモデル {{model}} は一覧にありません。Codex は既定でこれをリクエストしますが、/model には表示されません。",
     "addToModelList": "一覧に追加",
     "modelListEmpty": "モデル未設定：集約モードでは下のデフォルトモデルだけが公開されます。",
-    "catalogDisplayNamePlaceholder": "例: DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "例: deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "例: DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "例: deepseek-flash",
     "catalogColumnDisplay": "メニュー表示名",
     "catalogColumnModel": "実際のリクエストモデル",
     "catalogColumnReasoning": "思考レベル",
@@ -2713,7 +2721,8 @@
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API Key"
+      "apiKey": "API Key",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "中国",
@@ -2844,7 +2853,7 @@
     "multiplePlans": "{{count}} プラン",
     "expand": "展開",
     "collapse": "折りたたむ",
-    "modelIdPlaceholder": "例: claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "例: claude-sonnet-5-5",
     "displayNamePlaceholder": "例: Claude 3.5 Sonnet",
     "appType": "アプリ種別",
     "statusCode": "ステータスコード",
@@ -3097,17 +3106,20 @@
       "scanTitle": "セッションログを自動スキャン",
       "scanHelpTitle": "セッションログとは",
       "scanHelp": "各アプリがこのコンピューターに書き込む会話記録です。AIswitch+ はここから使用量を読み取るので、ルーティングなしでもデータがあります。",
-      "coverage": "対象の {{total}} アプリ：{{apps}}",
-      "cadenceOn": "起動時とバックグラウンドで 10 分ごとにスキャン。使用量ページを開くとすぐにスキャンし、その後は選択した間隔でスキャン",
-      "cadenceOff": "自動スキャンはオフです。「今すぐ同期」を押したときだけスキャンします",
-      "unsupported": "Hermes と OpenClaw は使用量統計にまだ対応していません",
+      "cadenceOff": "手動同期のみ",
       "loggingHelpTitle": "リクエストの使用量の記録とは",
       "loggingHelp": "ルーティングサービス経由のリクエストを、ステータスコード・所要時間・最初のトークンまでの時間とともに 1 件ずつ記録します。",
       "on": "オン",
       "off": "オフ",
       "editLogging": "「リクエストの使用量を記録」を変更",
       "codexHelpTitle": "Codex 使用量メンテナンスとは",
-      "lastSynced": "前回の同期：{{time}}"
+      "lastSynced": "前回の同期：{{time}}",
+      "coverageSummary": "{{total}} アプリに対応",
+      "cadenceTitle": "スキャン頻度",
+      "cadenceBackground": "バックグラウンド：起動時に 1 回、その後は 10 分ごと",
+      "cadenceForeground": "使用量ページ：開いたときにすぐ実行し、その後は選択した間隔で実行",
+      "supportedLabel": "対応（{{total}} アプリ）：",
+      "unsupportedLabel": "未対応："
     },
     "empty": {
       "title": "使用量データはまだありません",
@@ -3160,7 +3172,11 @@
     "firstTokenHelpRouted": "ルーティングサービスによる正確な計測",
     "firstTokenHelpEstimated": "ログから推定。クライアントの準備時間を含むため高め（Claude Code は思考開始時、Codex は新形式ログかつ先頭がツール呼び出しでない場合のみ対応）",
     "firstTokenSumHelpRouted": "直近 30 日間の成功したストリーミングリクエストのみ対象",
-    "firstTokenSumHelpEstimated": "ルーティングデータがない場合のみログから推定（高め、一部リクエストのみ対応）"
+    "firstTokenSumHelpEstimated": "ルーティングデータがない場合のみログから推定（高め、一部リクエストのみ対応）",
+    "peakPrice": "ピーク料金",
+    "offPeakPrice": "オフピーク料金",
+    "pricePeriod": "料金の時間帯",
+    "peakPriceHint": "ピーク時の単価はオフピークの 2 倍で、リクエストの開始時刻で判定します"
   },
   "usageScript": {
     "title": "利用状況を設定",
@@ -3272,7 +3288,7 @@
   "errors": {
     "usage_query_failed": "利用状況の取得に失敗しました",
     "configLoadFailedTitle": "設定の読み込みに失敗しました",
-    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nJSON が正しいか確認するか、同じディレクトリのバックアップファイル（config.json.bak など）から復元してください。\n\nアプリを終了して修正してください。",
+    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nファイルや権限を確認するか、同じディレクトリの backups フォルダ内のバックアップから復元してください。\n\nアプリを終了して修正してください。",
     "frontendCrashTitle": "画面で問題が発生しました",
     "frontendCrashMessage": "エラー情報をアプリ診断ログに保存しようとしました。画面を再読み込みし、問題が続く場合は Issue にログを添付してください。",
     "reloadInterface": "画面を再読み込み"
@@ -3629,7 +3645,7 @@
     "addModel": "モデルを追加",
     "selectDefaultModel": "デフォルトモデルを選択",
     "modelId": "モデル ID",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "表示名",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "モデル詳細を展開または折りたたむ",
@@ -3932,7 +3948,6 @@
     "skillssh": {
       "searchPlaceholder": "skills.sh を検索（2文字以上）...",
       "installs": "{{count}} インストール",
-      "loadMore": "さらに読み込む",
       "loading": "skills.sh を検索中...",
       "noResults": "\"{{query}}\" に該当するスキルがありません",
       "error": "skills.sh の検索に失敗しました",
@@ -4310,7 +4325,8 @@
         "confirm": "再起動",
         "restarted": "Codex デーモンを再起動しました。codex を開き直して現在のアカウントとモデル一覧を読み込んでください",
         "notRunning": "Codex デーモンは動いていません。次に起動したときに現在のログインとモデル一覧が読み込まれます",
-        "failed": "Codex デーモンの再起動に失敗しました：{{error}}"
+        "failed": "Codex デーモンの再起動に失敗しました：{{error}}",
+        "restartDesktop": "Codex デスクトップを再起動"
       },
       "failoverUnavailable": "{{appLabel}} は集約モードのため、フェイルオーバーは行いません。キューと設定は保持され、ルーティングモードに戻すと再び有効になります"
     },
@@ -4701,7 +4717,8 @@
     "expiredHint": "{{tool}}コマンドを実行してログインを更新してください",
     "expiredHintAccounts": "「アカウント」でこのアカウントに再ログインしてください",
     "queryFailed": "クエリに失敗しました",
-    "refresh": "更新"
+    "refresh": "更新",
+    "copilotCountUsed": "使用済み {{used}} / 合計 {{total}}"
   },
   "nav": {
     "mainLabel": "メインナビゲーション",
@@ -4826,7 +4843,10 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "opencodeDesktopHelp": "OpenCode デスクトップアプリは同梱の opencode-cli とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.config/opencode 以下の設定・MCP・Skills・プロンプトを OpenCode CLI と共有し、サイドバーの OpenCode 項目も共通です。この項目の表示は、上の OpenCode の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
+    "codexPlatformPackageUnavailable": "設定された npm レジストリに、この環境向けの Codex パッケージがまだないため、現在のバージョンを維持しました。後でもう一度お試しください。",
+    "otherInstallsUpdatable": "ほかに {{count}} 件のインストール（{{updatable}} 件を更新可能）"
   },
   "appPage": {
     "moreActions": "{{name}} のその他の操作",
@@ -4839,7 +4859,16 @@
     "openclawConfig": "設定",
     "memory": "メモリ",
     "webUi": "Web UI",
-    "viewUsage": "このアプリの使用量を見る"
+    "viewUsage": "このアプリの使用量を見る",
+    "desktopApp": {
+      "restartApp": "アプリを再起動",
+      "restarted": "{{name}} を再起動しました",
+      "restartFailed": "{{name}} の再起動に失敗しました：{{error}}",
+      "confirmRestartTitle": "{{name}} を再起動しますか？",
+      "confirmRestartMessage": "{{name}} を終了すると実行中のタスクが中断されます。このまま再起動しますか？",
+      "confirmRestart": "再起動",
+      "dontAskAgain": "次回から表示しない"
+    }
   },
   "mode": {
     "tabsLabel": "接続モード",
@@ -4960,7 +4989,15 @@
       "direct": "直接接続：AIswitch+ はリクエストに一切関与せず、クライアントが選んだプロバイダーに直接つながる、最もネイティブな使い方です。",
       "route": "ルーティング：リクエストはこのマシンの AIswitch+ を経由し、プロバイダーのホットスイッチ、フェイルオーバー、フォーマット変換などの高度な機能が使えます。",
       "stack": "集約：複数のプロバイダーのモデルが /model に並び、クライアント内でシームレスに切り替えられます。"
-    }
+    },
+    "roleBindingsTitle": "モデルの割り当て",
+    "roleBindingsLead": "Claude Code の各モデル種別に使うモデルを選びます。「デフォルト」と付いたものはデフォルトのプロバイダーに従います。",
+    "roleBindingDefault": "デフォルトに従う",
+    "roleBindingDefaultModel": "{{model}}（デフォルト）",
+    "roleBindingsReset": "すべてデフォルトに戻す",
+    "roleBindingInvalidTag": "無効",
+    "roleBindingInvalid": "このモデルは集約にありません。別のモデルを選ぶか、デフォルトに戻してください。",
+    "roleBindingsUnavailable": "集約モデル一覧を読み込めません。しばらくしてからもう一度お試しください。"
   },
   "providerCard": {
     "status": {
@@ -5126,7 +5163,10 @@
       "badgeFast": "速すぎ",
       "notStarted": "期間はまだ始まっていません（未使用）",
       "runsOutIn": "約{{time}}で枯渇"
-    }
+    },
+    "remainingLimit": "残り上限 {{value}}",
+    "remainingLimitFull": "残り上限 {{value}}",
+    "usedAmount": "使用済み {{value}}"
   },
   "appMatrix": {
     "clearSearch": "検索をクリア",
@@ -5451,7 +5491,8 @@
       "noUpdatesInSelection": "選択した Skill に更新はありません",
       "selectionAlreadyOn": "選択した {{count}} 件の Skill は既に {{app}} で有効です",
       "selectionAlreadyOff": "選択した {{count}} 件の Skill はどれも {{app}} で有効ではありません",
-      "disabledSelection": "{{app}} で {{count}} 件の {{noun}} をオフにしました"
+      "disabledSelection": "{{app}} で {{count}} 件の {{noun}} をオフにしました",
+      "missingRemoved": "{{count}} 件の Skill の記録を削除しました"
     },
     "installTo": {
       "prefix": "インストール先：",
@@ -5530,7 +5571,19 @@
     "viewDiscover": "見つける",
     "headerUpdates": "{{count}} 件の更新",
     "headerUpdatesShow": "更新がある Skill だけを表示",
-    "headerUpdatesClear": "すべての Skill を表示"
+    "headerUpdatesClear": "すべての Skill を表示",
+    "missing": {
+      "title": "{{count}} 個の Skill のファイルが見つかりません",
+      "body": "CC Switch の外で削除された可能性があります。一覧には記録だけが残っています。",
+      "review": "確認して削除",
+      "badge": "ファイルなし",
+      "confirmTitle": "{{count}} 件の Skill の記録を削除しますか？",
+      "confirmTitleOne": "{{name}} の記録を削除しますか？",
+      "confirmBody": "CC Switch 内の記録だけを削除し、各アプリに残った無効なリンクを片付けます。アプリのフォルダーにある実際のファイルは残り、バックアップは作成されません。残ったファイルは後でインポートするか、再インストールできます。Skill を保存しているディスクが接続されていないだけの場合は、キャンセルしてください。",
+      "uninstallNote": "このうち {{count}} 個はファイルがすでにないため、記録だけを削除し、アプリのフォルダーにある実際のファイルは残します。",
+      "confirmButton": "記録を削除",
+      "listAria": "削除する記録"
+    }
   },
   "newLayoutNotice": {
     "title": "画面が新しくなりました",

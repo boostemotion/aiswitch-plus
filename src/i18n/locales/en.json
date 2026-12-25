@@ -176,7 +176,7 @@
     "stackPartial": "Partly written; it will be finished on the next change or when AIswitch+ restarts",
     "stackFailed": "Failed to save aggregated models: {{error}}",
     "stackDefaultCannotRemove": "The default provider cannot be removed; set another provider as the default first",
-    "stackDefaultHint": "This is the default provider: the first model in its list handles Claude Code's startup and background tasks",
+    "stackDefaultHint": "This is the default provider: Claude Code starts with the first model in its list",
     "officialModelsBundled": "The official model list isn't available yet, so Codex's built-in list is used for now and account-specific models may be missing",
     "officialModelsUnavailable": "Aggregated models are unavailable for now: the Codex model list can't be read",
     "officialModelsOutdated": "Codex on this computer is too old to get the full official model list: update Codex (including the CLI) to the latest version",
@@ -384,7 +384,9 @@
     "shareUnavailable": "This provider has no reusable URL, key, and model, so it cannot become a shared provider.",
     "sharedAndSynced": "Shared provider created and synced to the selected apps",
     "shareFailed": "Could not create or sync the shared provider",
-    "noRoutingSupport": "No Routing Support"
+    "noRoutingSupport": "No Routing Support",
+    "roleBindingsSaved": "Model bindings saved",
+    "roleBindingsFailed": "Failed to save model bindings: {{error}}"
   },
   "claudeCode": {
     "needsRouting": "Needs Routing"
@@ -579,20 +581,21 @@
       "quotaPaceDisplayTray": "Tray only",
       "quotaPaceDisplayMain": "App only",
       "quotaPaceDisplayOff": "Off",
-      "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars."
+      "quotaPaceDisplayHelp": "Choose where to show pace badges (Roomy, OK, Fast, Rapid) and time markers on quota bars.",
+      "confirmDesktopRestartHelp": "When disabled, clicking \"Restart app\" in notifications skips the confirmation dialog and restarts running desktop apps immediately."
     },
     "tabGeneral": "General",
     "tabAuth": "Auth",
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
+      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding), official multi-account switching for Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page), as well as official sign-in for DeepSeek Harness (single account).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Configuration Directory",
-        "description": "Manage storage paths for Claude, Codex and Gemini configurations"
+        "description": "Manage configuration storage paths for supported apps"
       },
       "proxy": {
         "title": "Local Routing",
@@ -1415,7 +1418,8 @@
     },
     "repairCodexSessionVisibilityFailed": "恢复 Codex 会话历史失败，请重试",
     "repairCodexSessionVisibilityAction": "恢复历史",
-    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复"
+    "repairCodexSessionVisibilityNoChanges": "当前会话历史已匹配 {{provider}}，无需恢复",
+    "confirmDesktopRestart": "Confirm before restarting desktop apps"
   },
   "apps": {
     "claude": "Claude",
@@ -1911,7 +1915,8 @@
           "usageLimited": "Usage limit reached",
           "budgetLimited": "Budget reached",
           "complete": "Complete"
-        }
+        },
+        "coldStorage": "OpenClaw has archived this content. View it in OpenClaw"
       },
       "injectedToggle": "Show injected context",
       "injectedRow": "Context · {{label}} · {{chars}} chars",
@@ -2031,7 +2036,8 @@
     "deleteLeadPermanent": "OpenCode SQLite sessions will be permanently deleted and cannot be restored.",
     "deleteLeadMixed": "File-based sessions move to the trash; OpenCode SQLite sessions are permanently deleted.",
     "consequenceOpencode": "Permanently deleted from the OpenCode SQLite database; it does not enter the trash.",
-    "consequenceOpencodeMixed": "Legacy file sessions move to the trash; OpenCode SQLite sessions are permanently deleted."
+    "consequenceOpencodeMixed": "Legacy file sessions move to the trash; OpenCode SQLite sessions are permanently deleted.",
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent"
   },
   "console": {
     "openLinkFailed": "Failed to open link:",
@@ -2201,7 +2207,7 @@
     "addStackModel": "Add manually",
     "stackModelDefaultHelp": "These models appear in Claude Code's /model menu and picking one sends requests straight to this provider. The first row is the default model and is also written as this card's ANTHROPIC_MODEL.",
     "stackModelsEmpty": "No models configured: this provider won't appear in the model picker once added to the aggregation",
-    "stackModelPlaceholder": "e.g. deepseek-v4-pro",
+    "stackModelPlaceholder": "e.g. deepseek-flash",
     "stackModelDefault": "Default model",
     "stackLayout": {
       "noModels": "The model list is empty: this provider won't appear in the model picker once added to the aggregation"
@@ -2213,7 +2219,7 @@
     "modelRoleHaiku": "Haiku",
     "modelRoleSubagent": "Subagent",
     "modelDisplayNameLabel": "Display name",
-    "modelDisplayNamePlaceholder": "e.g. DeepSeek V4 Pro",
+    "modelDisplayNamePlaceholder": "e.g. DeepSeek V4.1 Flash",
     "modelNoDisplayName": "Not shown in /model",
     "requestModelLabel": "Requested model",
     "modelOneMHeader": "Declare 1M",
@@ -2297,7 +2303,9 @@
       "outputPlaceholder": "e.g. 32000"
     },
     "modelMetadataSourceProvider": "provider model list",
-    "modelMetadataSourceBuiltin": "built-in model catalog"
+    "modelMetadataSourceBuiltin": "built-in model catalog",
+    "peakPricing": "DeepSeek peak pricing",
+    "peakPricingHelp": "Turn on if this provider charges peak and off-peak prices for DeepSeek models; peak prices are twice the off-peak ones. DeepSeek's own peak hours are Monday to Friday, 9:00–12:00 and 14:00–18:00 Beijing time, excluding Chinese public holidays; providers known to use other hours follow their own. Works in both direct and routing modes and only affects future requests. On by default for providers confirmed to charge this way, such as DeepSeek, OpenCode Go and Ollama Cloud."
   },
   "copilot": {
     "automaticFormat": "Selected automatically by routing",
@@ -2510,7 +2518,7 @@
     "autoCompactLimit": "Auto Compact Limit",
     "autoCompactLimitPlaceholder": "e.g., 90000",
     "defaultModelLabel": "Default Model",
-    "defaultModelPlaceholder": "e.g. gpt-5.6-sol",
+    "defaultModelPlaceholder": "e.g. gpt-6.2-sol",
     "defaultModelHint": "The model Codex requests by default. Once you add a model list, its first row is the default model.",
     "subagentModelLabel": "Sub-agent Model",
     "subagentModelPlaceholder": "Leave empty to follow the main model",
@@ -2547,8 +2555,8 @@
     "defaultModelNotInList": "The default model {{model}} is not in the list: Codex still requests it by default, but /model won't show it.",
     "addToModelList": "Add to list",
     "modelListEmpty": "No models configured: in Aggregation mode only the default model below is published.",
-    "catalogDisplayNamePlaceholder": "e.g., DeepSeek V4 Flash",
-    "catalogModelPlaceholder": "e.g., deepseek-v4-flash",
+    "catalogDisplayNamePlaceholder": "e.g., DeepSeek V4.1 Flash",
+    "catalogModelPlaceholder": "e.g., deepseek-flash",
     "catalogColumnDisplay": "Menu Display Name",
     "catalogColumnModel": "Actual Request Model",
     "catalogColumnReasoning": "Reasoning Levels",
@@ -2713,7 +2721,8 @@
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
       "aksk": "AKSK",
-      "apiKey": "API Key"
+      "apiKey": "API Key",
+      "tokenPass": "Token Pass"
     },
     "region": {
       "cn": "China",
@@ -2844,7 +2853,7 @@
     "multiplePlans": "{{count}} plans",
     "expand": "Expand",
     "collapse": "Collapse",
-    "modelIdPlaceholder": "e.g., claude-3-5-sonnet-20241022",
+    "modelIdPlaceholder": "e.g., claude-sonnet-5-5",
     "displayNamePlaceholder": "e.g., Claude 3.5 Sonnet",
     "appType": "App Type",
     "statusCode": "Status Code",
@@ -3097,17 +3106,20 @@
       "scanTitle": "Scan session logs automatically",
       "scanHelpTitle": "What are session logs?",
       "scanHelp": "The conversation records each app writes on this computer. AIswitch+ reads usage from them, so you get data even without routing.",
-      "coverage": "Covers {{total}} apps: {{apps}}",
-      "cadenceOn": "Scans at startup and every 10 minutes in the background; opening the Usage page scans right away, then at the selected interval",
-      "cadenceOff": "Auto scan is off; logs are scanned only when you click Sync Now",
-      "unsupported": "Hermes and OpenClaw don't support usage stats yet",
+      "cadenceOff": "Manual sync only",
       "loggingHelpTitle": "What does recording request usage do?",
       "loggingHelp": "Each request through the routing service is recorded with its status code, duration and time to first token.",
       "on": "On",
       "off": "Off",
       "editLogging": "Change “Record request usage”",
       "codexHelpTitle": "What does Codex usage maintenance do?",
-      "lastSynced": "last synced: {{time}}"
+      "lastSynced": "last synced: {{time}}",
+      "coverageSummary": "Covers {{total}} apps",
+      "cadenceTitle": "Scan schedule",
+      "cadenceBackground": "Background: at startup, then every 10 minutes",
+      "cadenceForeground": "Usage page: immediately when opened, then at the selected interval",
+      "supportedLabel": "Supported ({{total}}): ",
+      "unsupportedLabel": "Not yet supported: "
     },
     "empty": {
       "title": "No usage data yet",
@@ -3160,7 +3172,11 @@
     "firstTokenHelpRouted": "Measured directly by the routing service",
     "firstTokenHelpEstimated": "From session logs; includes request prep time (reads high). Available for Claude Code thinking-first replies and newer Codex logs not opening with a tool call",
     "firstTokenSumHelpRouted": "Successful streaming requests from the last 30 days only",
-    "firstTokenSumHelpEstimated": "Shown when no routed data exists; from session logs (reads high, partial coverage)"
+    "firstTokenSumHelpEstimated": "Shown when no routed data exists; from session logs (reads high, partial coverage)",
+    "peakPrice": "Peak price",
+    "offPeakPrice": "Off-peak price",
+    "pricePeriod": "Price period",
+    "peakPriceHint": "Peak prices are twice the off-peak ones, based on when the request started"
   },
   "usageScript": {
     "title": "Configure Usage Query",
@@ -3272,7 +3288,7 @@
   "errors": {
     "usage_query_failed": "Usage query failed",
     "configLoadFailedTitle": "Configuration Load Failed",
-    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check if the JSON is valid, or restore from a backup file (e.g., config.json.bak) in the same directory.\n\nThe app will exit so you can fix this.",
+    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check the file and permissions, or restore from a backup in the backups folder in the same directory.\n\nThe app will exit so you can fix this.",
     "frontendCrashTitle": "Something went wrong in the interface",
     "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
     "reloadInterface": "Reload interface"
@@ -3629,7 +3645,7 @@
     "addModel": "Add Model",
     "selectDefaultModel": "Select Default Model",
     "modelId": "Model ID",
-    "modelIdPlaceholder": "claude-3-sonnet",
+    "modelIdPlaceholder": "claude-sonnet-5-5",
     "modelName": "Display Name",
     "modelNamePlaceholder": "Claude 3 Sonnet",
     "toggleModelDetails": "Expand or collapse model details",
@@ -3932,7 +3948,6 @@
     "skillssh": {
       "searchPlaceholder": "Search skills.sh (min 2 chars)...",
       "installs": "{{count}} installs",
-      "loadMore": "Load More",
       "loading": "Searching skills.sh...",
       "noResults": "No skills found for \"{{query}}\"",
       "error": "Failed to search skills.sh",
@@ -4310,7 +4325,8 @@
         "confirm": "Restart",
         "restarted": "Codex daemon restarted. Reopen codex to load the current account and model list",
         "notRunning": "The Codex daemon isn't running. It will load the current login and model list the next time it starts",
-        "failed": "Failed to restart the Codex daemon: {{error}}"
+        "failed": "Failed to restart the Codex daemon: {{error}}",
+        "restartDesktop": "Restart Codex desktop"
       },
       "failoverUnavailable": "{{appLabel}} is in Aggregation mode, which has no failover. The queue and settings are kept and apply again in routing mode"
     },
@@ -4701,7 +4717,8 @@
     "expiredHint": "Run the {{tool}} command to refresh your login",
     "expiredHintAccounts": "Sign in to this account again in Accounts",
     "queryFailed": "Query failed",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "copilotCountUsed": "{{used}} of {{total}} used"
   },
   "nav": {
     "mainLabel": "Main navigation",
@@ -4826,7 +4843,10 @@
     "npmJunctionHint": "The original npm package path is kept as a compatibility Junction.",
     "dataLocationHint": "Data directories are managed separately under Settings → App Enhancements → CLI data directory migration.",
     "installHere": "Install here",
-    "programPath": "Program: {{path}}"
+    "programPath": "Program: {{path}}",
+    "opencodeDesktopHelp": "OpenCode Desktop updates itself (along with its bundled opencode-cli) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.config/opencode with OpenCode CLI, and shares the same OpenCode entry in the sidebar, which the switch on the OpenCode row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "codexPlatformPackageUnavailable": "The configured npm registry does not yet have the Codex package for this platform and version. Your installed version is unchanged. Try again later.",
+    "otherInstallsUpdatable": "{{count}} more install(s), {{updatable}} can be updated"
   },
   "appPage": {
     "moreActions": "More actions for {{name}}",
@@ -4839,7 +4859,16 @@
     "openclawConfig": "Config",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "View usage for this app"
+    "viewUsage": "View usage for this app",
+    "desktopApp": {
+      "restartApp": "Restart app",
+      "restarted": "Restarted {{name}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}",
+      "confirmRestartTitle": "Restart {{name}}?",
+      "confirmRestartMessage": "Closing {{name}} will interrupt any running tasks. Continue and restart it now?",
+      "confirmRestart": "Restart",
+      "dontAskAgain": "Don't ask again"
+    }
   },
   "mode": {
     "tabsLabel": "Connection mode",
@@ -4960,7 +4989,15 @@
       "direct": "Direct: AIswitch+ never touches your requests; the client talks to the chosen provider itself for the most native experience.",
       "route": "Routing: requests go through AIswitch+ on this machine, unlocking hot-switching providers, failover, format conversion, and other advanced features.",
       "stack": "Aggregation: models from several providers sit together in /model, so you can switch between them seamlessly inside the client."
-    }
+    },
+    "roleBindingsTitle": "Model bindings",
+    "roleBindingsLead": "Choose a model for each Claude Code tier. Tiers marked “default” follow the default provider.",
+    "roleBindingDefault": "Follow default",
+    "roleBindingDefaultModel": "{{model}} (default)",
+    "roleBindingsReset": "Reset all to default",
+    "roleBindingInvalidTag": "Unavailable",
+    "roleBindingInvalid": "This model is no longer in aggregation. Choose another one or go back to the default.",
+    "roleBindingsUnavailable": "The aggregated model list is unavailable. Try again shortly."
   },
   "providerCard": {
     "status": {
@@ -5126,7 +5163,10 @@
       "badgeFast": "Rapid",
       "notStarted": "Window not started yet; nothing used",
       "runsOutIn": "Out in ~{{time}}"
-    }
+    },
+    "remainingLimit": "Key left {{value}}",
+    "remainingLimitFull": "Remaining limit {{value}}",
+    "usedAmount": "Used {{value}}"
   },
   "appMatrix": {
     "clearSearch": "Clear search",
@@ -5451,7 +5491,8 @@
       "noUpdatesInSelection": "None of the selected Skills have updates",
       "selectionAlreadyOn": "The {{count}} selected Skills are already enabled in {{app}}",
       "selectionAlreadyOff": "None of the {{count}} selected Skills are enabled in {{app}}",
-      "disabledSelection": "Turned off {{count}} {{noun}} in {{app}}"
+      "disabledSelection": "Turned off {{count}} {{noun}} in {{app}}",
+      "missingRemoved": "Skill records removed: {{count}}"
     },
     "installTo": {
       "prefix": "Install to: ",
@@ -5530,7 +5571,19 @@
     "viewDiscover": "Discover",
     "headerUpdates": "{{count}} updates",
     "headerUpdatesShow": "Show only Skills with updates",
-    "headerUpdatesClear": "Show all Skills"
+    "headerUpdatesClear": "Show all Skills",
+    "missing": {
+      "title": "Files are missing for {{count}} Skills",
+      "body": "They may have been deleted outside CC Switch. Only the records are left in the list.",
+      "review": "Review and remove",
+      "badge": "Files missing",
+      "confirmTitle": "Remove {{count}} Skill records?",
+      "confirmTitleOne": "Remove the record for {{name}}?",
+      "confirmBody": "This removes only the records in CC Switch and cleans up broken links to them in your apps. Actual files in app folders are kept, and no backup is made. Later you can import the files that were kept, or reinstall. If the disk that stores your Skills just isn't connected, cancel first.",
+      "uninstallNote": "Files are already missing for {{count}} of them: only their records are removed, and actual files in app folders are kept.",
+      "confirmButton": "Remove records",
+      "listAria": "Records to remove"
+    }
   },
   "newLayoutNotice": {
     "title": "AIswitch+ has a new look",
