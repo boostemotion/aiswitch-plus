@@ -16,17 +16,20 @@ const projectDir = path.join(root, "projects");
 const jobsDir = path.join(root, "jobs");
 const logsDir = path.join(root, "logs");
 const locksDir = path.join(root, "locks");
+const appendsDir = path.join(root, "appends");
 const MAX_SUMMARY_CHARS = 1200;
 const MAX_WAKE_SUMMARY_CHARS = 500;
 const MAX_ERROR_CHARS = 2000;
 const MAX_CAPTURE_CHARS = 256 * 1024;
 const DEFAULT_WAKE_TIMEOUT_MS = 120000;
 const QUEUED_LOCK_GRACE_MS = 15000;
+const MAX_APPEND_CHARS = 10000;
+const MAX_APPEND_TURNS = 10;
 const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.4.0";
+const BRIDGE_VERSION = "1.5.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -82,7 +85,7 @@ const defaultConfig = {
 };
 
 function ensureDirs() {
-  for (const dir of [projectDir, jobsDir, logsDir, locksDir]) {
+  for (const dir of [projectDir, jobsDir, logsDir, locksDir, appendsDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
@@ -482,6 +485,46 @@ function isProcessAlive(pid) {
 
 function readLock(project, role = DEFAULT_ROLE) {
   return readJsonFile(lockPath(project, role));
+}
+
+function appendJobDir(jobId) {
+  return path.join(appendsDir, path.basename(String(jobId || "")));
+}
+
+function listAppendRecords(jobId) {
+  const dir = appendJobDir(jobId);
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => readJsonFile(path.join(dir, name)))
+    .filter((record) => record && typeof record.text === "string");
+}
+
+function buildAppendPrompt(texts) {
+  const numbered = texts
+    .map((text, index) => `${index + 1}. ${text.trim()}`)
+    .join("\n");
+  return [
+    "[aiswitch-collab 运行中追加指令]",
+    "主代理在你工作期间新增了以下要求，请在本回合一并处理。这些是运行期间的新增要求，与先前要求冲突时以新要求为准；已完成且与新要求无关的部分不要重做。",
+    numbered,
+  ].join("\n\n");
+}
+
+function isCancelRequestedForJob(job) {
+  const fresh = readJob(job.id);
+  if (fresh?.cancelRequested) return true;
+  if (!job.queueId) return false;
+  const entries = readQueueEntries(job.project);
+  return entries.some(
+    (entry) => entry.id === job.queueId && entry.cancelRequested,
+  );
 }
 
 function isLockStale(lock, project) {
@@ -1296,6 +1339,7 @@ function collabInstructionBlock(project) {
     "5. After dispatch, report the role, job id, and wake status, then end the turn. Do not poll or wait.",
     "6. On a worker completion wake, first run `queue list` to reconcile pending tasks (confirm each was dispatched or is still queued), then report the result and continue the loop in the same turn: if a next phase remains and no user-only decision is needed, dispatch it immediately to the appropriate role; stop only when the whole task is complete, blocked, or needs the user.",
     "7. If a dispatch collides with a busy worker slot it must be queued on disk (the bridge queues `send` automatically on busy and returns a queue id); never leave it only as a conversational todo.",
+    '8. If the user adds requirements while a worker job is still running, append them with `append --project "<project>" --job <job-id> --prompt "<text>"` (or --task-file); the worker receives them at the next turn boundary without interrupting the current turn. For queued, completed, or failed jobs use a new `send`/`enqueue` instead.',
     "",
     "Handle directly only pure conversation that needs no workspace inspection or action.",
     COLLAB_INSTRUCTION_END,
@@ -1791,7 +1835,17 @@ async function executePiJob(job, logStream) {
 async function finalizeJob(job, result, logStream) {
   const success = !result.error && result.code === 0;
   const status = success ? "done" : "failed";
-  const summary = buildJobSummary({ ...result, success });
+  const baseSummary = buildJobSummary({ ...result, success });
+  const deliveredAppends = Number.isInteger(job.appendsDelivered)
+    ? job.appendsDelivered
+    : 0;
+  const summary =
+    deliveredAppends > 0
+      ? truncateText(
+          `${baseSummary}（含 ${deliveredAppends} 条运行中追加指令）`,
+          MAX_SUMMARY_CHARS,
+        )
+      : baseSummary;
   const errorText = buildJobError({ ...result, success });
   const finishedAt = new Date().toISOString();
   const wakeAgent = job.mainAgent || "";
@@ -1967,8 +2021,69 @@ async function runJob(project, jobId) {
     );
 
     let result;
+    let currentJob = job;
+    let turns = Number.isInteger(job.turns) ? job.turns : 0;
+    let appendsDelivered = Number.isInteger(job.appendsDelivered)
+      ? job.appendsDelivered
+      : 0;
+    let appendIds = Array.isArray(job.appendIds) ? [...job.appendIds] : [];
+    let appendOverflow = false;
     try {
-      result = await executePiJob(job, logStream);
+      result = await executePiJob(currentJob, logStream);
+      turns += 1;
+      updateJob(job.id, {
+        turns,
+        appendsDelivered,
+        appendIds,
+        updatedAt: new Date().toISOString(),
+      });
+      // 回合间投递运行中追加：锁仍在本 runJob 内持有，同一 sessionId/tools 续跑。
+      while (!result.error && result.code === 0) {
+        if (isCancelRequestedForJob(currentJob)) break;
+        const delivered = new Set(appendIds);
+        const pending = listAppendRecords(job.id).filter(
+          (record) => !delivered.has(record.id),
+        );
+        if (pending.length === 0) break;
+        if (turns >= MAX_APPEND_TURNS) {
+          appendOverflow = true;
+          writeLog(
+            logStream,
+            `\n[append] turn limit (${MAX_APPEND_TURNS}) reached; ${pending.length} append(s) not delivered\n`,
+          );
+          updateJob(job.id, {
+            appendOverflow: true,
+            pendingAppends: pending.length,
+            updatedAt: new Date().toISOString(),
+          });
+          break;
+        }
+        const prompt = buildAppendPrompt(pending.map((record) => record.text));
+        pending.forEach((record) => appendIds.push(record.id));
+        appendsDelivered += pending.length;
+        updateJob(job.id, {
+          turns,
+          appendsDelivered,
+          appendIds,
+          updatedAt: new Date().toISOString(),
+        });
+        writeLog(
+          logStream,
+          `\n[append] delivering ${pending.length} append(s) as turn ${turns + 1}\n`,
+        );
+        currentJob = {
+          ...(readJob(job.id) || currentJob),
+          task: prompt,
+        };
+        result = await executePiJob(currentJob, logStream);
+        turns += 1;
+        updateJob(job.id, {
+          turns,
+          appendsDelivered,
+          appendIds,
+          updatedAt: new Date().toISOString(),
+        });
+      }
     } catch (error) {
       result = {
         code: null,
@@ -1978,7 +2093,18 @@ async function runJob(project, jobId) {
         stderr: "",
       };
     }
-    finishedJob = await finalizeJob(job, result, logStream);
+    const freshJob = readJob(job.id) || currentJob;
+    finishedJob = await finalizeJob(
+      {
+        ...freshJob,
+        turns,
+        appendsDelivered,
+        appendIds,
+        ...(appendOverflow ? { appendOverflow: true } : {}),
+      },
+      result,
+      logStream,
+    );
     exitCode = !result.error && result.code === 0 ? 0 : result.code || 1;
   } catch (error) {
     const message = truncateText(
@@ -2042,6 +2168,116 @@ async function waitForJob(jobId, timeoutMs = 120000) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return readJob(jobId);
+}
+
+function appendToJob(project, params) {
+  let text = "";
+  try {
+    text = params.taskFile
+      ? fs.readFileSync(path.resolve(params.taskFile), "utf8")
+      : params.prompt || "";
+  } catch (error) {
+    printJson({
+      ok: false,
+      project,
+      code: "TASK_READ_FAILED",
+      error: `Unable to read task file: ${error.message || String(error)}`,
+    });
+    return 2;
+  }
+  if (!text.trim()) {
+    printJson({
+      ok: false,
+      project,
+      code: "TASK_REQUIRED",
+      error:
+        "No append text provided. Use --task-file <file> or --prompt <text>.",
+    });
+    return 2;
+  }
+  if (text.length > MAX_APPEND_CHARS) {
+    printJson({
+      ok: false,
+      project,
+      code: "TASK_TOO_LARGE",
+      error: `Append text exceeds ${MAX_APPEND_CHARS} characters.`,
+    });
+    return 2;
+  }
+  const jobId = params.jobId || "";
+  const job = readJob(jobId);
+  if (!job) {
+    printJson({
+      ok: false,
+      project,
+      jobId,
+      code: "JOB_NOT_FOUND",
+      error: `Job not found: ${jobId || "(missing --job)"}`,
+    });
+    return 2;
+  }
+  if (normalizeProject(job.project) !== project) {
+    printJson({
+      ok: false,
+      project,
+      jobId: job.id,
+      code: "JOB_PROJECT_MISMATCH",
+      error: "Job does not belong to this project.",
+    });
+    return 2;
+  }
+  if (job.status !== "running" && job.status !== "queued") {
+    printJson({
+      ok: false,
+      project,
+      jobId: job.id,
+      code: "JOB_NOT_RUNNING",
+      error: `Job is not running or queued (status: ${job.status || "unknown"}).`,
+    });
+    return 2;
+  }
+  const role = roleOrDefault(job.role);
+  if (job.status === "running") {
+    const lock = readLock(project, role);
+    if (!lock || lock.jobId !== job.id || isLockStale(lock, project)) {
+      printJson({
+        ok: false,
+        project,
+        jobId: job.id,
+        code: "WORKER_EXITED",
+        error: "Worker process for this job has exited or its lock was taken.",
+      });
+      return 2;
+    }
+  }
+  ensureDirs();
+  const dir = appendJobDir(job.id);
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = listAppendRecords(job.id);
+  const seq = existing.length + 1;
+  const appendId = `${String(seq).padStart(4, "0")}-${crypto.randomBytes(4).toString("hex")}`;
+  const record = {
+    id: appendId,
+    seq,
+    jobId: job.id,
+    project,
+    role,
+    text,
+    createdAt: new Date().toISOString(),
+  };
+  writeJsonFile(path.join(dir, `${appendId}.json`), record);
+  const delivered = Array.isArray(job.appendIds) ? job.appendIds.length : 0;
+  printJson({
+    ok: true,
+    appended: true,
+    jobId: job.id,
+    appendId,
+    status: job.status,
+    pendingAppends: existing.length + 1 - delivered,
+    delivery: "next-turn",
+    role,
+  });
+  return 0;
 }
 
 function sendError(project, role, message, code = "DISPATCH_FAILED") {
@@ -2907,13 +3143,16 @@ function projectCommand(project, action, mode = null) {
 
 function usage() {
   console.log(
-    "Usage: node aiswitch-collab.mjs <send|enqueue|queue|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
+    "Usage: node aiswitch-collab.mjs <send|append|enqueue|queue|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
   );
   console.log(
     "  send --project <dir> [--role <role>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
   );
   console.log(
     "  enqueue --project <dir> [--role <role>] [--priority <int>] [--depends-on <id[,id]>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake]",
+  );
+  console.log(
+    "  append --project <dir> --job <job-id> (--task-file <file> | --prompt <text>)",
   );
   console.log("  queue list --project <dir>");
   console.log("  queue cancel --project <dir> --id <task-id>");
@@ -3055,6 +3294,13 @@ async function main() {
   if (command === "reset") return reset(project, role);
   if (command === "run-job")
     return await runJob(project, pickArg(argv, "--job"));
+  if (command === "append") {
+    return appendToJob(project, {
+      jobId: pickArg(argv, "--job"),
+      taskFile: pickArg(argv, "--task-file"),
+      prompt: pickArg(argv, "--prompt"),
+    });
+  }
   if (command === "send") {
     return await send(project, {
       role,

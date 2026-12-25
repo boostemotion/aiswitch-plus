@@ -33,8 +33,8 @@ const selectCategory = async (label: string) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.4.0",
-  installedBridgeVersion: "1.4.0",
+  bridgeVersion: "1.5.0",
+  installedBridgeVersion: "1.5.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -85,8 +85,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.4.0",
-      installedSkillVersion: "1.4.0",
+      skillVersion: "1.5.0",
+      installedSkillVersion: "1.5.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -94,8 +94,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.4.0",
-      installedSkillVersion: "1.4.0",
+      skillVersion: "1.5.0",
+      installedSkillVersion: "1.5.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -103,8 +103,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.4.0",
-      installedSkillVersion: "1.4.0",
+      skillVersion: "1.5.0",
+      installedSkillVersion: "1.5.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -377,8 +377,8 @@ describe("CollabAgentPage", () => {
       screen.getByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
     expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.4.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.4.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.5.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.5.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -518,8 +518,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.4.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.4.0")).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 unknown -> 1.5.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.5.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();

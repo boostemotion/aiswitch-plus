@@ -1275,12 +1275,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.4.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.5.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.4.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.5.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1294,7 +1294,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.4.0");
+    expect(status.json.bridgeVersion).toBe("1.5.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -2249,6 +2249,250 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const stored = JSON.parse(fs.readFileSync(queueFile, "utf8"));
     expect(stored).toHaveLength(102);
+  });
+
+  it("delivers appends to a running job at the next turn boundary in the same session", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "wake.log");
+    const argsLog = path.join(root, "pi-args.log");
+    env.MOCK_PI_SLEEP_MS = "1500";
+    const sent = send(root, project, ["--prompt", "TASK_OK append-base"], env, {
+      CODEX_SESSION_ID: "codex-append-session",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+      MOCK_PI_ARGS_LOG: argsLog,
+    });
+    expect(sent.json.ok).toBe(true);
+    const jobId = sent.json.jobId as string;
+
+    const appended = runBridge(
+      root,
+      [
+        "append",
+        "--project",
+        project,
+        "--job",
+        jobId,
+        "--prompt",
+        "追加要求： ALSO_DO_XYZ",
+      ],
+      env,
+      {},
+    );
+    expect(appended.json).toMatchObject({
+      ok: true,
+      appended: true,
+      jobId,
+      delivery: "next-turn",
+      pendingAppends: 1,
+    });
+
+    const { job } = await waitForTerminal(root, project, jobId, 20000);
+    expect(job.status).toBe("done");
+    expect(job.turns).toBe(2);
+    expect(job.appendsDelivered).toBe(1);
+    expect(job.appendIds).toHaveLength(1);
+    expect(job.summary).toContain("条运行中追加指令");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(2);
+    const flagValue = (args: string[], flag: string) =>
+      args[args.indexOf(flag) + 1];
+    expect(flagValue(calls[1], "--session-id")).toBe(
+      flagValue(calls[0], "--session-id"),
+    );
+    expect(flagValue(calls[1], "--tools")).toBe(flagValue(calls[0], "--tools"));
+    const secondTask = calls[1][calls[1].length - 1];
+    expect(secondTask).toContain("运行中追加指令");
+    expect(secondTask).toContain("ALSO_DO_XYZ");
+
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+  });
+
+  it("validates append targets and writes no append files on errors", async () => {
+    const { root, project, env } = makeWorkspace();
+    const append = (args: string[], projectOverride = project) =>
+      runBridge(
+        root,
+        ["append", "--project", projectOverride, ...args],
+        env,
+        {},
+      );
+
+    expect(append(["--job", "missing-job"]).json.code).toBe("TASK_REQUIRED");
+    expect(
+      append(["--job", "missing-job", "--prompt", "x".repeat(10001)]).json.code,
+    ).toBe("TASK_TOO_LARGE");
+    expect(
+      append(["--job", "no-such-job", "--prompt", "hello"]).json.code,
+    ).toBe("JOB_NOT_FOUND");
+
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK append-errors"],
+      env,
+      {},
+    );
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+
+    const otherProject = path.join(root, "other-project");
+    fs.mkdirSync(otherProject, { recursive: true });
+    expect(
+      append(["--job", job.id, "--prompt", "late"], otherProject).json.code,
+    ).toBe("JOB_PROJECT_MISMATCH");
+    expect(append(["--job", job.id, "--prompt", "late"]).json.code).toBe(
+      "JOB_NOT_RUNNING",
+    );
+    expect(fs.existsSync(path.join(root, "appends", job.id))).toBe(false);
+
+    // 旧款 running job（无 turns/appends 字段）且锁已被摘：WORKER_EXITED。
+    const fakeId = "handcrafted-running";
+    fs.mkdirSync(path.join(root, "jobs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "jobs", `${fakeId}.json`),
+      JSON.stringify({
+        id: fakeId,
+        project,
+        role: "coder",
+        status: "running",
+        sessionId: "sess-handcrafted",
+      }),
+      "utf8",
+    );
+    expect(append(["--job", fakeId, "--prompt", "hi"]).json.code).toBe(
+      "WORKER_EXITED",
+    );
+    expect(fs.existsSync(path.join(root, "appends", fakeId))).toBe(false);
+
+    // 同一旧 job 补上活锁后可追加（兼容缺字段）。
+    fs.mkdirSync(path.join(root, "locks"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "locks", `${projectKey(project)}.lock`),
+      JSON.stringify({
+        pid: process.pid,
+        jobId: fakeId,
+        project,
+        role: "coder",
+        acquiredAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const okAppend = append(["--job", fakeId, "--prompt", "兼容旧 job"]);
+    expect(okAppend.json).toMatchObject({
+      ok: true,
+      appended: true,
+      jobId: fakeId,
+      pendingAppends: 1,
+    });
+  });
+
+  it("keeps read-only tools for append turns", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "pi-args.log");
+    env.MOCK_PI_SLEEP_MS = "1500";
+    const sent = send(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_OK readonly-append"],
+      env,
+      { MOCK_PI_ARGS_LOG: argsLog },
+    );
+    expect(sent.json.ok).toBe(true);
+    const appended = runBridge(
+      root,
+      [
+        "append",
+        "--project",
+        project,
+        "--job",
+        sent.json.jobId,
+        "--prompt",
+        "追加： READ_ONLY_MORE",
+      ],
+      env,
+      {},
+    );
+    expect(appended.json.appended).toBe(true);
+
+    const { job } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+      20000,
+    );
+    expect(job.status).toBe("done");
+    expect(job.turns).toBe(2);
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(2);
+    const toolsOf = (args: string[]) => args[args.indexOf("--tools") + 1];
+    expect(toolsOf(calls[0])).toBe("read,grep,find,ls");
+    expect(toolsOf(calls[1])).toBe("read,grep,find,ls");
+    expect(calls[1][calls[1].length - 1]).toContain("READ_ONLY_MORE");
+  });
+
+  it("stops append delivery after a queued running job is cancel-requested", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "pi-args.log");
+    env.MOCK_PI_SLEEP_MS = "1500";
+    const enqueued = enqueue(
+      root,
+      project,
+      ["--prompt", "TASK_OK cancel-append"],
+      env,
+      { MOCK_PI_ARGS_LOG: argsLog },
+    );
+    expect(enqueued.json.ok).toBe(true);
+    const queueId = enqueued.json.id as string;
+    const entries = await waitForQueue(root, project, (items) =>
+      items.some((entry) => entry.id === queueId && entry.jobId),
+    );
+    const jobId = entries.find((entry) => entry.id === queueId)!
+      .jobId as string;
+
+    const appended = runBridge(
+      root,
+      [
+        "append",
+        "--project",
+        project,
+        "--job",
+        jobId,
+        "--prompt",
+        "追加： SHOULD_NOT_DELIVER",
+      ],
+      env,
+      {},
+    );
+    expect(appended.json.appended).toBe(true);
+    const cancelled = runBridge(
+      root,
+      ["queue", "cancel", "--project", project, "--id", queueId],
+      env,
+      {},
+    );
+    expect(cancelled.json.ok).toBe(true);
+
+    const { job } = await waitForTerminal(root, project, jobId, 20000);
+    expect(job.status).toBe("done");
+    expect(job.turns).toBe(1);
+    expect(job.appendsDelivered).toBe(0);
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(1);
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {
