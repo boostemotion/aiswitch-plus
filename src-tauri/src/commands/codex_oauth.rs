@@ -440,10 +440,10 @@ mod tests {
                             "HTTP 401 Unauthorized".to_string(),
                         ))
                     } else {
-                        Ok(vec![FetchedModel {
-                            id: "gpt-5".to_string(),
-                            owned_by: Some("openai".to_string()),
-                        }])
+                        Ok(vec![FetchedModel::new(
+                            "gpt-5".to_string(),
+                            Some("openai".to_string()),
+                        )])
                     }
                 }
             }

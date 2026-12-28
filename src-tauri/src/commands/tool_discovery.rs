@@ -778,7 +778,7 @@ fn tool_install_search_paths(tool: &str) -> ToolSearchPaths {
                 .map(std::path::PathBuf::from)
                 .filter(|dir| dir.join("omp.exe").is_file())
             {
-                push_unique_path(&mut search_paths, dir);
+                push_unique_path(&mut paths.dirs, dir);
             }
         }
     }

@@ -345,7 +345,6 @@ export const APP_SPECS = {
     skills: true,
     mcp: true,
     prompts: true,
-    plugins: false,
     managedAccount: true,
     piFamily: true,
     editorView: false,

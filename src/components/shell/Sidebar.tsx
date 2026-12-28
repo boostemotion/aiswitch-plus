@@ -756,10 +756,9 @@ function SettingsDirectory({
   onExitSettings,
 }: DirectoryProps) {
   const { t } = useTranslation();
-  const { hasUpdate } = useUpdate();
-  const { data: settings } = useSettingsQuery();
   const { hasUpdate, upstreamUpdate } = useUpdate();
   const hasSettingsUpdate = hasUpdate || Boolean(upstreamUpdate?.available);
+  const { data: settings } = useSettingsQuery();
   const { data: version } = useQuery({
     queryKey: ["app-version"],
     queryFn: async () => formatAppVersion(await getVersion()),

@@ -22,6 +22,7 @@ export type GlobalPage =
   | "skills"
   | "skillsDiscovery"
   | "prompts"
+  | "plugins"
   | "sessions"
   | "apps";
 

@@ -4139,6 +4139,7 @@ mod tests {
             #[cfg(target_os = "macos")]
             desktop_installed: false,
             is_wsl: false,
+            error: None,
         };
         let overview_json = serde_json::to_value(overview).unwrap();
         assert_eq!(
