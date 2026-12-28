@@ -2,7 +2,7 @@
 
 以官方 CC Switch 主线为底座并包含其后续提交，使用官方新版界面；实际源码版本和安装包版本以 `package.json`、Git 标签及 Releases 页面为准。维护原则：跟随上游，以独立模块保留必要特色。
 
-保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder/builder/verifier 角色，single/multi/queue 三种项目模式含自动派发队列，异步派发与安全唤醒），以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts、用量与请求日志思考强度等沿用官方。
+保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder/builder/verifier 角色，single/queue 两种项目模式含自动派发队列，异步派发与安全唤醒），以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts、用量与请求日志思考强度等沿用官方。
 
 - [特色功能清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 适配清单（规划）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md)
 - [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
@@ -361,28 +361,27 @@ For detailed guides on every feature, check out the **[User Manual](docs/user-ma
 
 ### Supported Features by Tool
 
-| Tool | Providers | Local Routing | Aggregation | Tray | MCP | Skills | Prompts | Sessions | Usage Stats |
-| --- | --- | :---: | :---: | :---: | :---: | :---: | --- | :---: | :---: |
-| Claude Code | Switch | ✓ | ✓ | Switch | ✓ | ✓ | CLAUDE.md | ✓ | ✓ |
-| Claude Desktop | Switch | ✓ | ✓ | Switch | – | – | – | – | Routing only |
-| Codex | Switch | ✓ | ✓ | Switch | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Gemini CLI | Switch | ✓ | – | Switch | ✓ | ✓ | GEMINI.md | ✓ | ✓ |
-| Grok Build | Switch | ✓ | – | Switch | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenCode | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenClaw | Coexist | – | – | Add | – | – | Workspace editor | ✓ | – |
-| Hermes | Coexist | – | – | Add | ✓ | ✓ | SOUL.md, Memory | ✓ | – |
-| Pi | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md, SYSTEM.md, prompt templates | ✓ | ✓ |
-| MiniMax Code | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Kimi Code | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| DeepSeek Harness | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Antigravity | Switch | ✓ | ✓ | Switch | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Oh My Pi | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| GitHub Copilot CLI | Coexist / Open terminal | – | – | Add | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
-| WorkBuddy | Coexist | – | – | Add | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
-| CodeBuddy CLI | Coexist | – | – | Add | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
-| ZCode | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Qoder CLI | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Step Code | Coexist | – | – | Add | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Tool               | Providers               | Local Routing | Aggregation |  Tray  | MCP | Skills | Prompts                                | Sessions | Usage Stats  |
+| ------------------ | ----------------------- | :-----------: | :---------: | :----: | :-: | :----: | -------------------------------------- | :------: | :----------: |
+| Claude Code        | Switch                  |       ✓       |      ✓      | Switch |  ✓  |   ✓    | CLAUDE.md                              |    ✓     |      ✓       |
+| Claude Desktop     | Switch                  |       ✓       |      ✓      | Switch |  –  |   –    | –                                      |    –     | Routing only |
+| Codex              | Switch                  |       ✓       |      ✓      | Switch |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| Gemini CLI         | Switch                  |       ✓       |      –      | Switch |  ✓  |   ✓    | GEMINI.md                              |    ✓     |      ✓       |
+| Grok Build         | Switch                  |       ✓       |      –      | Switch |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| OpenCode           | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| OpenClaw           | Coexist                 |       –       |      –      |  Add   |  –  |   –    | Workspace editor                       |    ✓     |      –       |
+| Hermes             | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | SOUL.md, Memory                        |    ✓     |      –       |
+| Pi                 | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md, SYSTEM.md, prompt templates |    ✓     |      ✓       |
+| MiniMax Code       | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| Kimi Code          | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| DeepSeek Harness   | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| Antigravity        | Switch                  |       ✓       |      ✓      | Switch |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| Oh My Pi           | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| GitHub Copilot CLI | Coexist / Open terminal |       –       |      –      |  Add   |  ✓  |   ✓    | copilot-instructions.md                |    ✓     |      ✓       |
+| WorkBuddy          | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | MEMORY.md                              |    ✓     |      ✓       |
+| CodeBuddy CLI      | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | CODEBUDDY.md                           |    ✓     |      ✓       |
+| ZCode              | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
+| Qoder CLI          | Coexist                 |       –       |      –      |  Add   |  ✓  |   ✓    | AGENTS.md                              |    ✓     |      ✓       |
 
 - **Switch**: only one provider is active at a time; **Coexist**: multiple providers are written into the tool's own config at the same time, and you pick one inside the tool. GitHub Copilot CLI's bring-your-own-model (BYOK) cards coexist, while its official login card only opens a terminal: the card doesn't write the tool's config, and the terminal opened from it starts the tool with that card.
 - **Local Routing**: CC Switch forwards requests on your machine and converts API formats; see [Local Routing & Failover](#local-routing--failover) below. Claude Desktop also has Direct and Routing modes and goes through the same local routing, but without failover; "Model Mapping" providers (non-Claude models) only work in Routing mode.
