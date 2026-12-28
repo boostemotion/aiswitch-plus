@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   useMutation,
   useQueries,
@@ -11,6 +11,8 @@ import {
   AlertCircle,
   Bot,
   CheckCircle2,
+  Copy,
+  Play,
   ChevronDown,
   FolderOpen,
   History,
@@ -36,7 +38,14 @@ import {
 import { PageTabs } from "@/components/ui/page-tabs";
 import { HelpTip } from "@/components/ui/help-tip";
 import { SearchField } from "@/components/ui/search-field";
-import { formatRelativeTime } from "@/components/sessions/utils";
+import {
+  buildSessionResumeCommand,
+  formatRelativeTime,
+} from "@/components/sessions/utils";
+import { copyText } from "@/lib/clipboard";
+import { sessionsApi } from "@/lib/api/sessions";
+import { useSettingsQuery } from "@/lib/query";
+import { isMac, isWindows } from "@/lib/platform";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
@@ -75,6 +84,7 @@ type CollabRoleDraft = {
 type CollabWorkerSummary = {
   project: string;
   mainAgent?: string;
+  mainSessionId?: string;
   role?: string;
   accessMode?: string;
   sessionId: string;
@@ -188,6 +198,21 @@ export function CollabAgentPage({
   onOpenSession?: (target: { project: string; sessionId: string }) => void;
 } = {}) {
   const { t } = useTranslation();
+  const { data: settings } = useSettingsQuery();
+  const terminalName = useMemo(() => {
+    if (!isMac() && !isWindows()) return null;
+    const platform = isMac() ? "macos" : "windows";
+    const fallback = isMac() ? "terminal" : "cmd";
+    const windowsTerminals = new Set(["cmd", "powershell", "wt"]);
+    const configured = settings?.preferredTerminal;
+    const value =
+      platform === "windows" && configured && !windowsTerminals.has(configured)
+        ? fallback
+        : configured || fallback;
+    const key = `settings.terminal.options.${platform}.${value}`;
+    const label = t(key);
+    return label === key ? value : label;
+  }, [settings?.preferredTerminal, t]);
   const client = useQueryClient();
   const status = useQuery({
     queryKey: ["collab-status"],
@@ -379,21 +404,24 @@ export function CollabAgentPage({
     );
   const [expandedQueueProjects, setExpandedQueueProjects] =
     useState<Set<string> | null>(null);
-  const defaultExpandedQueueProject = new Set(
-    [
-      (
-        queueProjectGroups.find((group) => group.hasRunning) ??
-        queueProjectGroups[0]
-      )?.project,
-    ].filter(Boolean) as string[],
+  // 默认展开规则：有运行中队列任务的项目组全部展开（可多个），无运行任务时全部收起；
+  // 仅 pending 的项目组不自动展开；手动展开/收起优先。
+  const defaultExpandedQueueProjects = new Set(
+    queueProjectGroups
+      .filter(
+        (group) =>
+          group.running > 0 ||
+          (group.entries.length === 0 && group.runningWorkers.length > 0),
+      )
+      .map((group) => group.project),
   );
   const isQueueProjectOpen = (project: string) =>
     expandedQueueProjects
       ? expandedQueueProjects.has(project)
-      : defaultExpandedQueueProject.has(project);
+      : defaultExpandedQueueProjects.has(project);
   const toggleQueueProject = (project: string) =>
     setExpandedQueueProjects((current) => {
-      const next = new Set(current ?? defaultExpandedQueueProject);
+      const next = new Set(current ?? defaultExpandedQueueProjects);
       if (next.has(project)) {
         next.delete(project);
       } else {
@@ -654,6 +682,91 @@ export function CollabAgentPage({
   };
 
   const BUILTIN_READONLY_ROLE_NAMES = new Set(["explore", "reviewer"]);
+  const mainSessionCommandOf = (worker: CollabWorkerSummary) => {
+    const agent = (worker.mainAgent || worker.wakeAgent || "").toLowerCase();
+    const sessionId = (worker.mainSessionId || "").trim();
+    if (!sessionId || !/^[A-Za-z0-9._:-]+$/.test(sessionId)) return null;
+    if (agent === "codex") return `codex resume ${sessionId}`;
+    if (agent === "claude") return `claude --resume ${sessionId}`;
+    if (agent === "opencode") return `opencode -s ${sessionId}`;
+    return null;
+  };
+  const portableMainSessionCommandOf = (worker: CollabWorkerSummary) => {
+    const command = mainSessionCommandOf(worker);
+    if (!command) return null;
+    return (
+      buildSessionResumeCommand({
+        projectDir: worker.project,
+        resumeCommand: command,
+      }) ?? command
+    );
+  };
+  const copyMainSessionCommand = async (worker: CollabWorkerSummary) => {
+    const command = portableMainSessionCommandOf(worker);
+    if (!command) return;
+    try {
+      await copyText(command);
+      toast.success(
+        t("collab.resumeCopied", {
+          defaultValue: "已复制主代理恢复命令",
+        }),
+      );
+    } catch (error) {
+      toast.error(
+        t("collab.resumeCopyFailed", {
+          defaultValue: "复制失败：{{error}}",
+          error: String(error),
+        }),
+      );
+    }
+  };
+  const launchMainSession = async (worker: CollabWorkerSummary) => {
+    const command = mainSessionCommandOf(worker);
+    const portable = portableMainSessionCommandOf(worker);
+    if (!command || !portable) return;
+    if (!terminalName) {
+      try {
+        await copyText(portable);
+        toast.success(
+          t("collab.resumeCopied", {
+            defaultValue: "已复制主代理恢复命令",
+          }),
+        );
+      } catch (error) {
+        toast.error(
+          t("collab.resumeCopyFailed", {
+            defaultValue: "复制失败：{{error}}",
+            error: String(error),
+          }),
+        );
+      }
+      return;
+    }
+    try {
+      await sessionsApi.launchTerminal({
+        command,
+        cwd: worker.project || undefined,
+      });
+      toast.success(
+        t("collab.resumeLaunched", {
+          defaultValue: "已在 {{terminal}} 中启动主代理会话",
+          terminal: terminalName,
+        }),
+      );
+    } catch (error) {
+      try {
+        await copyText(portable);
+      } catch {}
+      toast.error(
+        t("collab.resumeLaunchFailed", {
+          defaultValue:
+            "无法打开 {{terminal}}：{{error}}。恢复命令已复制，可粘贴到终端运行。",
+          terminal: terminalName,
+          error: String(error),
+        }),
+      );
+    }
+  };
   // 内置只读角色以当前角色定义为准：旧 state 里错误的 exclusive 不得盖过定义。
   const effectiveWorkerAccessMode = (worker: CollabWorkerSummary) => {
     const role = worker.role || "coder";
@@ -1558,12 +1671,27 @@ export function CollabAgentPage({
                                   const readOnly =
                                     effectiveWorkerAccessMode(worker) ===
                                     "read-only";
+                                  const roleName = worker.role || "coder";
+                                  const builtinResearchRole =
+                                    BUILTIN_READONLY_ROLE_NAMES.has(roleName);
                                   const isRunning =
                                     worker.lastStatus === "running" ||
                                     worker.lastStatus === "queued";
                                   const lastActiveMs = worker.lastUsedAt
                                     ? Date.parse(worker.lastUsedAt)
                                     : NaN;
+                                  const mainSessionCommand =
+                                    mainSessionCommandOf(worker);
+                                  const mainSessionMissingReason =
+                                    worker.mainSessionId
+                                      ? t("collab.resumeUnknownMainAgent", {
+                                          defaultValue:
+                                            "主代理类型未知，无法生成恢复命令",
+                                        })
+                                      : t("collab.resumeMissingMainSession", {
+                                          defaultValue:
+                                            "缺少主代理会话 ID，无法恢复主代理会话",
+                                        });
                                   return (
                                     <div
                                       key={
@@ -1601,11 +1729,29 @@ export function CollabAgentPage({
                                                 ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
                                                 : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
                                             )}
+                                            title={
+                                              readOnly && builtinResearchRole
+                                                ? t(
+                                                    "collab.accessReadOnlyResearchHint",
+                                                    {
+                                                      defaultValue:
+                                                        "只读研究：read/grep/find/ls 与只读 shell 搜索（bash/powershell），不可 edit/write 项目文件",
+                                                    },
+                                                  )
+                                                : undefined
+                                            }
                                           >
                                             {readOnly
-                                              ? t("collab.accessReadOnly", {
-                                                  defaultValue: "只读并行",
-                                                })
+                                              ? builtinResearchRole
+                                                ? t(
+                                                    "collab.accessReadOnlyResearch",
+                                                    {
+                                                      defaultValue: "只读研究",
+                                                    },
+                                                  )
+                                                : t("collab.accessReadOnly", {
+                                                    defaultValue: "只读并行",
+                                                  })
                                               : t("collab.accessExclusive", {
                                                   defaultValue: "独占可写/执行",
                                                 })}
@@ -1678,6 +1824,67 @@ export function CollabAgentPage({
                                           </div>
                                         )}
                                       </div>
+                                      <Button
+                                        variant="ghost"
+                                        size="compact"
+                                        className="px-2"
+                                        aria-label={t(
+                                          "collab.launchMainSession",
+                                          {
+                                            defaultValue: "一键启动主代理会话",
+                                          },
+                                        )}
+                                        title={
+                                          mainSessionCommand
+                                            ? terminalName
+                                              ? t(
+                                                  "collab.launchMainSessionHint",
+                                                  {
+                                                    defaultValue:
+                                                      "在 {{terminal}} 中启动主代理会话",
+                                                    terminal: terminalName,
+                                                  },
+                                                )
+                                              : t(
+                                                  "collab.launchMainSessionNoTerminal",
+                                                  {
+                                                    defaultValue:
+                                                      "当前平台未配置可用终端，点击复制恢复命令",
+                                                  },
+                                                )
+                                            : mainSessionMissingReason
+                                        }
+                                        disabled={!mainSessionCommand}
+                                        onClick={() =>
+                                          void launchMainSession(worker)
+                                        }
+                                      >
+                                        <Play className="size-4" />
+                                      </Button>
+                                      <Button
+                                        variant="ghost"
+                                        size="compact"
+                                        className="px-2"
+                                        aria-label={t(
+                                          "collab.copyMainSessionCommand",
+                                          {
+                                            defaultValue: "复制主代理恢复命令",
+                                          },
+                                        )}
+                                        title={
+                                          mainSessionCommand
+                                            ? portableMainSessionCommandOf(
+                                                worker,
+                                              ) || mainSessionCommand
+                                            : mainSessionMissingReason
+                                        }
+                                        disabled={!mainSessionCommand}
+                                        onClick={() =>
+                                          void copyMainSessionCommand(worker)
+                                        }
+                                      >
+                                        <Copy className="size-4" />
+                                      </Button>
                                       {onOpenSession && (
                                         <Button
                                           variant="outline"

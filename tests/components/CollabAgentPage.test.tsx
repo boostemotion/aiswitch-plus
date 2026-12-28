@@ -25,6 +25,10 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const clipboard = vi.hoisted(() => ({
+  copyText: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/clipboard", () => ({ copyText: clipboard.copyText }));
 
 const selectCategory = async (label: string) => {
   fireEvent.click(await screen.findByRole("tab", { name: label }));
@@ -37,8 +41,8 @@ const toggleFixedProject = async (name: RegExp) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.8.0",
-  installedBridgeVersion: "1.8.0",
+  bridgeVersion: "1.9.0",
+  installedBridgeVersion: "1.9.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -52,6 +56,7 @@ const baseStatus = {
     {
       project: "D:/project",
       mainAgent: "codex",
+      mainSessionId: "codex-main-session-1",
       role: "coder",
       accessMode: "exclusive",
       sessionId: "session-1",
@@ -89,8 +94,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.8.0",
-      installedSkillVersion: "1.8.0",
+      skillVersion: "1.9.0",
+      installedSkillVersion: "1.9.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -98,8 +103,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.8.0",
-      installedSkillVersion: "1.8.0",
+      skillVersion: "1.9.0",
+      installedSkillVersion: "1.9.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -107,8 +112,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.8.0",
-      installedSkillVersion: "1.8.0",
+      skillVersion: "1.9.0",
+      installedSkillVersion: "1.9.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -392,8 +397,8 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.8.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.8.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.9.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.9.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -598,8 +603,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.8.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.8.0")).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 unknown -> 1.9.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.9.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -688,7 +693,7 @@ describe("CollabAgentPage", () => {
         ),
     ).toHaveLength(0);
     expect(screen.getByText(/3 个会话/)).toBeInTheDocument();
-    expect(screen.getAllByText("只读并行")).toHaveLength(2);
+    expect(screen.getAllByText("只读研究")).toHaveLength(2);
     // 运行中置顶，其后按最近活动倒序。
     const ids = ["claude-running", "codex-session", "claude-review"].map(
       (sessionId) => screen.getByText(sessionId),
@@ -1232,6 +1237,159 @@ describe("CollabAgentPage", () => {
     });
   });
 
+  it("keeps queue project groups collapsed when only pending rows exist", async () => {
+    mockApi(
+      {
+        workers: [
+          baseStatus.workers[0],
+          {
+            ...baseStatus.workers[0],
+            project: "D:/other",
+            role: "builder",
+            sessionId: "other-session",
+            lastStatus: "done",
+          },
+        ],
+      },
+      {
+        queues: {
+          "D:/project": {
+            project: "D:/project",
+            mode: "queue",
+            entries: [
+              {
+                id: "q-pending-only",
+                brief: "TASK_OK pending-only-brief",
+                role: "coder",
+                status: "pending",
+                priority: 0,
+                attempts: 0,
+                blocked: false,
+                blockedReason: "",
+                cancelRequested: false,
+                jobId: "",
+                createdAt: "2026-01-01T00:05:00.000Z",
+              },
+            ],
+            counts: {
+              pending: 1,
+              running: 0,
+              done: 0,
+              failed: 0,
+              cancelled: 0,
+            },
+          },
+          "D:/other": {
+            project: "D:/other",
+            mode: "queue",
+            entries: [
+              {
+                id: "q-other-pending",
+                brief: "TASK_OK other-pending-brief",
+                role: "builder",
+                status: "pending",
+                priority: 0,
+                attempts: 0,
+                blocked: false,
+                blockedReason: "",
+                cancelRequested: false,
+                jobId: "",
+                createdAt: "2026-01-01T00:05:00.000Z",
+              },
+            ],
+            counts: {
+              pending: 1,
+              running: 0,
+              done: 0,
+              failed: 0,
+              cancelled: 0,
+            },
+          },
+        },
+      },
+    );
+    renderPage();
+    await selectCategory("队列任务");
+    const projectToggle = await screen.findByRole("button", {
+      name: /D:\/project/,
+    });
+    const otherToggle = screen.getByRole("button", { name: /D:\/other/ });
+    expect(projectToggle).toHaveAttribute("aria-expanded", "false");
+    expect(otherToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByText("TASK_OK pending-only-brief"),
+    ).not.toBeInTheDocument();
+
+    // 手动展开仍有效。
+    fireEvent.click(projectToggle);
+    expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByText("TASK_OK pending-only-brief"),
+    ).toBeInTheDocument();
+  });
+
+  it("expands every queue project that has running tasks by default", async () => {
+    mockApi(
+      {
+        workers: [
+          baseStatus.workers[0],
+          {
+            ...baseStatus.workers[0],
+            project: "D:/other",
+            role: "builder",
+            sessionId: "other-session",
+            lastStatus: "done",
+          },
+        ],
+      },
+      {
+        queues: {
+          "D:/project": defaultQueue(),
+          "D:/other": {
+            project: "D:/other",
+            mode: "queue",
+            entries: [
+              {
+                id: "q-other-running",
+                brief: "TASK_OK other-running-brief",
+                role: "builder",
+                status: "running",
+                priority: 0,
+                attempts: 1,
+                blocked: false,
+                blockedReason: "",
+                cancelRequested: false,
+                jobId: "job-other-running",
+                createdAt: "2026-01-01T00:05:00.000Z",
+              },
+            ],
+            counts: {
+              pending: 0,
+              running: 1,
+              done: 0,
+              failed: 0,
+              cancelled: 0,
+            },
+          },
+        },
+      },
+    );
+    renderPage();
+    await selectCategory("队列任务");
+    const projectToggle = await screen.findByRole("button", {
+      name: /D:\/project/,
+    });
+    const otherToggle = screen.getByRole("button", { name: /D:\/other/ });
+    expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+    expect(otherToggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByText("TASK_OK queue-running-brief"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("TASK_OK other-running-brief"),
+    ).toBeInTheDocument();
+  });
+
   it("cancels pending and running queue tasks and hides finished entries", async () => {
     renderPage();
     await selectCategory("队列任务");
@@ -1632,8 +1790,119 @@ describe("CollabAgentPage", () => {
     await selectCategory("固定会话");
     await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("explore-session")).toBeInTheDocument();
-    expect(screen.getByText("只读并行")).toBeInTheDocument();
+    expect(screen.getByText("只读研究")).toBeInTheDocument();
     expect(screen.queryByText("独占可写/执行")).not.toBeInTheDocument();
+  });
+
+  it("copies the main agent resume command from a fixed session row instead of the worker session", async () => {
+    clipboard.copyText.mockClear();
+    const original = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    });
+    try {
+      renderPage();
+      await selectCategory("固定会话");
+      await toggleFixedProject(/D:\/project/);
+      const copy = await screen.findByRole("button", {
+        name: "复制主代理恢复命令",
+      });
+      expect(copy).toBeEnabled();
+      fireEvent.click(copy);
+      await waitFor(() =>
+        expect(clipboard.copyText).toHaveBeenCalledWith(
+          "Set-Location -LiteralPath 'D:/project'; codex resume codex-main-session-1",
+        ),
+      );
+      expect(clipboard.copyText).not.toHaveBeenCalledWith(
+        expect.stringContaining("session-1;"),
+      );
+      expect(
+        screen.queryByText(
+          /Set-Location -LiteralPath 'D:\/project'; codex resume session-1$/,
+        ),
+      ).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => original,
+      });
+    }
+  });
+
+  it("launches the main agent session through the same terminal command as session history", async () => {
+    const original = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    });
+    try {
+      mockApi({
+        workers: [
+          {
+            ...baseStatus.workers[0],
+            mainAgent: "opencode",
+            mainSessionId: "ses_abc123",
+            sessionId: "worker-session-1",
+          },
+        ],
+      });
+      renderPage();
+      await selectCategory("固定会话");
+      await toggleFixedProject(/D:\/project/);
+      const launch = await screen.findByRole("button", {
+        name: "一键启动主代理会话",
+      });
+      expect(launch).toBeEnabled();
+      fireEvent.click(launch);
+      await waitFor(() =>
+        expect(api.invoke).toHaveBeenCalledWith("launch_session_terminal", {
+          command: "opencode -s ses_abc123",
+          cwd: "D:/project",
+        }),
+      );
+      expect(api.invoke).not.toHaveBeenCalledWith(
+        "launch_session_terminal",
+        expect.objectContaining({
+          command: expect.stringContaining("worker-session-1"),
+        }),
+      );
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => original,
+      });
+    }
+  });
+
+  it("disables main-agent session actions when mainSessionId is missing", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          mainAgent: "codex",
+          mainSessionId: "",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
+    const copy = await screen.findByRole("button", {
+      name: "复制主代理恢复命令",
+    });
+    const launch = screen.getByRole("button", { name: "一键启动主代理会话" });
+    expect(copy).toBeDisabled();
+    expect(launch).toBeDisabled();
+    expect(copy).toHaveAttribute(
+      "title",
+      "缺少主代理会话 ID，无法恢复主代理会话",
+    );
+    expect(launch).toHaveAttribute(
+      "title",
+      "缺少主代理会话 ID，无法恢复主代理会话",
+    );
   });
 
   it("opens the fixed worker's Pi session history", async () => {
