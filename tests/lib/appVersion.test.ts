@@ -12,6 +12,7 @@ describe("formatAppVersion", () => {
     expect(formatAppVersion("4.0.59")).toBe("4.0.59");
     expect(formatAppVersion("4.0.65+1")).toBe("4.0.65.1");
     expect(formatAppVersion("v4.0.65+1")).toBe("4.0.65.1");
+    expect(formatAppVersion("4.0.65+2")).toBe("4.0.65.2");
     expect(formatAppVersion("v4.0.59")).toBe("4.0.59");
   });
 });
