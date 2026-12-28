@@ -5,6 +5,10 @@ import type { AppIdWith } from "@/config/appSpecs";
 export interface PiCurrentState {
   enabledProviderIds: string[];
   defaultProviderId: string | null;
+  defaultModel?: string | null;
+  /** Step Code only. No credential values are returned. */
+  nativeAuthProviderIds?: string[];
+  reservedDefaultModelIds?: string[];
 }
 
 export interface PiModelMetadata {
@@ -55,5 +59,15 @@ export const piApi = {
   /** Reuse model capabilities already checked in Pi for the same endpoint. */
   async getModelMetadata(baseUrl: string): Promise<PiModelMetadata[]> {
     return await invoke("get_pi_model_metadata", { baseUrl });
+  },
+
+  async setStepcodeDefaultModel(
+    providerId: string,
+    modelId?: string | null,
+  ): Promise<boolean> {
+    return await invoke("set_stepcode_default_model", {
+      providerId,
+      modelId: modelId ?? null,
+    });
   },
 };

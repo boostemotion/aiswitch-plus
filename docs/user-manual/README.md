@@ -19,7 +19,7 @@
 - [AIswitch+ Linux adaptation scope (规划, 中文)](../AISWITCH_PLUS_FEATURES_LINUX_ZH.md)
 - [Windows build instructions (中文)](../maintenance/windows-build-zh.md)
 - [AIswitch+ releases](https://github.com/boostemotion/aiswitch-plus/releases)
-- Compatible with CC Switch v4.0.61+
+- Compatible with CC Switch v4.0.64+
 
 ## Links
 
