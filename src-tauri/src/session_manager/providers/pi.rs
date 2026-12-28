@@ -328,7 +328,18 @@ fn scan_sessions_in_root_with_status(
         .into_iter()
         .filter_map(
             |path| match parse_session_with_status(d, &path, status, resume) {
-                Ok(session) => Some(session),
+                Ok(session) => {
+                    // 纵深防御：测试夹具误用真实 Pi 时写下的临时会话不要进用户历史。
+                    // 只影响历史扫描列表；usage 统计走 session_files，不受影响。
+                    if session
+                        .project_dir
+                        .as_deref()
+                        .is_some_and(is_collab_test_fixture_cwd)
+                    {
+                        return None;
+                    }
+                    Some(session)
+                }
                 Err(error) => {
                     log::debug!(
                         "Skipping invalid {} session {}: {error}",
@@ -340,6 +351,61 @@ fn scan_sessions_in_root_with_status(
             },
         )
         .collect()
+}
+
+/// 测试夹具 cwd 签名：`<系统临时目录>/aiswitch-collab-<至少6位字母数字>/project`。
+/// 三段条件同时满足才判定为测试残留，避免误伤真实项目与普通 Temp 目录。
+fn is_collab_test_fixture_cwd(cwd: &str) -> bool {
+    is_collab_test_fixture_cwd_in(cwd, &std::env::temp_dir())
+}
+
+fn is_collab_test_fixture_cwd_in(cwd: &str, temp_dir: &Path) -> bool {
+    fn normalize(path: &str) -> String {
+        let replaced = path.trim().replace('\\', "/");
+        let trimmed = replaced.trim_end_matches('/');
+        if cfg!(windows) {
+            trimmed.to_ascii_lowercase()
+        } else {
+            trimmed.to_string()
+        }
+    }
+    fn segment_eq(left: &str, right: &str) -> bool {
+        if cfg!(windows) {
+            left.eq_ignore_ascii_case(right)
+        } else {
+            left == right
+        }
+    }
+
+    let cwd_normalized = normalize(cwd);
+    let segments: Vec<&str> = cwd_normalized
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.len() < 3 {
+        return false;
+    }
+    let basename = segments[segments.len() - 1];
+    if !segment_eq(basename, "project") {
+        return false;
+    }
+    let parent = segments[segments.len() - 2];
+    let Some(suffix) = parent.strip_prefix("aiswitch-collab-") else {
+        return false;
+    };
+    if suffix.len() < 6 || !suffix.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let grandparent = segments[..segments.len() - 2].join("/");
+    let grandparent = if cwd_normalized.starts_with('/') {
+        format!("/{grandparent}")
+    } else {
+        grandparent
+    };
+    let Some(temp_dir_str) = temp_dir.to_str() else {
+        return false;
+    };
+    normalize(&grandparent) == normalize(temp_dir_str)
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
@@ -1437,5 +1503,50 @@ mod tests {
         let slice = &raw[start..start + *len as usize];
         let value: Value = serde_json::from_slice(slice).expect("line json");
         assert_eq!(value["id"], "r1");
+    }
+
+    #[test]
+    fn collab_test_fixture_cwd_signature_matches_only_temp_fixtures() {
+        let temp = std::env::temp_dir();
+        let fixture_cwd = temp
+            .join("aiswitch-collab-AbC123x")
+            .join("project")
+            .to_str()
+            .expect("temp cwd utf8")
+            .to_string();
+        assert!(is_collab_test_fixture_cwd_in(&fixture_cwd, &temp));
+        assert!(is_collab_test_fixture_cwd(&fixture_cwd));
+
+        // 普通 Temp 项目、短后缀、非 project 叶目录都保留。
+        for cwd in [
+            temp.join("my-project").join("project"),
+            temp.join("aiswitch-collab-Ab1").join("project"),
+            temp.join("aiswitch-collab-AbC123x").join("src"),
+        ] {
+            assert!(
+                !is_collab_test_fixture_cwd_in(cwd.to_str().unwrap(), &temp),
+                "must keep: {}",
+                cwd.display()
+            );
+        }
+
+        // 非 Temp 下同名目录保留（真实 collab 项目长相不受影响）。
+        let _ = temp;
+    }
+
+    #[test]
+    fn collab_test_fixture_cwd_requires_system_temp_parent() {
+        let temp = std::env::temp_dir();
+        let outside = if cfg!(windows) {
+            r"C:\work\aiswitch-collab-AbC123x\project"
+        } else {
+            "/home/user/aiswitch-collab-AbC123x/project"
+        };
+        assert!(!is_collab_test_fixture_cwd_in(outside, &temp));
+        assert!(!is_collab_test_fixture_cwd_in(
+            r"D:\b1497\Downloads\aiswitch-plus",
+            &temp
+        ));
+        assert!(!is_collab_test_fixture_cwd(""));
     }
 }
