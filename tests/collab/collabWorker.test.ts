@@ -45,8 +45,14 @@ if (task.includes('TASK_FAIL') && !task.includes('TASK_FAIL_TWICE') && !task.inc
   console.error('MOCK_PI_FAILURE: boom');
   process.exit(7);
 }
+if (task.includes('TASK_REPORT')) {
+  console.log('<!-- AISWITCH_REPORT_BEGIN -->');
+  console.log('# Research Report');
+  console.log('TASK_REPORT_FINDINGS');
+  console.log('<!-- AISWITCH_REPORT_END -->');
+}
 console.log('MOCK_PI_COMPLETED');
-console.log('TASK_ECHO:' + task.trim().replace(/\\s+/g, ' '));
+if (!task.includes('TASK_REPORT')) console.log('TASK_ECHO:' + task.trim().replace(/\\s+/g, ' '));
 if (task.includes('TASK_LONG')) {
   console.log('MOCK_PI_LONG:' + 'x'.repeat(5000));
 }
@@ -300,6 +306,22 @@ async function waitForTerminal(
   throw new Error(`Timed out waiting for job ${jobId}`);
 }
 
+async function waitForJobRecord(
+  root: string,
+  jobId: string,
+  timeoutMs = 20000,
+): Promise<any> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const job = readJob(root, jobId);
+      if (job && (job.status === "done" || job.status === "failed")) return job;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  throw new Error(`Timed out waiting for job record ${jobId}`);
+}
+
 function wakePrompt(entry: { args: string[]; stdin: string }) {
   const messageIndex = entry.args.indexOf("--message");
   return messageIndex >= 0 ? entry.args[messageIndex + 1] || "" : entry.stdin;
@@ -507,8 +529,8 @@ describe("aiswitch-collab worker bridge v2", () => {
     };
     expect(toolsFor("writer")).toContain("edit");
     expect(toolsFor("writer")).toContain("write");
-    expect(toolsFor("explore")).toBe("read,grep,find,ls");
-    expect(toolsFor("reviewer")).toBe("read,grep,find,ls");
+    expect(toolsFor("explore")).toBe("read,grep,find,ls,bash,powershell");
+    expect(toolsFor("reviewer")).toBe("read,grep,find,ls,bash,powershell");
   }, 15000);
 
   it("builds the right wake argv for Codex, Claude and OpenCode main sessions", async () => {
@@ -1004,13 +1026,19 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(builderBusy.json.enqueued).toBe(true);
     expect(builderBusy.json.status).toBe("pending");
 
-    const coderDone = await waitForTerminal(root, project, coder.json.jobId);
+    const coderJobRecord = await waitForJobRecord(root, coder.json.jobId);
     const queuedDone = await waitForQueue(
       root,
       project,
       (items) =>
         items.length === 2 && items.every((item) => item.status === "done"),
     );
+    // 队列中的同角色后续任务会更新 state 的 lastJobId；这里按直接任务的
+    // job 文件确认完成，再在队列排空后读取最终 coder state。
+    const coderDone = {
+      job: coderJobRecord,
+      state: readState(root, project, "coder"),
+    };
     expect(
       queuedDone.find((item) => item.id === busySameRole.json.id)?.status,
     ).toBe("done");
@@ -1084,7 +1112,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(readState(root, project, "builder").sessionId).toBe(
       builderAgainDone.job.sessionId,
     );
-  });
+  }, 20000);
 
   it("rejects invalid role slugs", () => {
     const { root, project, env } = makeWorkspace();
@@ -1257,12 +1285,9 @@ describe("aiswitch-collab worker bridge v2", () => {
       ["--role", "broken", "--prompt", "TASK_OK broken", "--no-wake"],
       env,
     );
-    expect(broken.result.status).toBe(0);
-    const brokenDone = await waitForTerminal(root, project, broken.json.jobId);
-    expect(brokenDone.job.roleSource).toBe("fallback");
-    expect(brokenDone.job.accessMode).toBe("read-only");
-    expect(brokenDone.job.rolePrompt).toBe("");
-    expect(brokenDone.job.tools).toBe("read,grep,find,ls");
+    expect(broken.result.status).not.toBe(0);
+    expect(broken.json.ok).toBe(false);
+    expect(broken.json.code).toBe("UNKNOWN_ROLE");
 
     const calls = fs
       .readFileSync(argsLog, "utf8")
@@ -1277,7 +1302,8 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(calls[0]?.at(-1) || "").toContain(
       "[aiswitch-collab read-only worker]",
     );
-    expect(toolsForLast(calls[1] ?? [])).toBe("read,grep,find,ls");
+    // broken 被拒绝，不产生第二个 Pi 调用。
+    expect(calls).toHaveLength(1);
 
     env.MOCK_PI_SLEEP_MS = "700";
     const coder = send(
@@ -1415,12 +1441,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.8.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.9.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.8.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.9.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1434,7 +1460,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.8.0");
+    expect(status.json.bridgeVersion).toBe("1.9.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -3112,8 +3138,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       .map((line) => JSON.parse(line).args as string[]);
     expect(calls).toHaveLength(2);
     const toolsOf = (args: string[]) => args[args.indexOf("--tools") + 1];
-    expect(toolsOf(calls[0])).toBe("read,grep,find,ls");
-    expect(toolsOf(calls[1])).toBe("read,grep,find,ls");
+    expect(toolsOf(calls[0])).toBe("read,grep,find,ls,bash,powershell");
+    expect(toolsOf(calls[1])).toBe("read,grep,find,ls,bash,powershell");
     expect(calls[1][calls[1].length - 1]).toContain("READ_ONLY_MORE");
   });
 
@@ -3195,7 +3221,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(exploredDone.job.role).toBe("explore");
     expect(exploredDone.job.accessMode).toBe("read-only");
-    expect(exploredDone.job.tools).toBe("read,grep,find,ls");
+    expect(exploredDone.job.tools).toBe("read,grep,find,ls,bash,powershell");
     expect(exploredDone.state.accessMode).toBe("read-only");
 
     const reviewed = send(
@@ -3211,7 +3237,7 @@ describe("aiswitch-collab worker bridge v2", () => {
       reviewed.json.jobId,
     );
     expect(reviewedDone.job.accessMode).toBe("read-only");
-    expect(reviewedDone.job.tools).toBe("read,grep,find,ls");
+    expect(reviewedDone.job.tools).toBe("read,grep,find,ls,bash,powershell");
 
     const calls = fs
       .readFileSync(argsLog, "utf8")
@@ -3221,15 +3247,30 @@ describe("aiswitch-collab worker bridge v2", () => {
       .map((line) => JSON.parse(line).args as string[]);
     const toolsOf = (args: string[]) => args[args.indexOf("--tools") + 1];
     expect(calls.map(toolsOf)).toEqual([
-      "read,grep,find,ls",
-      "read,grep,find,ls",
+      "read,grep,find,ls,bash,powershell",
+      "read,grep,find,ls,bash,powershell",
     ]);
   });
 
-  it("keeps explicit --write for custom roles exclusive", async () => {
+  it("keeps explicit --write for saved custom roles exclusive", async () => {
     const { root, project, env } = makeWorkspace();
     const argsLog = path.join(root, "custom-write-args.log");
     env.MOCK_PI_ARGS_LOG = argsLog;
+    fs.writeFileSync(
+      path.join(root, "roles.json"),
+      JSON.stringify({
+        version: 1,
+        roles: [
+          {
+            name: "mywriter",
+            description: "Custom writer role.",
+            prompt: "You are a custom writer.",
+            access: "read-only",
+          },
+        ],
+      }),
+      "utf8",
+    );
     const sent = send(
       root,
       project,
@@ -3253,6 +3294,39 @@ describe("aiswitch-collab worker bridge v2", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line).args as string[]);
     expect(calls[0][calls[0].indexOf("--tools") + 1]).toContain("edit");
+  });
+
+  it("rejects unknown roles such as researcher --write without creating a job", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "unknown-role-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    const sent = send(
+      root,
+      project,
+      ["--role", "researcher", "--write", "--prompt", "TASK_OK nope"],
+      env,
+    );
+    expect(sent.result.status).not.toBe(0);
+    expect(sent.json.ok).toBe(false);
+    expect(sent.json.code).toBe("UNKNOWN_ROLE");
+    expect(sent.json.error).toContain("researcher");
+
+    const queued = enqueue(
+      root,
+      project,
+      ["--role", "researcher", "--write", "--prompt", "TASK_OK nope-queue"],
+      env,
+    );
+    expect(queued.result.status).not.toBe(0);
+    expect(queued.json.code).toBe("UNKNOWN_ROLE");
+    expect(readQueueEntries(root, project)).toHaveLength(0);
+    expect(
+      fs
+        .readdirSync(path.join(root, "jobs"))
+        .filter((f) => f.endsWith(".json")),
+    ).toHaveLength(0);
+    expect(fs.existsSync(argsLog)).toBe(false);
   });
 
   it("corrects a stale exclusive accessMode for built-in read-only roles in status and on dispatch", async () => {
@@ -3304,6 +3378,92 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(job.accessMode).toBe("read-only");
     expect(state.accessMode).toBe("read-only");
     expect(readState(root, project, "explore").accessMode).toBe("read-only");
+  });
+
+  it("lets explore save a controlled research report without enabling source editing tools", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "explore-report-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    const sent = send(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_REPORT research-topic"],
+      env,
+    );
+    expect(sent.json.ok).toBe(true);
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    expect(job.accessMode).toBe("read-only");
+    expect(job.tools).toBe("read,grep,find,ls,bash,powershell");
+    expect(job.tools).not.toContain("edit");
+    expect(job.tools).not.toContain("write");
+    expect(job.capabilities).toContain("write-report");
+    expect(job.capabilities).not.toContain("write-source");
+    expect(job.reportPath).toBe(`docs/research/${job.id}.md`);
+    const reportFile = path.join(project, "docs", "research", `${job.id}.md`);
+    expect(fs.existsSync(reportFile)).toBe(true);
+    const content = fs.readFileSync(reportFile, "utf8");
+    expect(content).toContain("TASK_REPORT_FINDINGS");
+    expect(content).not.toContain("AISWITCH_REPORT_BEGIN");
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line).args as string[]);
+    const toolsOf = (args: string[]) => args[args.indexOf("--tools") + 1];
+    expect(toolsOf(calls[0])).toBe("read,grep,find,ls,bash,powershell");
+    expect(calls[0].at(-1)).toContain("AISWITCH_REPORT_BEGIN");
+  });
+
+  it("separates exclusive concurrency from write-source capability for built-in roles", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLEEP_MS = "0";
+
+    const builder = send(
+      root,
+      project,
+      ["--role", "builder", "--prompt", "TASK_OK builder-cap"],
+      env,
+    );
+    expect(builder.json.ok).toBe(true);
+    const builderDone = await waitForTerminal(
+      root,
+      project,
+      builder.json.jobId,
+    );
+    expect(builderDone.job.accessMode).toBe("exclusive");
+    expect(builderDone.job.capabilities).not.toContain("write-source");
+    expect(builderDone.job.capabilities).toContain("build-test");
+    expect(builderDone.job.tools).not.toContain("edit");
+    expect(builderDone.job.tools).not.toContain("write");
+
+    const verifier = send(
+      root,
+      project,
+      ["--role", "verifier", "--prompt", "TASK_OK verifier-cap"],
+      env,
+    );
+    expect(verifier.json.ok).toBe(true);
+    const verifierDone = await waitForTerminal(
+      root,
+      project,
+      verifier.json.jobId,
+    );
+    expect(verifierDone.job.accessMode).toBe("exclusive");
+    expect(verifierDone.job.capabilities).not.toContain("write-source");
+    expect(verifierDone.job.tools).not.toContain("edit");
+    expect(verifierDone.job.tools).not.toContain("write");
+
+    const coder = send(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_OK coder-cap"],
+      env,
+    );
+    expect(coder.json.ok).toBe(true);
+    const coderDone = await waitForTerminal(root, project, coder.json.jobId);
+    expect(coderDone.job.capabilities).toContain("write-source");
+    expect(coderDone.job.tools).toContain("edit");
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

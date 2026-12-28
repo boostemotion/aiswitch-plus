@@ -27,9 +27,11 @@ const MAX_APPEND_CHARS = 10000;
 const MAX_APPEND_TURNS = 10;
 const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
+// 只读研究/审查角色允许只读 shell 搜索与查看（不允许 edit/write 项目文件）。
+const READ_ONLY_SHELL_TOOLS = "read,grep,find,ls,bash,powershell";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.8.0";
+const BRIDGE_VERSION = "1.9.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -59,17 +61,20 @@ const DEFAULT_ROLE_DEFINITIONS = [
   },
   {
     name: "explore",
-    description: "Inspect the codebase without modifying files.",
+    description:
+      "Research the codebase and public sources without modifying project files.",
     prompt:
-      "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report.",
+      "You are the explore worker. Inspect the requested files and symbols using read-only tools, search the codebase, and run read-only shell commands (for example git status/diff/log, rg, curl, gh) for public research. Never modify project files, never use edit/write or destructive shell commands, and finish with a concise evidence-based report. If a report file is needed, return the content in your reply instead of writing it.",
     access: "read-only",
+    tools: "read,grep,find,ls,bash,powershell",
   },
   {
     name: "reviewer",
     description: "Review code and changes for correctness and risks.",
     prompt:
-      "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands.",
+      "You are the reviewer worker. Review the requested code or changes using read-only tools and read-only shell commands (for example git diff/log, rg) to inspect diffs and context. Never modify project files, never use edit/write or destructive shell commands, and focus on concrete bugs, risks, and missing tests.",
     access: "read-only",
+    tools: "read,grep,find,ls,bash,powershell",
   },
 ];
 const defaultConfig = {
@@ -210,6 +215,62 @@ function validateRoleDefinition(entry) {
   };
 }
 
+const OLD_BUILTIN_PROMPTS = {
+  explore: {
+    description: "Inspect the codebase without modifying files.",
+    prompt:
+      "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report.",
+  },
+  reviewer: {
+    description: "Review code and changes for correctness and risks.",
+    prompt:
+      "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands.",
+  },
+};
+
+const BUILTIN_ROLE_CAPABILITIES = {
+  coder: ["read", "search", "shell", "write-source", "build-test", "network"],
+  builder: [
+    "read",
+    "search",
+    "shell",
+    "build-test",
+    "write-artifacts",
+    "network",
+  ],
+  verifier: ["read", "search", "shell", "build-test", "network"],
+  explore: ["read", "search", "shell", "network", "write-report"],
+  reviewer: ["read", "search", "shell"],
+};
+
+function capabilitiesForRole(role, accessMode, roleSource = "") {
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_ROLE_CAPABILITIES, role)) {
+    return [...BUILTIN_ROLE_CAPABILITIES[role]];
+  }
+  // 已保存的自定义角色：显式 exclusive 才拥有源码写能力；read-only 仅只读。
+  return accessMode === "exclusive"
+    ? ["read", "search", "shell", "write-source", "build-test", "network"]
+    : ["read", "search"];
+}
+
+function toolsForCapabilities(capabilities) {
+  const tools = [];
+  if (capabilities.includes("read") || capabilities.includes("search")) {
+    tools.push("read", "grep", "find", "ls");
+  }
+  if (capabilities.includes("shell")) tools.push("bash", "powershell");
+  if (capabilities.includes("write-source")) tools.push("edit", "write");
+  return tools.join(",");
+}
+
+function defaultReadOnlyToolsFor(role) {
+  return toolsForCapabilities(
+    capabilitiesForRole(role, "read-only").filter(
+      (cap) => cap !== "write-source",
+    ),
+  );
+}
+
 function defaultRoleLibrary() {
   return new Map(
     DEFAULT_ROLE_DEFINITIONS.map((definition) => [
@@ -249,8 +310,25 @@ function loadRoleLibrary() {
     }
     const library = new Map();
     for (const entry of rawRoles) {
-      const definition = validateRoleDefinition(entry);
-      if (definition) library.set(definition.name, definition);
+      let definition = validateRoleDefinition(entry);
+      if (!definition) continue;
+      const defaultDefinition = defaults.get(definition.name);
+      if (definition.name === "explore" || definition.name === "reviewer") {
+        // 内置只读角色始终只读；旧的默认描述/提示词自动升级为允许只读搜索与 shell。
+        definition = { ...definition, access: "read-only" };
+        if (
+          defaultDefinition &&
+          (definition.description ===
+            OLD_BUILTIN_PROMPTS[definition.name]?.description ||
+            definition.prompt === OLD_BUILTIN_PROMPTS[definition.name]?.prompt)
+        ) {
+          definition = {
+            ...defaultDefinition,
+            access: "read-only",
+          };
+        }
+      }
+      library.set(definition.name, definition);
     }
     return library;
   } catch {
@@ -277,20 +355,41 @@ function resolveRoleDefinition(role) {
       definition: { ...libraryRole },
     };
   }
-  const access = EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only";
+  // 内置角色即使被自定义角色库文件省略仍保持可用（按默认定义）；其余未知角色
+  // 不再静默回退：必须先在角色库保存定义，避免空 prompt 的越权 job。
+  const builtinRole = defaultRoleLibrary().get(role);
+  if (builtinRole) {
+    return {
+      source: "builtin",
+      definition: { ...builtinRole },
+    };
+  }
+  return { source: "", definition: null };
+}
+
+function unknownRoleError(role) {
   return {
-    source: "fallback",
-    definition: {
-      name: role,
-      description: "",
-      prompt: "",
-      access,
-    },
+    ok: false,
+    code: "UNKNOWN_ROLE",
+    error: `Unknown role '${role}'. Built-in roles are coder, builder, verifier, explore, reviewer; custom roles must be saved in the role library first (see the Collaboration page or roles command).`,
   };
 }
 
 function isBuiltinReadOnlyRole(role) {
   return defaultRoleLibrary().get(role)?.access === "read-only";
+}
+
+function toolsForJob(role, accessMode, configTools, roleSource = "") {
+  const capabilities = capabilitiesForRole(role, accessMode, roleSource);
+  // 自定义显式 exclusive 角色沿用配置工具集（保留写权限）；
+  // 内置角色按能力层决定工具，exclusive 不再自动等于可写源码。
+  if (
+    accessMode === "exclusive" &&
+    !Object.prototype.hasOwnProperty.call(BUILTIN_ROLE_CAPABILITIES, role)
+  ) {
+    return configTools;
+  }
+  return toolsForCapabilities(capabilities);
 }
 
 function accessModeFor(role, options = {}, defaultAccess = "") {
@@ -301,14 +400,9 @@ function accessModeFor(role, options = {}, defaultAccess = "") {
     };
   }
   if (options.readOnly) return { ok: true, mode: "read-only" };
-  // 内置只读角色（默认定义为 read-only，如 explore/reviewer）不得被 --write
-  // 升级为可写；用户若在角色库里把内置角色改成 exclusive，则 definition 的
-  // defaultAccess 不再是 read-only，走正常路径。自定义角色的显式 --write 不受影响。
-  if (
-    options.write &&
-    defaultAccess === "read-only" &&
-    isBuiltinReadOnlyRole(role)
-  ) {
+  // 内置只读角色（explore/reviewer）任何情况下都不得被 --write 升级为可写；
+  // 自定义角色的显式 --write 不受影响。
+  if (isBuiltinReadOnlyRole(role)) {
     return { ok: true, mode: "read-only" };
   }
   if (options.write) return { ok: true, mode: "exclusive" };
@@ -429,15 +523,15 @@ function normalizeState(project, role, current, config) {
   const source = current || {};
   const stateRole = roleOrDefault(source.role, role);
   const definition = resolveRoleDefinition(stateRole).definition;
+  const definitionAccess = definition ? definition.access : "";
   // 当前角色定义优先于旧 state 里可能错误的 accessMode：内置只读角色定义为
   // read-only 时强制纠偏；其余角色保留已保存的 accessMode（显式 --write 的
   // 自定义角色语义不变）。
-  const correctedAccessMode =
-    definition.access === "read-only" && isBuiltinReadOnlyRole(stateRole)
-      ? "read-only"
-      : source.accessMode ||
-        definition.access ||
-        (EXCLUSIVE_ROLES.has(stateRole) ? "exclusive" : "read-only");
+  const correctedAccessMode = isBuiltinReadOnlyRole(stateRole)
+    ? "read-only"
+    : source.accessMode ||
+      definitionAccess ||
+      (EXCLUSIVE_ROLES.has(stateRole) ? "exclusive" : "read-only");
   return {
     version: source.version || 1,
     project: source.project || project,
@@ -459,6 +553,8 @@ function normalizeState(project, role, current, config) {
     wakeAgent: source.wakeAgent || "",
     wakeError: source.wakeError || "",
     wakeFinishedAt: source.wakeFinishedAt ?? null,
+    mainAgent: source.mainAgent || "",
+    mainSessionId: source.mainSessionId || "",
     ...source,
     accessMode: correctedAccessMode,
   };
@@ -472,6 +568,37 @@ function sessionIdFor(project, role, config) {
   const state = normalizeState(project, role, null, config);
   writeState(project, role, state);
   return state;
+}
+
+const REPORT_BEGIN_MARKER = "<!-- AISWITCH_REPORT_BEGIN -->";
+const REPORT_END_MARKER = "<!-- AISWITCH_REPORT_END -->";
+
+function extractReportContent(text) {
+  const source = String(text || "");
+  const begin = source.lastIndexOf(REPORT_BEGIN_MARKER);
+  if (begin < 0) return "";
+  const afterBegin = begin + REPORT_BEGIN_MARKER.length;
+  const end = source.indexOf(REPORT_END_MARKER, afterBegin);
+  const content = (
+    end >= 0 ? source.slice(afterBegin, end) : source.slice(afterBegin)
+  ).trim();
+  return content;
+}
+
+function writeJobReport(job, stdout) {
+  if (roleOrDefault(job.role) !== "explore") return null;
+  const content = extractReportContent(stdout);
+  if (!content) return null;
+  const reportsDir = path.join(job.project, "docs", "research");
+  const safeJobId = String(job.id || "job").replace(/[^A-Za-z0-9._-]/g, "_");
+  const filePath = path.join(reportsDir, `${safeJobId}.md`);
+  const resolvedDir = path.resolve(reportsDir);
+  const resolvedFile = path.resolve(filePath);
+  const rel = path.relative(resolvedDir, resolvedFile);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  fs.mkdirSync(resolvedDir, { recursive: true });
+  writeTextFileAtomic(resolvedFile, content + "\n");
+  return path.relative(job.project, resolvedFile).replace(/\\/g, "/");
 }
 
 function printJson(value) {
@@ -1896,7 +2023,11 @@ function buildPiTask(
     : "";
   const combined = `${roleSection}${task}`;
   if (accessMode === "read-only") {
-    return `${combined}\n\n---\n[aiswitch-collab read-only worker] Inspect the task above using only read-only tools. Do not modify files or run shell commands. Finish with a concise evidence-based report. Do not dump full logs.`;
+    const reportNote =
+      roleName === "explore"
+        ? `\nFor an explore research task, put the final report body between ${REPORT_BEGIN_MARKER} and ${REPORT_END_MARKER} in your final reply; the bridge saves it to docs/research/<jobId>.md. Do not write project files directly with shell commands.`
+        : "";
+    return `${combined}\n\n---\n[aiswitch-collab read-only worker] Inspect/research the task above using only the provided read-only tools. Never modify project files (no edit/write tools). Read-only shell commands for inspection/search are allowed; destructive commands and writing source files are forbidden. Finish with a concise evidence-based report. Do not dump full logs.${reportNote}`;
   }
   return `${combined}\n\n---\n[aiswitch-collab exclusive worker] Complete the task above, run the necessary checks, and finish with a concise summary of what changed and what you verified. Do not dump full logs.`;
 }
@@ -2114,6 +2245,17 @@ async function finalizeJob(job, result, logStream) {
       ? ""
       : "Main agent session not detected at dispatch time.";
 
+  let reportPath = null;
+  if (success) {
+    try {
+      reportPath = writeJobReport(job, result.stdout);
+    } catch (error) {
+      writeLog(
+        logStream,
+        `\n[report] failed to save report: ${error?.message || error}\n`,
+      );
+    }
+  }
   const completedJob = {
     ...job,
     status,
@@ -2122,6 +2264,7 @@ async function finalizeJob(job, result, logStream) {
     error: errorText,
     summary,
     logPath: job.logPath,
+    reportPath,
     finishedAt,
     updatedAt: finishedAt,
     wakeStatus,
@@ -2140,6 +2283,7 @@ async function finalizeJob(job, result, logStream) {
     lastError: errorText,
     lastSummary: summary,
     lastLogPath: job.logPath,
+    lastReportPath: reportPath || "",
     wakeStatus,
     wakeAgent,
     wakeError,
@@ -2555,9 +2699,21 @@ async function launchDispatchedJob(project, params) {
       error: "Pi CLI not found. Install Pi or set AISWITCH_PI_CLI.",
     };
   }
-  const roleDefinition =
-    params.roleDefinition || resolveRoleDefinition(role).definition;
-  const roleSource = params.roleSource || resolveRoleDefinition(role).source;
+  const resolvedRole = resolveRoleDefinition(role);
+  let roleDefinition = params.roleDefinition;
+  // 旧队列条目可能带空 prompt 的 roleDefinition；若角色在当前角色库/内置定义
+  // 中有效则用当前定义补齐，未知角色仍拒绝。
+  if (!roleDefinition || !String(roleDefinition.prompt || "").trim()) {
+    roleDefinition = resolvedRole.definition;
+  }
+  if (!roleDefinition || !String(roleDefinition.prompt || "").trim()) {
+    return {
+      ok: false,
+      code: "UNKNOWN_ROLE",
+      error: `Unknown role '${role}'. Save a role definition before dispatching.`,
+    };
+  }
+  const roleSource = params.roleSource || resolvedRole.source;
   const jobId = makeJobId();
   const lock = acquireLock(project, role, jobId);
   if (!lock.ok) {
@@ -2635,7 +2791,8 @@ async function launchDispatchedJob(project, params) {
       provider,
       model,
       thinking,
-      tools: accessMode === "read-only" ? READ_ONLY_TOOLS : config.tools,
+      capabilities: capabilitiesForRole(role, accessMode, roleSource),
+      tools: toolsForJob(role, accessMode, config.tools, roleSource),
       piCli,
       piAgentDir,
       createdAt: now,
@@ -2672,6 +2829,8 @@ async function launchDispatchedJob(project, params) {
         lastError: "",
         lastSummary: "",
         lastLogPath: logPath,
+        mainAgent,
+        mainSessionId: main?.sessionId || params.mainSessionId || "",
         wakeStatus,
         wakeAgent: mainAgent,
         wakeError,
@@ -2773,6 +2932,10 @@ async function send(project, options) {
   const role = roleOrDefault(options.role);
   const roleResolution = resolveRoleDefinition(role);
   const roleDefinition = roleResolution.definition;
+  if (!roleDefinition) {
+    const unknown = unknownRoleError(role);
+    return sendError(project, role, unknown.error, unknown.code);
+  }
   const access = accessModeFor(role, options, roleDefinition.access);
   if (!access.ok) {
     return sendError(project, role, access.error, "INVALID_ACCESS_MODE");
@@ -2954,6 +3117,10 @@ async function enqueueTask(project, options) {
   const role = roleOrDefault(options.role);
   const roleResolution = resolveRoleDefinition(role);
   const roleDefinition = roleResolution.definition;
+  if (!roleDefinition) {
+    const unknown = unknownRoleError(role);
+    return sendError(project, role, unknown.error, unknown.code);
+  }
   const access = accessModeFor(role, options, roleDefinition.access);
   if (!access.ok) {
     return sendError(project, role, access.error, "INVALID_ACCESS_MODE");
@@ -3559,16 +3726,16 @@ function usage() {
   console.log("  result [--job <id>] [--project <dir>] [--role <role>]");
   console.log("  reset --project <dir> [--role <role>]");
   console.log(
-    "  project --project <dir> [enable|disable|status] [--mode single|multi|queue]",
+    "  project --project <dir> [enable|disable|status] [--mode single|queue]",
   );
   console.log("  config [--model <provider/model>] [--thinking <level>]");
   console.log("  roles  List available role definitions");
   console.log("  --version / version  Print the bridge version as JSON");
   console.log(
-    "  --role defaults to coder (safe slugs: coder, builder, verifier, ...).",
+    "  --role defaults to coder; built-ins: coder, builder, verifier, explore, reviewer. Unknown custom roles return UNKNOWN_ROLE until saved in the role library.",
   );
   console.log(
-    "  coder/builder/verifier are exclusive; other roles are read-only by default.",
+    "  coder/builder/verifier are exclusive; explore/reviewer are read-only with read-only shell search (no edit/write); other saved roles default to read-only unless saved exclusive or --write.",
   );
   console.log(
     "  --wait is for debugging/tests only; the skill must not use it.",
