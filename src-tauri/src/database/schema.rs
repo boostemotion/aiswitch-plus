@@ -818,6 +818,13 @@ impl Database {
                         }
                         Self::set_user_version(conn, 32)?;
                     }
+                    32 => {
+                        log::info!(
+                            "迁移数据库从 v32 到 v33（幂等补齐旧 fork v32 缺失的 Step Code 等列）"
+                        );
+                        Self::migrate_v32_to_v33(conn)?;
+                        Self::set_user_version(conn, 33)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -854,6 +861,16 @@ impl Database {
                     "BOOLEAN NOT NULL DEFAULT 0",
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    /// v32 -> v33 迁移：旧 fork 曾以 user_version=32 发布但没有 `enabled_stepcode`
+    /// （上游 4.0.64 的 v32 有该列）。这里幂等补列，让两类 v32 库都能安全升到 v33。
+    fn migrate_v32_to_v33(conn: &Connection) -> Result<(), AppError> {
+        Self::migrate_v31_to_v32(conn)?;
+        if Self::table_exists(conn, "proxy_request_logs")? {
+            Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         }
         Ok(())
     }
@@ -5089,6 +5106,105 @@ mod tests {
         let fresh = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&fresh)?;
         Database::apply_schema_migrations_on_conn(&fresh)?;
+        for table in ["mcp_servers", "skills"] {
+            assert!(Database::has_column(&fresh, table, "enabled_stepcode")?);
+        }
+        Ok(())
+    }
+
+    /// 旧 fork 曾把 user_version 标成 32 却没有 `enabled_stepcode`；v32->v33 必须补齐两表列、
+    /// 保留旧数据、已有行默认 0，且重复迁移幂等。
+    #[test]
+    fn v32_fork_database_without_stepcode_columns_upgrades_to_v33() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} DROP COLUMN enabled_stepcode;"
+            ))?;
+        }
+        conn.execute_batch(
+            "INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1);
+             INSERT INTO skills (id, name, directory, enabled_qoder) VALUES ('s', 's', 's', 1);",
+        )?;
+        Database::set_user_version(&conn, 32)?;
+        for table in ["mcp_servers", "skills"] {
+            assert!(!Database::has_column(&conn, table, "enabled_stepcode")?);
+        }
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 33);
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            assert!(Database::has_column(&conn, table, "enabled_stepcode")?);
+            let flags: (i64, i64, String) = conn.query_row(
+                &format!(
+                    "SELECT enabled_qoder, enabled_stepcode, id FROM {table} WHERE id = '{id}'"
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(flags, (1, 0, id.to_string()), "{table}");
+        }
+        // 模拟 DAO 查询两表的 Step Code 列可正常执行。
+        let mcp_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM mcp_servers WHERE enabled_stepcode = 0",
+            [],
+            |row| row.get(0),
+        )?;
+        let skill_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM skills WHERE enabled_stepcode = 0",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!((mcp_count, skill_count), (1, 1));
+
+        // 已处于 v33 的库重复启动不重复加列。
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 33);
+        for table in ["mcp_servers", "skills"] {
+            assert!(Database::has_column(&conn, table, "enabled_stepcode")?);
+        }
+        Ok(())
+    }
+
+    /// 上游 4.0.64 的 v32 库已经带有 `enabled_stepcode` 及其值，升级到 v33 不得丢列或改值。
+    #[test]
+    fn upstream_v32_database_with_stepcode_columns_upgrades_to_v33_preserving_values(
+    ) -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO mcp_servers (id, name, server_config, enabled_qoder, enabled_stepcode)
+             VALUES ('m', 'm', '{\"command\":\"echo\"}', 1, 1);
+             INSERT INTO skills (id, name, directory, enabled_qoder, enabled_stepcode)
+             VALUES ('s', 's', 's', 1, 1);",
+        )?;
+        Database::set_user_version(&conn, 32)?;
+        assert!(Database::has_column(
+            &conn,
+            "mcp_servers",
+            "enabled_stepcode"
+        )?);
+        assert!(Database::has_column(&conn, "skills", "enabled_stepcode")?);
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            let flags: (i64, i64, i64) = conn.query_row(
+                &format!(
+                    "SELECT enabled_qoder, enabled_stepcode, (SELECT COUNT(*) FROM {table} WHERE id = '{id}') FROM {table} WHERE id = '{id}'"
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            assert_eq!(flags, (1, 1, 1), "{table}");
+        }
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        assert_eq!(Database::get_user_version(&fresh)?, SCHEMA_VERSION);
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&fresh, table, "enabled_stepcode")?);
         }
