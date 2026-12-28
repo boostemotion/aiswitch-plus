@@ -26,6 +26,7 @@
         "minWidth": 900,
         "minHeight": 600,
         "visible": false,
+        "backgroundColor": "#ffffff",
         "resizable": true,
         "fullscreen": false,
         "center": true

@@ -422,6 +422,7 @@ html[data-density="comfortable"] {
 
 html {
   @apply font-sans antialiased;
+  background-color: hsl(var(--background));
   line-height: 1.5;
   color-scheme: light;
   overscroll-behavior: none;

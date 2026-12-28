@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 type Theme = "light" | "dark" | "system";
 
@@ -25,10 +26,38 @@ const ThemeProviderContext = createContext<ThemeContextValue | undefined>(
 );
 
 /**
+ * 原生窗口背景色与 --bg-app 对齐（light #ffffff / dark #1c1c1e），
+ * 避免拖拽拉伸窗口边缘时露出 WebView 之外的系统默认白边。
+ * 非 Tauri 环境静默跳过；同一颜色不重复调用。
+ */
+const WINDOW_BACKGROUND_LIGHT = "#ffffff";
+const WINDOW_BACKGROUND_DARK = "#1c1c1e";
+let lastAppliedWindowBackground: string | null = null;
+
+function syncWindowBackgroundColor(isDark: boolean) {
+  const color = isDark ? WINDOW_BACKGROUND_DARK : WINDOW_BACKGROUND_LIGHT;
+  if (lastAppliedWindowBackground === color) {
+    return;
+  }
+  lastAppliedWindowBackground = color;
+  try {
+    getCurrentWindow()
+      .setBackgroundColor(color)
+      .catch(() => {
+        // 非 Tauri 环境或窗口 API 不可用时静默。
+      });
+  } catch {
+    // 非 Tauri 环境（测试/浏览器）静默。
+  }
+}
+
+/**
  * 切换 html 上的 light / dark。切换期间暂停所有过渡（`.theme-switching`），
  * 否则各处的 transition-colors 会让颜色一块块慢慢变过去。
  */
 function applyColorScheme(isDark: boolean) {
+  // 早退防重复切类，但原生窗口背景必须在首次应用时也同步一次。
+  syncWindowBackgroundColor(isDark);
   const root = window.document.documentElement;
   if (
     root.classList.contains("dark") === isDark &&
