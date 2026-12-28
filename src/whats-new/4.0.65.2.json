@@ -1,0 +1,33 @@
+{
+  "version": "4.0.65.2",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复修改模型配置时误报队列重试配置错误",
+      "zh-TW": "修復修改模型設定時誤報佇列重試設定錯誤",
+      "en": "Fixed config updates falsely reporting a queue retry setting error",
+      "ja": "モデル設定変更時にキュー再試行設定エラーが誤表示される問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "explore/reviewer 可只读 shell 调研，报告保存到受控目录",
+      "zh-TW": "explore/reviewer 可唯讀 shell 調研，報告存入受控目錄",
+      "en": "explore/reviewer gain read-only shell research; reports save to a controlled folder",
+      "ja": "explore/reviewer が読み取り専用シェルで調査でき、レポートは管理されたフォルダに保存"
+    },
+    {
+      "type": "improve",
+      "zh": "固定会话行可一键启动或复制主代理会话恢复命令",
+      "zh-TW": "固定會話列可一鍵啟動或複製主代理會話恢復命令",
+      "en": "Fixed-session rows can launch or copy the main agent resume command",
+      "ja": "固定セッション行からメインエージェントの復元コマンドを起動・コピー可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "未知角色派发直接报错，队列与固定会话默认展开已统一",
+      "zh-TW": "未知角色派發直接報錯，佇列與固定會話預設展開已統一",
+      "en": "Unknown roles are rejected; queue and fixed-session default expansion now match",
+      "ja": "未知のロールは拒否され、キューと固定セッションの既定展開を統一"
+    }
+  ]
+}
