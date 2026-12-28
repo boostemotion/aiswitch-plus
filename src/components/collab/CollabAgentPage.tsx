@@ -1342,7 +1342,7 @@ export function CollabAgentPage({
                                   <div className="text-xs text-fg-3">
                                     {t("collab.queueCancelRunningNote", {
                                       defaultValue:
-                                        "取消只标记请求，不中断正在运行的任务。",
+                                        "取消运行中的任务会先标记请求，再终止对应 worker 进程树。",
                                     })}
                                   </div>
                                 )}
@@ -1626,29 +1626,31 @@ export function CollabAgentPage({
                                               })}
                                             </span>
                                           )}
-                                          {wakeStatusLabel(
-                                            worker.wakeStatus,
-                                          ) && (
-                                            <span
-                                              title={
-                                                worker.wakeError || undefined
-                                              }
-                                              className={
-                                                worker.wakeStatus === "failed"
-                                                  ? " text-destructive"
-                                                  : undefined
-                                              }
-                                            >
-                                              {" "}
-                                              ·{" "}
-                                              {t("collab.wakeLabel", {
-                                                defaultValue: "唤醒",
-                                              })}{" "}
-                                              {wakeStatusLabel(
-                                                worker.wakeStatus,
-                                              )}
-                                            </span>
-                                          )}
+                                          {(worker.lastStatus === "running" ||
+                                            worker.lastStatus === "queued") &&
+                                            wakeStatusLabel(
+                                              worker.wakeStatus,
+                                            ) && (
+                                              <span
+                                                title={
+                                                  worker.wakeError || undefined
+                                                }
+                                                className={
+                                                  worker.wakeStatus === "failed"
+                                                    ? " text-destructive"
+                                                    : undefined
+                                                }
+                                              >
+                                                {" "}
+                                                ·{" "}
+                                                {t("collab.wakeLabel", {
+                                                  defaultValue: "唤醒",
+                                                })}{" "}
+                                                {wakeStatusLabel(
+                                                  worker.wakeStatus,
+                                                )}
+                                              </span>
+                                            )}
                                         </div>
                                         {worker.lastSummary && (
                                           <div

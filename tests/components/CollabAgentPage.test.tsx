@@ -33,8 +33,8 @@ const selectCategory = async (label: string) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.5.0",
-  installedBridgeVersion: "1.5.0",
+  bridgeVersion: "1.7.0",
+  installedBridgeVersion: "1.7.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -85,8 +85,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.5.0",
-      installedSkillVersion: "1.5.0",
+      skillVersion: "1.7.0",
+      installedSkillVersion: "1.7.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -94,8 +94,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.5.0",
-      installedSkillVersion: "1.5.0",
+      skillVersion: "1.7.0",
+      installedSkillVersion: "1.7.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -103,8 +103,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.5.0",
-      installedSkillVersion: "1.5.0",
+      skillVersion: "1.7.0",
+      installedSkillVersion: "1.7.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -376,13 +376,75 @@ describe("CollabAgentPage", () => {
     expect(
       screen.getByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
-    expect(screen.getByText(/唤醒 已唤醒/)).toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.5.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.5.0")).toHaveLength(3);
+    // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
+    expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 1.7.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.7.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
     expect(api.invoke).not.toHaveBeenCalledWith("install_collab_all");
+  });
+
+  it("does not keep a historical wake failure on a finished worker", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          lastStatus: "done",
+          wakeStatus: "failed",
+          wakeError: "Wake command timed out after 120000ms",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("已完成")).toBeInTheDocument();
+    expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/唤醒 唤醒失败/)).not.toBeInTheDocument();
+  });
+
+  it("still shows a real task failure and hides its wake delivery failure", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          lastStatus: "failed",
+          lastError: "TASK_FAILURE_BOOM",
+          lastSummary: "Task failed.",
+          wakeStatus: "failed",
+          wakeError: "Wake command exited with code 3",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findAllByText("失败")).not.toHaveLength(0);
+    expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
+    expect(screen.getByText("Task failed.")).toBeInTheDocument();
+  });
+
+  it("shows wake status while a worker is still active and tolerates old state without wake fields", async () => {
+    const legacyWorker = { ...baseStatus.workers[0] };
+    delete (legacyWorker as any).wakeStatus;
+    delete (legacyWorker as any).wakeError;
+    delete (legacyWorker as any).wakeFinishedAt;
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          lastStatus: "running",
+          wakeStatus: "pending",
+        },
+        {
+          ...legacyWorker,
+          role: "builder",
+          sessionId: "session-legacy",
+          lastStatus: "done",
+        },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText(/唤醒 等待唤醒/)).toBeInTheDocument();
+    expect(screen.getByText("session-legacy")).toBeInTheDocument();
   });
 
   it("shows only the overview category by default and preserves state across tabs", async () => {
@@ -518,8 +580,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.5.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.5.0")).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 unknown -> 1.7.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.7.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -1113,7 +1175,9 @@ describe("CollabAgentPage", () => {
     );
     expect(await screen.findByText("已请求取消")).toBeInTheDocument();
     expect(
-      screen.getAllByText("取消只标记请求，不中断正在运行的任务。").length,
+      screen.getAllByText(
+        "取消运行中的任务会先标记请求，再终止对应 worker 进程树。",
+      ).length,
     ).toBeGreaterThan(0);
   });
 

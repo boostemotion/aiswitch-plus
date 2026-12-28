@@ -14,6 +14,8 @@ const BRIDGE = path.resolve(
 const MOCK_PI = `
 import fs from 'node:fs';
 const args = process.argv.slice(2);
+const pidFile = process.env.MOCK_PI_PID_FILE;
+if (pidFile) fs.appendFileSync(pidFile, JSON.stringify({ pid: process.pid, args }) + '\\n');
 const argsLog = process.env.MOCK_PI_ARGS_LOG;
 if (argsLog) fs.appendFileSync(argsLog, JSON.stringify({ args }) + '\\n');
 const task = args[args.length - 1] || '';
@@ -29,7 +31,17 @@ if (task.includes('TASK_FAIL_TWICE')) {
     process.exit(7);
   }
 }
-if (task.includes('TASK_FAIL') && !task.includes('TASK_FAIL_TWICE')) {
+if (task.includes('TASK_FAIL_ONCE')) {
+  const onceFile = process.env.MOCK_PI_FAIL_ONCE_FILE;
+  let failures = 0;
+  try { failures = Number(fs.readFileSync(onceFile, 'utf8')) || 0; } catch {}
+  if (failures < 1) {
+    try { fs.writeFileSync(onceFile, String(failures + 1)); } catch {}
+    console.error('MOCK_PI_FAILURE: once');
+    process.exit(7);
+  }
+}
+if (task.includes('TASK_FAIL') && !task.includes('TASK_FAIL_TWICE') && !task.includes('TASK_FAIL_ONCE')) {
   console.error('MOCK_PI_FAILURE: boom');
   process.exit(7);
 }
@@ -94,6 +106,8 @@ function makeWorkspace() {
     "MOCK_WAKE_SLEEP_MS",
     "MOCK_WAKE_LOG",
     "MOCK_PI_ARGS_LOG",
+    "MOCK_PI_PID_FILE",
+    "MOCK_PI_FAIL_ONCE_FILE",
     "PI_CODING_AGENT_DIR",
     "PI_CODING_AGENT_SESSION_DIR",
     "PI_SESSION_FILE",
@@ -114,6 +128,34 @@ function projectKey(project: string) {
     .update(path.resolve(project).toLowerCase())
     .digest("hex")
     .slice(0, 24);
+}
+
+function writeBridgeConfig(root: string, extra: Record<string, unknown> = {}) {
+  const envFile = path.join(root, "config.json");
+  fs.writeFileSync(
+    envFile,
+    JSON.stringify(
+      {
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        ...extra,
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
+}
+
+function processAlive(pid: number) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: any) {
+    return Boolean(error && error.code === "EPERM");
+  }
 }
 
 function stateFile(root: string, project: string, role = "coder") {
@@ -692,6 +734,87 @@ describe("aiswitch-collab worker bridge v2", () => {
       expect(state.lastStatus).toBe("done");
       expect(state.wakeStatus).toBe("failed");
     }
+  });
+
+  it("resets old wake fields when a new task starts and clears them after a successful wake", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const failEnv = {
+      CODEX_SESSION_ID: "codex-wake-state",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_MODE: "fail",
+    };
+    const first = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK wake-fail-first"],
+      env,
+      failEnv,
+    );
+    expect(first.result.status).toBe(0);
+    const firstDone = await waitForTerminal(root, project, first.json.jobId);
+    expect(firstDone.job.status).toBe("done");
+    expect(firstDone.job.wakeStatus).toBe("failed");
+    expect(firstDone.job.wakeError).toContain("MOCK_WAKE_FAILURE");
+    expect(firstDone.state.wakeStatus).toBe("failed");
+    expect(firstDone.state.wakeError).toContain("MOCK_WAKE_FAILURE");
+
+    env.MOCK_PI_SLEEP_MS = "700";
+    const second = send(
+      root,
+      project,
+      ["--prompt", "TASK_OK wake-success-second"],
+      env,
+      {
+        CODEX_SESSION_ID: "codex-wake-state",
+        CODEX_CLI_PATH: mockWake,
+      },
+    );
+    expect(second.result.status).toBe(0);
+    const queuedState = readState(root, project, "coder");
+    expect(queuedState.lastJobId).toBe(second.json.jobId);
+    expect(queuedState.wakeStatus).toBe("pending");
+    expect(queuedState.wakeError).toBe("");
+    expect(queuedState.wakeFinishedAt).toBeNull();
+
+    const secondDone = await waitForTerminal(root, project, second.json.jobId);
+    expect(secondDone.job.status).toBe("done");
+    expect(secondDone.job.wakeStatus).toBe("success");
+    expect(secondDone.job.wakeError).toBe("");
+    expect(secondDone.job.wakeFinishedAt).toBeTruthy();
+    expect(secondDone.state.wakeStatus).toBe("success");
+    expect(secondDone.state.wakeError).toBe("");
+    expect(secondDone.state.wakeFinishedAt).toBeTruthy();
+
+    // 旧 job 仍保留投递审计信息（唤醒失败不改写任务结果）。
+    const oldJob = readJob(root, first.json.jobId);
+    expect(oldJob.status).toBe("done");
+    expect(oldJob.wakeStatus).toBe("failed");
+    expect(oldJob.wakeError).toContain("MOCK_WAKE_FAILURE");
+  });
+
+  it("keeps legacy state without wake fields readable in status output", () => {
+    const { root, project, env } = makeWorkspace();
+    const file = stateFile(root, project, "coder");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        project,
+        role: "coder",
+        sessionId: "legacy-session",
+        lastStatus: "done",
+        lastJobId: "legacy-job",
+      }),
+      "utf8",
+    );
+    const status = runBridge(root, ["status", "--project", project], env);
+    expect(status.result.status).toBe(0);
+    expect(status.json.sessionId).toBe("legacy-session");
+    expect(status.json.lastStatus).toBe("done");
+    expect(status.json.wakeStatus).toBe("");
+    expect(status.json.wakeError).toBe("");
+    expect(status.json.wakeFinishedAt).toBeNull();
   });
 
   it.runIf(process.platform === "win32")(
@@ -1292,12 +1415,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.5.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.7.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.5.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.7.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1311,7 +1434,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.5.0");
+    expect(status.json.bridgeVersion).toBe("1.7.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -1477,6 +1600,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(cancelled.result.status).toBe(0);
     expect(cancelled.json.cancelled).toBe(true);
     expect(cancelled.json.entry.status).toBe("cancelled");
+    expect(cancelled.json.entry.cancelRequested).toBe(true);
 
     const entries = await waitForQueue(
       root,
@@ -1510,10 +1634,13 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(calls[0].at(-1)).not.toContain("cancel-second");
   });
 
-  it("marks cancelRequested on a running queued task without killing it", async () => {
+  it("cancels a running queued task by terminating its worker process tree with a verified pid", async () => {
     const { root, project, mockWake, env } = makeWorkspace();
     const wakeLog = path.join(root, "queue-cancel-running.log");
-    env.MOCK_PI_SLEEP_MS = "1200";
+    const pidLog = path.join(root, "queue-cancel-running-pids.log");
+    env.MOCK_PI_SLEEP_MS = "8000";
+    env.MOCK_PI_PID_FILE = pidLog;
+    writeBridgeConfig(root);
     const wakeEnv = {
       CODEX_SESSION_ID: "codex-queue-cancel-running",
       CODEX_CLI_PATH: mockWake,
@@ -1529,6 +1656,26 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(first.json.status).toBe("running");
 
+    const entriesBefore = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "running" && Boolean(items[0]?.jobId),
+    );
+    const jobId = entriesBefore[0].jobId as string;
+    const deadlineStart = Date.now();
+    while (Date.now() - deadlineStart < 5000) {
+      if (fs.existsSync(pidLog)) break;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    const runnerJobBefore = readJob(root, jobId);
+    expect(Number.isInteger(runnerJobBefore.runnerPid)).toBe(true);
+    const runnerPid = runnerJobBefore.runnerPid as number;
+    const mockPid = JSON.parse(
+      fs.readFileSync(pidLog, "utf8").trim().split("\n")[0],
+    ).pid as number;
+    expect(processAlive(runnerPid)).toBe(true);
+    expect(processAlive(mockPid)).toBe(true);
+
     const cancelled = runBridge(
       root,
       ["queue", "cancel", "--project", project, "--id", first.json.id],
@@ -1537,16 +1684,275 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(cancelled.result.status).toBe(0);
     expect(cancelled.json.cancelRequested).toBe(true);
-    expect(cancelled.json.entry.status).toBe("running");
+    expect(cancelled.json.killed).toBe(true);
+    expect(cancelled.json.pid).toBe(runnerPid);
+    expect(cancelled.json.entry.status).toBe("cancelled");
     expect(cancelled.json.entry.cancelRequested).toBe(true);
+    expect(cancelled.json.entry.cancelledAt).toBeTruthy();
 
+    const jobAfter = readJob(root, jobId);
+    expect(jobAfter.status).toBe("failed");
+    expect(jobAfter.cancelRequested).toBe(true);
+    expect(jobAfter.error).toContain("cancelled");
+    expect(processAlive(runnerPid)).toBe(false);
+    expect(processAlive(mockPid)).toBe(false);
+    expect(
+      fs.existsSync(path.join(root, "locks", `${projectKey(project)}.lock`)),
+    ).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(root, "locks", `${projectKey(project)}.workspace.lock`),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not kill a mismatched pid and keeps cancelRequested without retry", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLEEP_MS = "2500";
+    const first = enqueue(
+      root,
+      project,
+      ["--prompt", "TASK_OK mismatch"],
+      env,
+      {},
+    );
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "running" && Boolean(items[0]?.jobId),
+    );
+    const jobId = entries[0].jobId as string;
+    const runningDeadline = Date.now() + 5000;
+    while (Date.now() < runningDeadline) {
+      const current = readJob(root, jobId);
+      if (current.status === "running" && current.runnerPid) break;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    const job = readJob(root, jobId);
+    // 指向一个存活但不属于该 job 的 PID（当前测试进程）。
+    fs.writeFileSync(
+      path.join(root, "jobs", `${jobId}.json`),
+      JSON.stringify({ ...job, runnerPid: process.pid }),
+      "utf8",
+    );
+    const cancelled = runBridge(
+      root,
+      ["queue", "cancel", "--project", project, "--id", first.json.id],
+      env,
+      {},
+    );
+    expect(cancelled.result.status).toBe(0);
+    expect(cancelled.json.killed).toBe(false);
+    expect(cancelled.json.cancelRequested).toBe(true);
+    expect(processAlive(process.pid)).toBe(true);
+    const after = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "cancelled",
+    );
+    expect(after[0].status).toBe("cancelled");
+    expect(after[0].cancelRequested).toBe(true);
+  });
+
+  it("cancels a running legacy job without runnerPid via its matching lock pid", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLEEP_MS = "8000";
+    writeBridgeConfig(root);
+    const first = enqueue(
+      root,
+      project,
+      ["--prompt", "TASK_OK cancel-legacy"],
+      env,
+      {},
+    );
+    expect(first.json.status).toBe("running");
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "running" && Boolean(items[0]?.jobId),
+    );
+    const jobId = entries[0].jobId as string;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (readJob(root, jobId).status === "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    const legacyJob = readJob(root, jobId);
+    const runnerPid = legacyJob.runnerPid as number;
+    delete legacyJob.runnerPid;
+    fs.writeFileSync(
+      path.join(root, "jobs", `${jobId}.json`),
+      JSON.stringify(legacyJob),
+      "utf8",
+    );
+    const cancelled = runBridge(
+      root,
+      ["queue", "cancel", "--project", project, "--id", first.json.id],
+      env,
+      {},
+    );
+    expect(cancelled.result.status).toBe(0);
+    expect(cancelled.json.killed).toBe(true);
+    expect(cancelled.json.pid).toBe(runnerPid);
+    expect(processAlive(runnerPid)).toBe(false);
+    expect(cancelled.json.entry.status).toBe("cancelled");
+  });
+
+  it("abnormal exit is not auto-retried by default and ends as failed", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "default-no-retry-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLEEP_MS = "0";
+    writeBridgeConfig(root);
+
+    const enqueued = enqueue(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL default-no-retry"],
+      env,
+      {},
+    );
+    expect(enqueued.json.ok).toBe(true);
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "failed",
+    );
+    expect(entries[0].attempts).toBe(1);
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("queueAutoRetry defaults to false for old config and accepts explicit config command", async () => {
+    const { root, project, env } = makeWorkspace();
+    const status = runBridge(root, ["status", "--project", project], env);
+    expect(status.json.queueAutoRetry).toBe(false);
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.json.queueAutoRetry).toBe(false);
+
+    const set = runBridge(root, ["config", "--queue-auto-retry", "true"], env);
+    expect(set.result.status).toBe(0);
+    expect(set.json.queueAutoRetry).toBe(true);
+    const after = runBridge(root, ["queue", "list", "--project", project], env);
+    expect(after.json.queueAutoRetry).toBe(true);
+
+    const bad = runBridge(root, ["config", "--queue-auto-retry", "yes"], env);
+    expect(bad.result.status).not.toBe(0);
+    expect(bad.json.code).toBe("INVALID_QUEUE_CONFIG");
+  });
+
+  it("manual queue retry succeeds on a failed task when queueAutoRetry is disabled", async () => {
+    const { root, project, env } = makeWorkspace();
+    const onceFile = path.join(root, "fail-once.txt");
+    env.MOCK_PI_FAIL_ONCE_FILE = onceFile;
+    env.MOCK_PI_SLEEP_MS = "0";
+    writeBridgeConfig(root, { queueAutoRetry: false });
+
+    const queued = enqueue(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_ONCE manual-default"],
+      env,
+      {},
+    );
+    expect(queued.json.ok).toBe(true);
+    const failed = await waitForQueue(
+      root,
+      project,
+      (items) => items[0]?.status === "failed",
+    );
+    expect(failed[0].attempts).toBe(1);
+
+    const retried = runBridge(
+      root,
+      ["queue", "retry", "--project", project, "--id", queued.json.id],
+      env,
+    );
+    expect(retried.result.status).toBe(0);
+    expect(retried.json.entry.cancelRequested).toBe(false);
+    expect(["pending", "running", "done"]).toContain(retried.json.entry.status);
     const entries = await waitForQueue(
       root,
       project,
       (items) => items[0]?.status === "done",
     );
     expect(entries[0].status).toBe("done");
-    expect(entries[0].cancelRequested).toBe(true);
+    expect(entries[0].attempts).toBe(1);
+  });
+
+  it("converts pending or failed cancelRequested entries to cancelled during reconciliation without dispatching", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLEEP_MS = "0";
+    const projectsDirPath = path.join(root, "projects");
+    fs.mkdirSync(projectsDirPath, { recursive: true });
+    const queueFile = path.join(
+      projectsDirPath,
+      `${projectKey(project)}.queue.json`,
+    );
+    const now = new Date().toISOString();
+    const baseEntry = {
+      project,
+      role: "coder",
+      brief: "TASK_OK should-never-run",
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 1,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "exclusive",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: true,
+      summary: "",
+      error: "",
+      logPath: "",
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+    };
+    fs.writeFileSync(
+      queueFile,
+      JSON.stringify([
+        { ...baseEntry, id: "q-pending-cancel" },
+        {
+          ...baseEntry,
+          id: "q-failed-cancel",
+          status: "failed",
+          error: "boom",
+        },
+        {
+          ...baseEntry,
+          id: "q-running-stale-cancel",
+          status: "running",
+          jobId: "stale-cancel-job",
+        },
+      ]),
+      "utf8",
+    );
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.result.status).toBe(0);
+    const entries = listed.json.entries as any[];
+    expect(entries.every((entry) => entry.status === "cancelled")).toBe(true);
+    expect(entries.every((entry) => entry.cancelRequested === true)).toBe(true);
+    expect(entries.some((entry) => entry.status === "pending")).toBe(false);
   });
 
   it("dispatches higher priority queued tasks first and waits for dependencies", async () => {
@@ -1656,8 +2062,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(readWakeLog(wakeLog)).toHaveLength(1);
   });
 
-  it("retries an abnormally failed queued job once and marks dependents blocked in the batch wake", async () => {
+  it("retries an abnormally failed queued job once when queueAutoRetry is enabled and marks dependents blocked in the batch wake", async () => {
     const { root, project, mockWake, env } = makeWorkspace();
+    writeBridgeConfig(root, { queueAutoRetry: true });
     const wakeLog = path.join(root, "queue-retry-wake.log");
     const argsLog = path.join(root, "queue-retry-args.log");
     env.MOCK_PI_SLEEP_MS = "600";
@@ -1732,7 +2139,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(prompt).toContain("blocked");
   });
 
-  it("reconciles timed-out running jobs, retries once, and validates queue config", async () => {
+  it("reconciles timed-out running jobs, retries once when queueAutoRetry is enabled, and validates queue config", async () => {
     const { root, project, env } = makeWorkspace();
     const argsLog = path.join(root, "queue-timeout-args.log");
     env.MOCK_PI_ARGS_LOG = argsLog;
@@ -1750,12 +2157,17 @@ describe("aiswitch-collab worker bridge v2", () => {
         }),
         "utf8",
       );
-    writeConfig({ queueMaxReadOnlyParallel: 2, queueRunningTimeoutMs: 1000 });
+    writeConfig({
+      queueMaxReadOnlyParallel: 2,
+      queueRunningTimeoutMs: 1000,
+      queueAutoRetry: true,
+    });
 
     const statusBefore = runBridge(root, ["status", "--project", project], env);
     expect(statusBefore.result.status).toBe(0);
     expect(statusBefore.json.queueMaxReadOnlyParallel).toBe(2);
     expect(statusBefore.json.queueRunningTimeoutMs).toBe(1000);
+    expect(statusBefore.json.queueAutoRetry).toBe(true);
 
     const jobsDir = path.join(root, "jobs");
     const projectsDirPath = path.join(root, "projects");
@@ -1856,6 +2268,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(listed.result.status).toBe(0);
     expect(listed.json.queueMaxReadOnlyParallel).toBe(2);
     expect(listed.json.queueRunningTimeoutMs).toBe(1000);
+    expect(listed.json.queueAutoRetry).toBe(true);
 
     const entries = await waitForQueue(
       root,
@@ -1875,7 +2288,11 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].at(-1)).toContain("TASK_OK timeout-retry");
 
-    writeConfig({ queueMaxReadOnlyParallel: -1, queueRunningTimeoutMs: 1000 });
+    writeConfig({
+      queueMaxReadOnlyParallel: -1,
+      queueRunningTimeoutMs: 1000,
+      queueAutoRetry: true,
+    });
     const invalidMax = enqueue(
       root,
       project,
@@ -1886,7 +2303,11 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(invalidMax.json.code).toBe("INVALID_QUEUE_CONFIG");
     expect(readQueueEntries(root, project)).toHaveLength(1);
 
-    writeConfig({ queueMaxReadOnlyParallel: 3, queueRunningTimeoutMs: "abc" });
+    writeConfig({
+      queueMaxReadOnlyParallel: 3,
+      queueRunningTimeoutMs: "abc",
+      queueAutoRetry: true,
+    });
     const invalidTimeout = enqueue(
       root,
       project,
@@ -1896,6 +2317,125 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(invalidTimeout.result.status).not.toBe(0);
     expect(invalidTimeout.json.code).toBe("INVALID_QUEUE_CONFIG");
     expect(readQueueEntries(root, project)).toHaveLength(1);
+  });
+
+  it("times out to failed by default and maps a timed-out cancelRequested task to cancelled without retry", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "timeout-default-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    const configFile = path.join(root, "config.json");
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        piCli: env.AISWITCH_PI_CLI,
+        queueRunningTimeoutMs: 1000,
+        // queueAutoRetry 缺省/缺失按 false 处理
+      }),
+      "utf8",
+    );
+    const jobsDir = path.join(root, "jobs");
+    const projectsDirPath = path.join(root, "projects");
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.mkdirSync(projectsDirPath, { recursive: true });
+    const startedAt = new Date(Date.now() - 10000).toISOString();
+    const makeFixture = (suffix: string, cancelRequested: boolean) => {
+      const jobId = `timeout-default-job-${suffix}`;
+      const entryId = `q-timeout-default-${suffix}`;
+      fs.writeFileSync(
+        path.join(jobsDir, `${jobId}.json`),
+        JSON.stringify({
+          id: jobId,
+          project,
+          role: "coder",
+          accessMode: "exclusive",
+          queueId: entryId,
+          attempts: 1,
+          sessionId: "timeout-session",
+          status: "running",
+          task: `TASK_OK timeout-default-${suffix}`,
+          provider: "com",
+          model: "deepseek/deepseek-v4.1-flash",
+          thinking: "high",
+          tools: "read,grep,find,ls,bash,powershell,edit,write",
+          piCli: env.AISWITCH_PI_CLI,
+          piAgentDir: "",
+          createdAt: startedAt,
+          startedAt,
+          updatedAt: startedAt,
+          finishedAt: null,
+          exitCode: null,
+          signal: null,
+          summary: "",
+          error: "",
+          logPath: path.join(root, "logs", `timeout-${suffix}.log`),
+          noWake: true,
+          mainAgent: "",
+          mainSessionId: "",
+          wakeStatus: "skipped",
+          wakeAgent: "",
+          wakeError: "",
+          wakeFinishedAt: null,
+          cancelRequested,
+        }),
+        "utf8",
+      );
+      return {
+        id: entryId,
+        project,
+        role: "coder",
+        brief: `TASK_OK timeout-default-${suffix}`,
+        briefFile: "",
+        priority: 0,
+        dependsOn: [],
+        attempts: 1,
+        blocked: false,
+        blockedReason: "",
+        accessMode: "exclusive",
+        status: "running",
+        jobId,
+        createdAt: startedAt,
+        startedAt,
+        updatedAt: startedAt,
+        finishedAt: null,
+        cancelledAt: null,
+        cancelRequested,
+        summary: "",
+        error: "",
+        logPath: path.join(root, "logs", `timeout-${suffix}.log`),
+        noWake: true,
+        mainAgent: "",
+        mainSessionId: "",
+      };
+    };
+    fs.writeFileSync(
+      path.join(projectsDirPath, `${projectKey(project)}.queue.json`),
+      JSON.stringify([
+        makeFixture("plain", false),
+        makeFixture("cancelled", true),
+      ]),
+      "utf8",
+    );
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.result.status).toBe(0);
+    const entries = listed.json.entries as any[];
+    const plain = entries.find(
+      (entry) => entry.id === "q-timeout-default-plain",
+    );
+    const cancelled = entries.find(
+      (entry) => entry.id === "q-timeout-default-cancelled",
+    );
+    expect(plain.status).toBe("failed");
+    expect(plain.attempts).toBe(1);
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.cancelRequested).toBe(true);
+    expect(fs.existsSync(argsLog)).toBe(false);
   });
 
   it("accepts only single and queue modes and maps legacy multi state to queue", () => {
@@ -2048,6 +2588,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
   it("manually retries a failed queued task after automatic retry is exhausted", async () => {
     const { root, project, env } = makeWorkspace();
+    writeBridgeConfig(root, { queueAutoRetry: true });
     const argsLog = path.join(root, "queue-manual-retry-args.log");
     const failFile = path.join(root, "fail-twice-count.txt");
     env.MOCK_PI_ARGS_LOG = argsLog;
@@ -2191,6 +2732,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(retried.json.ok).toBe(true);
     expect(retried.json.entry.status).toBe("pending");
     expect(retried.json.entry.attempts).toBe(0);
+    expect(retried.json.entry.cancelRequested).toBe(false);
 
     const entries = await waitForQueue(root, project, (items) =>
       items.every((item) => item.status === "done"),
@@ -2588,9 +3130,13 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(cancelled.json.ok).toBe(true);
 
     const { job } = await waitForTerminal(root, project, jobId, 20000);
-    expect(job.status).toBe("done");
-    expect(job.turns).toBe(1);
-    expect(job.appendsDelivered).toBe(0);
+    expect(job.status).toBe("failed");
+    expect(job.cancelRequested).toBe(true);
+    expect(job.error).toContain("cancelled");
+    const entriesAfter = readQueueEntries(root, project);
+    expect(
+      entriesAfter.find((entry: any) => entry.id === queueId)?.status,
+    ).toBe("cancelled");
     const calls = fs
       .readFileSync(argsLog, "utf8")
       .trim()

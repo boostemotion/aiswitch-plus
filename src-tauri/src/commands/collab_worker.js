@@ -29,7 +29,7 @@ const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.5.0";
+const BRIDGE_VERSION = "1.7.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -82,6 +82,7 @@ const defaultConfig = {
   tools: "read,grep,find,ls,bash,powershell,edit,write",
   queueMaxReadOnlyParallel: 3,
   queueRunningTimeoutMs: 0,
+  queueAutoRetry: false,
 };
 
 function ensureDirs() {
@@ -436,6 +437,7 @@ function normalizeState(project, role, current, config) {
     wakeStatus: source.wakeStatus || "",
     wakeAgent: source.wakeAgent || "",
     wakeError: source.wakeError || "",
+    wakeFinishedAt: source.wakeFinishedAt ?? null,
     ...source,
   };
 }
@@ -481,6 +483,182 @@ function isProcessAlive(pid) {
   } catch (error) {
     return Boolean(error && error.code === "EPERM");
   }
+}
+
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {}
+}
+
+function readProcessCommandLine(pid) {
+  try {
+    if (process.platform === "linux") {
+      const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      return raw.split("\0").filter(Boolean).join(" ");
+    }
+    if (process.platform === "darwin") {
+      const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 2000,
+      });
+      if (!result.error && result.status === 0) {
+        return String(result.stdout || "").trim();
+      }
+      return null;
+    }
+    if (process.platform === "win32") {
+      const result = spawnSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CommandLine }`,
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 4000 },
+      );
+      if (!result.error && result.status === 0) {
+        return String(result.stdout || "").trim();
+      }
+      return null;
+    }
+  } catch {}
+  return null;
+}
+
+function verifyRunnerIdentity(pid, jobId) {
+  const cmdLine = readProcessCommandLine(pid);
+  if (!cmdLine) {
+    // 无法读取命令行时退回 job/lock/PID 三重校验（已在 resolveRunnerTarget 完成）。
+    return { ok: true, weak: true };
+  }
+  const normalized = cmdLine.replace(/\\/g, "/");
+  const scriptName = path.basename(SCRIPT_PATH);
+  if (
+    normalized.includes("run-job") &&
+    cmdLine.includes(jobId) &&
+    normalized.includes(scriptName)
+  ) {
+    return { ok: true, weak: false };
+  }
+  return { ok: false, reason: "cmdline-mismatch" };
+}
+
+function resolveRunnerTarget(project, entry, job) {
+  if (!job || !entry.jobId || job.id !== entry.jobId) {
+    return { ok: false, reason: "job-missing" };
+  }
+  if (normalizeProject(job.project) !== normalizeProject(project)) {
+    return { ok: false, reason: "job-project-mismatch" };
+  }
+  if (job.queueId && job.queueId !== entry.id) {
+    return { ok: false, reason: "queue-id-mismatch" };
+  }
+  if (job.status !== "running" && job.status !== "queued") {
+    return { ok: false, reason: "job-not-running" };
+  }
+  const role = roleOrDefault(entry.role);
+  const lock = readLock(project, role);
+  if (
+    !lock ||
+    lock.jobId !== job.id ||
+    normalizeProject(lock.project || project) !== normalizeProject(project)
+  ) {
+    return { ok: false, reason: "lock-mismatch" };
+  }
+  const jobPid = Number(job.runnerPid);
+  const lockPid = Number(lock.pid);
+  let pid = Number.isInteger(jobPid) && jobPid > 0 ? jobPid : null;
+  if (pid && Number.isInteger(lockPid) && lockPid > 0 && lockPid !== pid) {
+    return { ok: false, reason: "pid-lock-mismatch", pid };
+  }
+  if (!pid) {
+    if (!Number.isInteger(lockPid) || lockPid <= 0) {
+      return { ok: false, reason: "pid-missing" };
+    }
+    pid = lockPid;
+  }
+  if (pid === process.pid) {
+    return { ok: false, reason: "self-pid", pid };
+  }
+  if (!isProcessAlive(pid)) {
+    return { ok: false, reason: "process-not-alive", pid };
+  }
+  const identity = verifyRunnerIdentity(pid, job.id);
+  if (!identity.ok) {
+    return { ok: false, reason: identity.reason, pid };
+  }
+  return { ok: true, pid, role, job, identityWeak: Boolean(identity.weak) };
+}
+
+function terminateProcessTree(pid, jobId) {
+  const alive = () => isProcessAlive(pid);
+  let method = "";
+  let signal = "";
+  let detail = "";
+  if (process.platform === "win32") {
+    const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 10000,
+    });
+    if (!result.error && result.status === 0) {
+      method = "taskkill";
+      signal = "taskkill";
+    } else {
+      detail =
+        result.error?.message ||
+        String(result.stderr || "").trim() ||
+        `taskkill exit ${result.status}`;
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {}
+      sleepSync(200);
+      if (alive()) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+        signal = "SIGTERM+SIGKILL";
+      } else {
+        signal = "SIGTERM";
+      }
+      method = "process-kill";
+      for (let i = 0; i < 10 && alive(); i += 1) sleepSync(50);
+    }
+  } else {
+    let groupSignaled = false;
+    try {
+      process.kill(-pid, "SIGTERM");
+      groupSignaled = true;
+    } catch {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {}
+    }
+    method = groupSignaled ? "process-group" : "pid-signal";
+    signal = "SIGTERM";
+    for (let i = 0; i < 10 && alive(); i += 1) sleepSync(50);
+    if (alive()) {
+      try {
+        if (groupSignaled) process.kill(-pid, "SIGKILL");
+        else process.kill(pid, "SIGKILL");
+      } catch {}
+      signal = "SIGTERM+SIGKILL";
+      for (let i = 0; i < 10 && alive(); i += 1) sleepSync(50);
+    }
+  }
+  if (alive()) {
+    return {
+      ok: false,
+      pid,
+      method,
+      signal,
+      error: detail || "Worker process still alive after termination attempt.",
+    };
+  }
+  return { ok: true, pid, method, signal, error: detail };
 }
 
 function readLock(project, role = DEFAULT_ROLE) {
@@ -703,6 +881,7 @@ const QUEUE_FINISHED_LIMIT = 100;
 function parseQueueConfig(config) {
   const maxRaw = config?.queueMaxReadOnlyParallel ?? QUEUE_READ_ONLY_LIMIT;
   const timeoutRaw = config?.queueRunningTimeoutMs ?? 0;
+  const autoRetryRaw = config?.queueAutoRetry ?? false;
   if (!Number.isInteger(maxRaw) || maxRaw < 0) {
     return {
       ok: false,
@@ -715,10 +894,17 @@ function parseQueueConfig(config) {
       error: "queueRunningTimeoutMs must be a non-negative integer.",
     };
   }
+  if (typeof autoRetryRaw !== "boolean") {
+    return {
+      ok: false,
+      error: "queueAutoRetry must be a boolean.",
+    };
+  }
   return {
     ok: true,
     maxReadOnlyParallel: maxRaw,
     runningTimeoutMs: timeoutRaw,
+    autoRetry: autoRetryRaw,
   };
 }
 
@@ -730,6 +916,7 @@ function queueSettings(config = loadConfig()) {
     error: parsed.error,
     maxReadOnlyParallel: QUEUE_READ_ONLY_LIMIT,
     runningTimeoutMs: 0,
+    autoRetry: false,
   };
 }
 
@@ -833,10 +1020,24 @@ function applyQueueFailure(project, entry, jobLike, message) {
   entry.summary = message;
   entry.logPath = jobLike.logPath || entry.logPath || "";
   entry.updatedAt = now;
+  if (entry.cancelRequested) {
+    entry.status = "cancelled";
+    entry.cancelledAt = entry.cancelledAt || now;
+    entry.finishedAt = now;
+    entry.blocked = false;
+    entry.blockedReason = "";
+    appendMailboxEntry(
+      project,
+      mailboxEntryFromJob({ ...jobLike, status: "cancelled" }, entry),
+    );
+    return "cancelled";
+  }
   const attempts = entry.attempts || 1;
-  if (attempts < 2) {
+  if (queueSettings().autoRetry && attempts < 2) {
     entry.status = "pending";
     entry.finishedAt = null;
+    entry.blocked = false;
+    entry.blockedReason = "";
     return "retry";
   }
   entry.status = "failed";
@@ -858,7 +1059,20 @@ function applyQueueTerminal(project, entry, finishedJob, message = "") {
   entry.logPath = finishedJob.logPath || entry.logPath || "";
   entry.updatedAt = now;
   if (finishedJob.id) entry.jobId = finishedJob.id;
-  if (abnormal && attempts < 2) {
+  if (entry.cancelRequested || finishedJob.cancelRequested) {
+    entry.cancelRequested = true;
+    entry.status = "cancelled";
+    entry.cancelledAt = entry.cancelledAt || finishedJob.finishedAt || now;
+    entry.finishedAt = finishedJob.finishedAt || now;
+    entry.blocked = false;
+    entry.blockedReason = "";
+    appendMailboxEntry(
+      project,
+      mailboxEntryFromJob({ ...finishedJob, status: "cancelled" }, entry),
+    );
+    return "cancelled";
+  }
+  if (abnormal && queueSettings().autoRetry && attempts < 2) {
     entry.status = "pending";
     entry.finishedAt = null;
     entry.blocked = false;
@@ -914,6 +1128,20 @@ function reconcileQueue(project) {
   let changed = false;
   for (const entry of entries) {
     const now = new Date().toISOString();
+    if (
+      entry.cancelRequested &&
+      entry.status !== "running" &&
+      entry.status !== "cancelled"
+    ) {
+      entry.status = "cancelled";
+      entry.cancelledAt = entry.cancelledAt || entry.finishedAt || now;
+      entry.finishedAt = entry.finishedAt || now;
+      entry.blocked = false;
+      entry.blockedReason = "";
+      entry.updatedAt = now;
+      changed = true;
+      continue;
+    }
     if (entry.status === "pending") {
       const depState = queueDependencyState(entry, entries);
       const reason = depState.blocked
@@ -1084,6 +1312,7 @@ function recordBatchWakeResult(project, mailboxEntries, result) {
         wakeStatus: result.wakeStatus,
         wakeAgent: result.wakeAgent || "",
         wakeError: result.wakeError || "",
+        wakeFinishedAt: result.wakeFinishedAt || null,
       });
     }
   }
@@ -1225,7 +1454,7 @@ async function dispatchQueue(project) {
   const dispatched = [];
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.status === "pending")
+    .filter(({ entry }) => entry.status === "pending" && !entry.cancelRequested)
     .sort((left, right) => {
       const priorityDiff =
         Number(right.entry.priority || 0) - Number(left.entry.priority || 0);
@@ -1892,6 +2121,7 @@ async function finalizeJob(job, result, logStream) {
     wakeStatus,
     wakeAgent,
     wakeError,
+    wakeFinishedAt: null,
   });
 
   if (job.queueId) {
@@ -1940,6 +2170,7 @@ async function finalizeJob(job, result, logStream) {
     wakeStatus,
     wakeAgent,
     wakeError,
+    wakeFinishedAt,
   });
   return finishedJob;
 }
@@ -2010,7 +2241,12 @@ async function runJob(project, jobId) {
   let exitCode = 1;
   try {
     const startedAt = new Date().toISOString();
-    updateJob(job.id, { status: "running", startedAt, updatedAt: startedAt });
+    updateJob(job.id, {
+      status: "running",
+      startedAt,
+      updatedAt: startedAt,
+      runnerPid: process.pid,
+    });
     updateState(project, role, { lastJobId: job.id, lastStatus: "running" });
     fs.mkdirSync(path.dirname(job.logPath), { recursive: true });
     logStream = fs.createWriteStream(job.logPath, { flags: "a" });
@@ -2417,6 +2653,7 @@ async function launchDispatchedJob(project, params) {
         wakeStatus,
         wakeAgent: mainAgent,
         wakeError,
+        wakeFinishedAt: null,
       });
     }
 
@@ -2435,6 +2672,12 @@ async function launchDispatchedJob(project, params) {
         stdio: "ignore",
       },
     );
+    if (Number.isInteger(child.pid) && child.pid > 0) {
+      updateJob(jobId, {
+        runnerPid: child.pid,
+        updatedAt: new Date().toISOString(),
+      });
+    }
     child.on("error", (error) => {
       const failedAt = new Date().toISOString();
       const message = `Failed to launch background worker: ${error.message || String(error)}`;
@@ -2906,8 +3149,12 @@ async function queueCommand(project, action, options = {}) {
     const now = new Date().toISOString();
     if (entry.status === "pending") {
       entry.status = "cancelled";
+      entry.cancelRequested = true;
       entry.cancelledAt = now;
+      entry.finishedAt = now;
       entry.updatedAt = now;
+      entry.blocked = false;
+      entry.blockedReason = "";
       writeQueueEntries(project, entries);
       printJson({ ok: true, cancelled: true, id: entry.id, entry });
       return 0;
@@ -2916,7 +3163,132 @@ async function queueCommand(project, action, options = {}) {
       entry.cancelRequested = true;
       entry.updatedAt = now;
       writeQueueEntries(project, entries);
-      printJson({ ok: true, cancelRequested: true, id: entry.id, entry });
+      if (entry.jobId) {
+        updateJob(entry.jobId, { cancelRequested: true, updatedAt: now });
+      }
+      const job = entry.jobId ? readJob(entry.jobId) : null;
+      const target = resolveRunnerTarget(project, entry, job);
+      let termination = {
+        attempted: false,
+        ok: false,
+        pid: target.pid || 0,
+        method: "",
+        signal: "",
+        error: target.reason || "",
+      };
+      if (target.ok) {
+        termination = {
+          attempted: true,
+          ...terminateProcessTree(target.pid, job.id),
+        };
+      }
+      if (termination.ok) {
+        const finishedAt = new Date().toISOString();
+        const message =
+          "Queued task cancelled; worker process tree was terminated.";
+        const cancelledJob = {
+          ...(readJob(entry.jobId) || job),
+          status: "failed",
+          cancelRequested: true,
+          exitCode: null,
+          signal: termination.signal || null,
+          error: message,
+          summary: message,
+          finishedAt,
+          updatedAt: finishedAt,
+          wakeStatus: job?.noWake
+            ? "skipped"
+            : job?.mainAgent
+              ? "failed"
+              : "unavailable",
+          wakeAgent: job?.mainAgent || "",
+          wakeError: job?.noWake ? "" : message,
+        };
+        if (cancelledJob.logPath) {
+          try {
+            fs.appendFileSync(
+              cancelledJob.logPath,
+              `\n[cancel] ${message} (pid=${termination.pid}, method=${termination.method})\n`,
+            );
+          } catch {}
+        }
+        writeJob(cancelledJob);
+        updateState(project, target.role, {
+          lastJobId: entry.jobId,
+          lastStatus: "failed",
+          lastError: message,
+          lastSummary: message,
+          lastLogPath: cancelledJob.logPath || entry.logPath || "",
+          wakeStatus: cancelledJob.wakeStatus,
+          wakeAgent: cancelledJob.wakeAgent,
+          wakeError: cancelledJob.wakeError,
+          wakeFinishedAt: finishedAt,
+        });
+        releaseJobLocks(
+          project,
+          target.role,
+          entry.jobId,
+          job?.accessMode || entry.accessMode,
+        );
+        syncQueueEntryFromJob(project, cancelledJob);
+        try {
+          await handleQueueJobFinished(project, cancelledJob);
+        } catch {}
+      } else {
+        // 进程已退出或校验不通过：只做安全对账/清理，不向可疑 PID 发信号。
+        const reconciled = reconcileQueue(project);
+        const current = reconciled.find((item) => item.id === entry.id);
+        if (current && current.status === "cancelled") {
+          const currentJob = entry.jobId ? readJob(entry.jobId) : null;
+          if (currentJob) {
+            let terminalJob = currentJob;
+            const finishedAt = new Date().toISOString();
+            if (
+              currentJob.status === "running" ||
+              currentJob.status === "queued"
+            ) {
+              const message =
+                "Queued task cancelled; worker process was no longer running.";
+              terminalJob = {
+                ...currentJob,
+                status: "failed",
+                cancelRequested: true,
+                error: message,
+                summary: message,
+                finishedAt,
+                updatedAt: finishedAt,
+              };
+              writeJob(terminalJob);
+            }
+            releaseJobLocks(
+              project,
+              roleOrDefault(entry.role),
+              entry.jobId,
+              currentJob.accessMode || entry.accessMode,
+            );
+            try {
+              await handleQueueJobFinished(project, terminalJob);
+            } catch {}
+          }
+        }
+      }
+      const updated =
+        readQueueEntries(project).find((item) => item.id === entry.id) || entry;
+      printJson({
+        ok: true,
+        cancelRequested: true,
+        cancelled: updated.status === "cancelled",
+        killed: Boolean(termination.ok),
+        pid: termination.pid || 0,
+        killMethod: termination.method || "",
+        killError: termination.error || "",
+        termination,
+        id: entry.id,
+        entry: updated,
+        message: termination.ok
+          ? "Queued task cancelled; worker process tree was terminated."
+          : "Cancel requested, but the worker process was not terminated safely; it will finish as cancelled.",
+      });
       return 0;
     }
     if (entry.status === "cancelled") {
@@ -2952,6 +3324,7 @@ async function queueCommand(project, action, options = {}) {
       mode: readProjectState(project).mode,
       queueMaxReadOnlyParallel: settings.maxReadOnlyParallel,
       queueRunningTimeoutMs: settings.runningTimeoutMs,
+      queueAutoRetry: settings.autoRetry,
       entries,
       queue: entries,
       counts,
@@ -2998,6 +3371,7 @@ async function status(project, role = DEFAULT_ROLE) {
       mode: projectState.mode,
       queueMaxReadOnlyParallel: queueSettings().maxReadOnlyParallel,
       queueRunningTimeoutMs: queueSettings().runningTimeoutMs,
+      queueAutoRetry: queueSettings().autoRetry,
       projectActivated: projectState.activated,
       projectActivatedAt: projectState.activatedAt,
       message: "No fixed Pi worker has been created for this project yet.",
@@ -3012,6 +3386,7 @@ async function status(project, role = DEFAULT_ROLE) {
     mode: projectState.mode,
     queueMaxReadOnlyParallel: queueSettings().maxReadOnlyParallel,
     queueRunningTimeoutMs: queueSettings().runningTimeoutMs,
+    queueAutoRetry: queueSettings().autoRetry,
     projectActivated: projectState.activated,
     projectActivatedAt: projectState.activatedAt,
   });
@@ -3213,12 +3588,25 @@ async function main() {
   if (command === "config") {
     const model = pickArg(argv, "--model");
     const thinking = pickArg(argv, "--thinking");
+    const autoRetryArg = pickArg(argv, "--queue-auto-retry");
     if (model.includes("/")) {
       const first = model.indexOf("/");
       config.provider = model.slice(0, first);
       config.model = model.slice(first + 1);
     }
     if (thinking) config.thinking = thinking;
+    if (autoRetryArg !== null && autoRetryArg !== undefined) {
+      const normalized = String(autoRetryArg).trim().toLowerCase();
+      if (normalized !== "true" && normalized !== "false") {
+        printJson({
+          ok: false,
+          code: "INVALID_QUEUE_CONFIG",
+          error: "queueAutoRetry must be true or false.",
+        });
+        return 2;
+      }
+      config.queueAutoRetry = normalized === "true";
+    }
     saveConfig(config);
     printJson(config);
     return 0;
