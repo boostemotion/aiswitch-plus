@@ -1,6 +1,6 @@
 # 协作代理队列模式（已实施）
 
-> 状态：三阶段（队列最小闭环、排序与可靠性、页面）均已实施，运行中追加指令亦已实施，桥接器与内置 Skill 均为独立版本 1.5.0。本文保留设计决策与已知边界，不再维护待办。
+> 状态：三阶段（队列最小闭环、排序与可靠性、页面）均已实施，运行中追加指令亦已实施，桥接器与内置 Skill 均为独立版本 1.6.0。本文保留设计决策与已知边界，不再维护待办。
 
 ## 背景与问题
 
@@ -12,10 +12,10 @@
 
 模式按项目保存，仅 `single` 与 `queue` 两种；早期版本曾提供 `multi`（主多子协作），因与队列协作能力重叠已移除，旧状态中的 `multi` 或缺失 `mode` 一律按 `queue` 兼容，不报错、不丢数据。`queue` 是推荐的长期协作模式。
 
-| 模式 | 行为 | 主代理唤醒时机 | 适用场景 |
-| --- | --- | --- | --- |
-| 单 coder（single） | 桥接器单次派发一个任务，不建固定角色分工 | 一次任务一次唤醒 | 小修小改、临时问题 |
-| 队列协作（queue） | 任务入队、桥接器自动派发下一个、完成事件进信箱批量唤醒 | 整批排空且需要汇总或决策时、任务失败或阻塞需要人决定时 | 长期维护项目、持续试用报障、用户不在场等待的批量任务 |
+| 模式               | 行为                                                   | 主代理唤醒时机                                         | 适用场景                                             |
+| ------------------ | ------------------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------- |
+| 单 coder（single） | 桥接器单次派发一个任务，不建固定角色分工               | 一次任务一次唤醒                                       | 小修小改、临时问题                                   |
+| 队列协作（queue）  | 任务入队、桥接器自动派发下一个、完成事件进信箱批量唤醒 | 整批排空且需要汇总或决策时、任务失败或阻塞需要人决定时 | 长期维护项目、持续试用报障、用户不在场等待的批量任务 |
 
 ## 队列模式设计（第一阶段核心）
 
@@ -47,17 +47,17 @@
 
 ### 异常处理
 
-- 任务长时间处于 running 且进程已不存在（或超过 `queueRunningTimeoutMs`）：在下一次桥接器命令时对账，标记为 failed，并按“进程异常失败自动重试一次”规则处理；自动重试用尽后可用 `queue retry` 手动重置（`attempts` 归零）并重新派发。
+- 任务长时间处于 running 且进程已不存在（或超过 `queueRunningTimeoutMs`）：在下一次桥接器命令时对账并终止该条目（cancelRequested 为 cancelled），否则默认终态 failed、不自动重试；仅当配置 `queueAutoRetry: true`（缺省 false）时按异常失败自动重试一次，之后可用 `queue retry` 手动重置（`attempts` 归零、清除 `cancelRequested`）并重新派发。
 - 入队去重：同一项目、同一角色、简报内容完全相同的 pending 任务不重复入队。
-- 取消：`queue cancel` 把 pending 置为 cancelled；running 任务不支持中途杀进程，只标记 `cancelRequested`（现行语义，追加投递也会遵循该标记停止）。
+- 取消：`queue cancel` 把 pending 直接置为 cancelled；running 任务先写 `cancelRequested`，再在校验 job/queue/PID 对应后终止对应 worker 进程树（Windows `taskkill /PID <pid> /T /F`，POSIX 进程组 SIGTERM/SIGKILL 与安全回退）。任何带 `cancelRequested` 的条目永不重试、永不派发，终态一律为 cancelled；追加投递同样停止。
 
 ## 实施记录（已完成）
 
 - 第一阶段队列最小闭环：桥接器 `enqueue` / `queue list` / `queue cancel`、完成时自动派发与信箱批量唤醒落地；重复 pending 简报去重；取消 running 只标记 `cancelRequested` 不杀进程。
-- 第二阶段排序与可靠性：`--priority` 与 `--depends-on`（依赖未完成不派发、依赖 failed/cancelled 标记 blocked）、进程异常失败自动重试一次、只读并行上限 `queueMaxReadOnlyParallel`（缺省 3）、运行超时对账 `queueRunningTimeoutMs`（缺省 0 表示禁用）落地。
+- 第二阶段排序与可靠性：`--priority` 与 `--depends-on`（依赖未完成不派发、依赖 failed/cancelled 标记 blocked）、只读并行上限 `queueMaxReadOnlyParallel`（缺省 3）、运行超时对账 `queueRunningTimeoutMs`（缺省 0 表示禁用）落地；异常退出与超时默认终态为 failed，`queueAutoRetry`（缺省 false）显式开启时才自动重试一次。
 - 第三阶段页面：协作代理页面增加模式切换与队列视图。最终形态为顶部四分类页签（概览、队列任务、固定会话、角色定义，复用 Skills 页 PageTabs 的左对齐风格）：队列页签只显示 pending/running 活跃条目，已完成/失败/已取消不显示但保留在桥接器中可查，页面不提供失败重试按钮（`queue retry` 供主代理调用）；各页签面板保持挂载隐藏，切页签不丢失未保存输入与展开状态。
 - 直接 `send` 撞到忙碌独占槽位时桥接器自动入队兜底（返回 queue id 并在空位时自动派发）；唤醒后主代理先查 `queue list` 对账再汇报。
-- 版本：桥接器与 Skill 独立 semver，当前 1.5.0，仅用于显示与诊断；过期判断仍以文件内容字节比对为准。1.5.0 同批落地运行中追加指令（回合间投递，不中断当前回合）。
+- 版本：桥接器与 Skill 独立 semver，当前 1.7.0，仅用于显示与诊断；过期判断仍以文件内容字节比对为准。1.5.0 落地运行中追加指令（回合间投递，不中断当前回合）；1.6.0 落地队列资源安全行为（queueAutoRetry 默认 false、cancelRequested 终态 cancelled、running 取消终止进程树）；1.7.0 明确 `wakeStatus`/`wakeError` 仅为单 job 唤醒投递结果（新任务重置、成功清空旧错误，页面在任务结束后不持续显示历史唤醒失败）。
 
 ## 验收标准（实施口径）
 
@@ -74,10 +74,10 @@
 ## 已定结论
 
 - 只读并发上限：配置项 `queueMaxReadOnlyParallel`，缺省 3。
-- 运行超时：配置项 `queueRunningTimeoutMs`，缺省 0 表示禁用；启用后对账把超时 running 标记 failed 并走自动重试一次逻辑。不按角色区分阈值。
+- 运行超时：配置项 `queueRunningTimeoutMs`，缺省 0 表示禁用；启用后对账把超时 running 标记 failed（cancelRequested 为 cancelled）；仅 `queueAutoRetry: true` 时走自动重试一次逻辑。不按角色区分阈值。
 - 页面形态：不新增独立子页面，而是在协作代理页面内用顶部四分类页签（概览、队列任务、固定会话、角色定义）。协作配置与角色定义区块不再折叠，始终展开显示。
 
 ## 与当前工作的衔接
 
-- 桥接器与 Skill 版本号先行落地（初始 1.0.0），此后随队列三阶段与运行中追加迭代到 1.5.0；`docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md` 的协作代理章节已按最终行为同步。
+- 桥接器与 Skill 版本号先行落地（初始 1.0.0），此后随队列三阶段、运行中追加与队列资源安全行为迭代到 1.6.0；`docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md` 的协作代理章节已按最终行为同步。
 - 已知边界：页面只显示队列活跃条目，历史条目通过桥接器 `queue list` 与 job 日志查询；队列不自动构建安装包、不自动提交代码、不自动推送，构建与发布仍是显式阶段。
