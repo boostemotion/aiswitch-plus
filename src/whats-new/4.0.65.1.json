@@ -1,0 +1,33 @@
+{
+  "version": "4.0.65.1",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "自动补齐旧数据库缺少的 Step Code 列，MCP/Skills 不再报错",
+      "zh-TW": "自動補齊舊資料庫缺少的 Step Code 欄位，MCP/Skills 不再報錯",
+      "en": "Old databases now gain the missing Step Code columns, fixing MCP/Skills errors",
+      "ja": "旧DBの不足Step Code列を自動補完しMCP/Skillsエラーを修正"
+    },
+    {
+      "type": "fix",
+      "zh": "explore/reviewer 始终只读，不再被误显示为独占可写",
+      "zh-TW": "explore/reviewer 始終唯讀，不再被誤顯示為獨占可寫",
+      "en": "explore/reviewer stay read-only and are no longer shown as exclusive writers",
+      "ja": "explore/reviewer は常に読み取り専用で、独占書き込みとは表示されないように"
+    },
+    {
+      "type": "improve",
+      "zh": "队列页按项目分组展示，固定会话无运行时全部收起",
+      "zh-TW": "佇列頁依專案分組顯示，固定會話無執行時全部收起",
+      "en": "Queue page groups tasks by project; idle fixed-session projects stay collapsed",
+      "ja": "キューページはプロジェクト別に表示し、固定セッションは待機時に全て折りたたまれます"
+    },
+    {
+      "type": "fix",
+      "zh": "已完成任务不再长期显示历史唤醒失败",
+      "zh-TW": "已完成任務不再長期顯示歷史喚醒失敗",
+      "en": "Finished tasks no longer keep showing an old wake delivery failure",
+      "ja": "完了タスクに過去のウェイク失敗が残り続けないように"
+    }
+  ]
+}
