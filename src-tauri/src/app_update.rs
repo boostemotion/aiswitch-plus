@@ -551,6 +551,8 @@ mod tests {
         assert_eq!(display_app_version("4.0.53.1"), "4.0.53.1");
         assert_eq!(display_app_version("4.0.54"), "4.0.54");
         assert_eq!(display_app_version("4.0.59"), "4.0.59");
+        assert_eq!(display_app_version("4.0.65+1"), "4.0.65.1");
+        assert_eq!(display_app_version("4.0.65"), "4.0.65");
     }
 
     #[test]
@@ -575,6 +577,19 @@ mod tests {
         assert_eq!(
             compare_app_versions("4.0.59", "4.0.58+10"),
             Some(Ordering::Greater)
+        );
+        // fork 修复版 4.0.65+1 显示为 4.0.65.1，且必须能从已发布 4.0.65 单调升级。
+        assert_eq!(
+            compare_app_versions("4.0.65+1", "4.0.65"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_app_versions("4.0.65+1", "4.0.64"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            release_page_url("4.0.65+1").expect("release url"),
+            "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.65.1"
         );
     }
 
