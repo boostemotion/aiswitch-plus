@@ -3610,15 +3610,20 @@ async function main() {
   if (command === "config") {
     const model = pickArg(argv, "--model");
     const thinking = pickArg(argv, "--thinking");
-    const autoRetryArg = pickArg(argv, "--queue-auto-retry");
+    const autoRetryIndex = argv.indexOf("--queue-auto-retry");
     if (model.includes("/")) {
       const first = model.indexOf("/");
       config.provider = model.slice(0, first);
       config.model = model.slice(first + 1);
     }
     if (thinking) config.thinking = thinking;
-    if (autoRetryArg !== null && autoRetryArg !== undefined) {
-      const normalized = String(autoRetryArg).trim().toLowerCase();
+    // 仅在显式传入 --queue-auto-retry 时才校验/更新；未传时保留旧值（避免空串误报）。
+    if (autoRetryIndex >= 0) {
+      const autoRetryArg = argv[autoRetryIndex + 1];
+      const normalized =
+        autoRetryArg === undefined
+          ? ""
+          : String(autoRetryArg).trim().toLowerCase();
       if (normalized !== "true" && normalized !== "false") {
         printJson({
           ok: false,

@@ -1839,11 +1839,41 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(listed.json.queueAutoRetry).toBe(false);
 
+    // config --model/--thinking without --queue-auto-retry must succeed and keep false.
+    const modelOnly = runBridge(
+      root,
+      ["config", "--model", "com/new-model", "--thinking", "xhigh"],
+      env,
+    );
+    expect(modelOnly.result.status).toBe(0);
+    expect(modelOnly.json.model).toBe("new-model");
+    expect(modelOnly.json.provider).toBe("com");
+    expect(modelOnly.json.thinking).toBe("xhigh");
+    expect(modelOnly.json.queueAutoRetry).toBe(false);
+
     const set = runBridge(root, ["config", "--queue-auto-retry", "true"], env);
     expect(set.result.status).toBe(0);
     expect(set.json.queueAutoRetry).toBe(true);
     const after = runBridge(root, ["queue", "list", "--project", project], env);
     expect(after.json.queueAutoRetry).toBe(true);
+
+    // Changing model again must preserve true when the flag is omitted.
+    const modelOnlyTrue = runBridge(
+      root,
+      ["config", "--model", "com/another-model"],
+      env,
+    );
+    expect(modelOnlyTrue.result.status).toBe(0);
+    expect(modelOnlyTrue.json.model).toBe("another-model");
+    expect(modelOnlyTrue.json.queueAutoRetry).toBe(true);
+
+    const setFalse = runBridge(
+      root,
+      ["config", "--queue-auto-retry", "false"],
+      env,
+    );
+    expect(setFalse.result.status).toBe(0);
+    expect(setFalse.json.queueAutoRetry).toBe(false);
 
     const bad = runBridge(root, ["config", "--queue-auto-retry", "yes"], env);
     expect(bad.result.status).not.toBe(0);
