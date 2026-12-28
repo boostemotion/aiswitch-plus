@@ -107,7 +107,7 @@ type CollabStatus = {
   roles?: CollabRoleDefinition[];
 };
 
-type CollabProjectMode = "single" | "multi" | "queue";
+type CollabProjectMode = "single" | "queue";
 
 type CollabQueueEntry = {
   id: string;
@@ -145,6 +145,7 @@ type CollabProjectModeStatus = {
   activated: boolean;
 };
 
+const QUEUE_POLL_INTERVAL_MS = 3000;
 const UNKNOWN_AGENT_KEY = "__unknown__";
 const UNKNOWN_PROJECT_KEY = "__unknown_project__";
 
@@ -331,7 +332,7 @@ export function CollabAgentPage({
     }
   }
   const [queueProject, setQueueProject] = useState("");
-  const [projectMode, setProjectMode] = useState<CollabProjectMode>("multi");
+  const [projectMode, setProjectMode] = useState<CollabProjectMode>("queue");
   const targetProject = queueProject || queueProjects[0] || "";
   useEffect(() => {
     if (queueProjects.length > 0 && !queueProjects.includes(queueProject)) {
@@ -350,13 +351,26 @@ export function CollabAgentPage({
     staleTime: 0,
     refetchOnMount: "always",
     retry: false,
+    // 仅在队列分类且已选项目时轻量轮询，让旧 direct 任务完成后页面自动刷新；
+    // 切走分类即停，窗口不可见时不轮询（TanStack 默认 background 不轮询）。
+    refetchInterval:
+      category === "queue" && targetProject ? QUEUE_POLL_INTERVAL_MS : false,
   });
   const activeQueueEntries = (queueQuery.data?.entries ?? []).filter(
     (entry) => entry.status === "pending" || entry.status === "running",
   );
+  // 队列为空时，该项目的固定会话可能仍在跑旧的 direct 任务；完成后桥接器会
+  // 自动派发队列并唤醒主代理，这里只做提示，不误判已结束的状态。
+  const activeDirectWorkers = targetProject
+    ? (data?.workers ?? []).filter(
+        (worker) =>
+          worker.project === targetProject &&
+          (worker.lastStatus === "running" || worker.lastStatus === "queued"),
+      )
+    : [];
   useEffect(() => {
     const mode = queueQuery.data?.mode;
-    if (mode === "single" || mode === "multi" || mode === "queue") {
+    if (mode === "single" || mode === "queue") {
       setProjectMode(mode);
     }
   }, [queueQuery.data?.project, queueQuery.data?.mode]);
@@ -367,11 +381,7 @@ export function CollabAgentPage({
         mode,
       }),
     onSuccess: (next) => {
-      if (
-        next.mode === "single" ||
-        next.mode === "multi" ||
-        next.mode === "queue"
-      ) {
+      if (next.mode === "single" || next.mode === "queue") {
         setProjectMode(next.mode);
       }
       void client.invalidateQueries({
@@ -1176,7 +1186,7 @@ export function CollabAgentPage({
                           >
                             {t("collab.queueModeHelpBody", {
                               defaultValue:
-                                "single 为单任务直派，multi 为主代理分阶段派发，queue 为入队后自动派发并批量唤醒。",
+                                "single 为单任务直派，queue 为入队后自动派发并批量唤醒，推荐用于长期协作。",
                             })}
                           </HelpTip>
                         </div>
@@ -1192,13 +1202,6 @@ export function CollabAgentPage({
                               value: "single",
                               label: t("collab.modeSingle", {
                                 defaultValue: "单 coder",
-                              }),
-                              disabled: setMode.isPending,
-                            },
-                            {
-                              value: "multi",
-                              label: t("collab.modeMulti", {
-                                defaultValue: "主多子协作",
                               }),
                               disabled: setMode.isPending,
                             },
@@ -1229,11 +1232,30 @@ export function CollabAgentPage({
                         {String(queueQuery.error)}
                       </div>
                     ) : queueQuery.data && activeQueueEntries.length === 0 ? (
-                      <div className="py-2 text-sm text-fg-2">
-                        {t("collab.queueEmpty", {
-                          defaultValue: "暂无队列任务。",
-                        })}
-                      </div>
+                      activeDirectWorkers.length > 0 ? (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="space-y-1 py-2 text-sm text-fg-2"
+                        >
+                          {t("collab.queueEmptyWorkerRunning", {
+                            defaultValue:
+                              "队列为空；该项目的固定会话仍在运行旧任务（{{role}} / {{job}}）。完成后会自动派发队列任务并唤醒主代理。",
+                            role: activeDirectWorkers[0].role || "coder",
+                            job:
+                              activeDirectWorkers[0].lastJobId ||
+                              t("collab.queueWorkerUnknownJob", {
+                                defaultValue: "任务 ID 未知",
+                              }),
+                          })}
+                        </div>
+                      ) : (
+                        <div className="py-2 text-sm text-fg-2">
+                          {t("collab.queueEmpty", {
+                            defaultValue: "暂无队列任务。",
+                          })}
+                        </div>
+                      )
                     ) : (
                       <div className="divide-y divide-border">
                         {activeQueueEntries.map((entry) => {

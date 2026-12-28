@@ -94,11 +94,17 @@ function makeWorkspace() {
     "MOCK_WAKE_SLEEP_MS",
     "MOCK_WAKE_LOG",
     "MOCK_PI_ARGS_LOG",
+    "PI_CODING_AGENT_DIR",
+    "PI_CODING_AGENT_SESSION_DIR",
+    "PI_SESSION_FILE",
   ]) {
     delete env[key];
   }
   env.AISWITCH_COLLAB_DIR = root;
   env.AISWITCH_PI_CLI = mockPi;
+  // 测试必须把 Pi 的 agent 目录指到临时工作区内：即使某个用例误回退到真实
+  // Pi CLI，也只能写临时目录，不许污染用户真实的 Pi 会话历史。
+  env.PI_CODING_AGENT_DIR = path.join(root, "pi-agent");
   return { root, project, mockPi, mockWake, env };
 }
 
@@ -281,6 +287,17 @@ afterEach(() => {
 });
 
 describe("aiswitch-collab worker bridge v2", () => {
+  it("keeps the mock Pi agent dir inside the temp workspace", () => {
+    const { root, env } = makeWorkspace();
+    expect(env.PI_CODING_AGENT_DIR).toBe(path.join(root, "pi-agent"));
+    expect(env.PI_CODING_AGENT_SESSION_DIR).toBeUndefined();
+    expect(env.PI_SESSION_FILE).toBeUndefined();
+    const realAgentDir = path.join(os.homedir(), ".pi", "agent");
+    expect(path.resolve(env.PI_CODING_AGENT_DIR!)).not.toBe(
+      path.resolve(realAgentDir),
+    );
+  });
+
   it("returns immediately from send and completes the job in the background with log and summary", async () => {
     const { root, project, env } = makeWorkspace();
     const brief = path.join(project, ".aiswitch-collab-task.md");
@@ -1879,6 +1896,94 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(invalidTimeout.result.status).not.toBe(0);
     expect(invalidTimeout.json.code).toBe("INVALID_QUEUE_CONFIG");
     expect(readQueueEntries(root, project)).toHaveLength(1);
+  });
+
+  it("accepts only single and queue modes and maps legacy multi state to queue", () => {
+    const { root, project, env } = makeWorkspace();
+    const projectsDirPath = path.join(root, "projects");
+    fs.mkdirSync(projectsDirPath, { recursive: true });
+
+    const rejected = runBridge(
+      root,
+      ["project", "--project", project, "--mode", "multi"],
+      env,
+    );
+    expect(rejected.result.status).toBe(2);
+    expect(rejected.json.ok).toBe(false);
+    expect(rejected.json.code).toBe("INVALID_MODE");
+
+    for (const mode of ["single", "queue"]) {
+      const accepted = runBridge(
+        root,
+        ["project", "--project", project, "--mode", mode],
+        env,
+      );
+      expect(accepted.result.status).toBe(0);
+      expect(accepted.json.mode).toBe(mode);
+    }
+
+    // 旧状态里的 mode:multi 与缺失 mode 都按 queue 兼容，不报错、不丢字段。
+    const queueFile = path.join(
+      projectsDirPath,
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      JSON.stringify([
+        {
+          id: "q-legacy",
+          role: "coder",
+          brief: "TASK_OK legacy",
+          status: "done",
+        },
+      ]),
+      "utf8",
+    );
+    const projectFile = path.join(
+      projectsDirPath,
+      `${projectKey(project)}.project.json`,
+    );
+    fs.writeFileSync(
+      projectFile,
+      JSON.stringify({
+        version: 1,
+        project,
+        mode: "multi",
+        activated: true,
+      }),
+      "utf8",
+    );
+    const legacyStatus = runBridge(
+      root,
+      ["project", "--project", project, "status"],
+      env,
+    );
+    expect(legacyStatus.result.status).toBe(0);
+    expect(legacyStatus.json.mode).toBe("queue");
+    expect(legacyStatus.json.activated).toBe(true);
+
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.mode).toBe("queue");
+    expect(listed.json.entries.map((entry: any) => entry.id)).toContain(
+      "q-legacy",
+    );
+
+    fs.writeFileSync(
+      projectFile,
+      JSON.stringify({ version: 1, project, activated: true }),
+      "utf8",
+    );
+    const missingMode = runBridge(
+      root,
+      ["project", "--project", project, "status"],
+      env,
+    );
+    expect(missingMode.json.mode).toBe("queue");
   });
 
   it("dispatches pending queued work after a direct send completes", async () => {

@@ -112,7 +112,7 @@ const baseStatus = {
 
 const defaultQueue = () => ({
   project: "D:/project",
-  mode: "multi",
+  mode: "queue",
   entries: [
     {
       id: "q-pending",
@@ -1022,8 +1022,16 @@ describe("CollabAgentPage", () => {
     expect(screen.getByText(/优先级 5/)).toBeInTheDocument();
     expect(screen.getByText(/尝试 1 次/)).toBeInTheDocument();
 
-    const multiButton = screen.getByRole("button", { name: "主多子协作" });
-    expect(multiButton).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.queryByRole("button", { name: "主多子协作" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "单 coder" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
@@ -1063,10 +1071,13 @@ describe("CollabAgentPage", () => {
         mode: "queue",
       }),
     );
-    expect(screen.getByRole("button", { name: "主多子协作" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    expect(
+      screen.queryByRole("button", { name: "主多子协作" }),
+    ).not.toBeInTheDocument();
   });
 
   it("cancels pending and running queue tasks and hides finished entries", async () => {
@@ -1138,6 +1149,114 @@ describe("CollabAgentPage", () => {
     expect(
       screen.queryByRole("button", { name: "重试任务 q-failed" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("tells the user a direct worker is still running when the queue is empty", async () => {
+    mockApi(
+      {
+        workers: [
+          {
+            ...baseStatus.workers[0],
+            lastStatus: "running",
+            lastJobId: "job-direct-9",
+          },
+        ],
+      },
+      {
+        queue: {
+          project: "D:/project",
+          mode: "queue",
+          entries: [],
+          counts: { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 },
+        },
+      },
+    );
+    renderPage();
+    await selectCategory("队列任务");
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "队列为空；该项目的固定会话仍在运行旧任务（coder / job-direct-9）。完成后会自动派发队列任务并唤醒主代理。",
+    );
+    expect(screen.queryByText("暂无队列任务。")).not.toBeInTheDocument();
+  });
+
+  it("keeps the plain empty state when the project's workers are finished", async () => {
+    mockApi(
+      {
+        workers: [{ ...baseStatus.workers[0], lastStatus: "done" }],
+      },
+      {
+        queue: {
+          project: "D:/project",
+          mode: "queue",
+          entries: [],
+          counts: { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 },
+        },
+      },
+    );
+    renderPage();
+    await selectCategory("队列任务");
+    expect(await screen.findByText("暂无队列任务。")).toBeInTheDocument();
+    expect(screen.queryByText(/仍在运行旧任务/)).not.toBeInTheDocument();
+  });
+
+  it("polls the queue only while the queue category is active", async () => {
+    vi.useFakeTimers();
+    try {
+      mockApi(
+        {},
+        {
+          queue: {
+            project: "D:/project",
+            mode: "queue",
+            entries: [],
+            counts: {
+              pending: 0,
+              running: 0,
+              done: 0,
+              failed: 0,
+              cancelled: 0,
+            },
+          },
+        },
+      );
+      renderPage();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const queueCalls = () =>
+        api.invoke.mock.calls.filter(([cmd]) => cmd === "get_collab_queue")
+          .length;
+      // 其他分类（概览）不轮询。
+      const beforeQueueTab = queueCalls();
+      expect(beforeQueueTab).toBeGreaterThanOrEqual(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(queueCalls()).toBe(beforeQueueTab);
+
+      fireEvent.click(screen.getByRole("tab", { name: "队列任务" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      const beforePoll = queueCalls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3200);
+      });
+      expect(queueCalls()).toBeGreaterThan(beforePoll);
+
+      fireEvent.click(screen.getByRole("tab", { name: "固定会话" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      const afterSwitch = queueCalls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(queueCalls()).toBe(afterSwitch);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the no-project queue state without requesting the queue", async () => {

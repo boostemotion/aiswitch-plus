@@ -643,7 +643,7 @@ function readProjectState(project) {
     return {
       version: 1,
       project,
-      mode: "multi",
+      mode: "queue",
       activated: false,
       activatedAt: null,
       updatedAt: null,
@@ -652,9 +652,9 @@ function readProjectState(project) {
   return {
     version: 1,
     project,
-    mode: ["single", "multi", "queue"].includes(stored.mode)
-      ? stored.mode
-      : "multi",
+    // 旧状态里的 multi（已移除的模式）与缺失 mode 一律兼容为 queue，
+    // 不报错、不丢数据；队列与固定会话数据不变。
+    mode: ["single", "queue"].includes(stored.mode) ? stored.mode : "queue",
     activated: Boolean(stored.activated),
     activatedAt:
       typeof stored.activatedAt === "string" ? stored.activatedAt : null,
@@ -3087,12 +3087,12 @@ function projectCommand(project, action, mode = null) {
   let modeValue = null;
   if (mode !== null && mode !== undefined && String(mode).trim() !== "") {
     modeValue = String(mode).trim().toLowerCase();
-    if (!["single", "multi", "queue"].includes(modeValue)) {
+    if (!["single", "queue"].includes(modeValue)) {
       printJson({
         ok: false,
         project,
         code: "INVALID_MODE",
-        error: "Project mode must be single, multi, or queue.",
+        error: "Project mode must be single or queue.",
       });
       return 2;
     }
