@@ -1415,12 +1415,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.7.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.8.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.7.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.8.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1434,7 +1434,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.7.0");
+    expect(status.json.bridgeVersion).toBe("1.8.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -3144,6 +3144,136 @@ describe("aiswitch-collab worker bridge v2", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line).args as string[]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("never escalates built-in read-only roles with --write", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "explore-write-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    const explored = send(
+      root,
+      project,
+      ["--role", "explore", "--write", "--prompt", "TASK_OK explore-write"],
+      env,
+    );
+    expect(explored.json.ok).toBe(true);
+    const exploredDone = await waitForTerminal(
+      root,
+      project,
+      explored.json.jobId,
+    );
+    expect(exploredDone.job.role).toBe("explore");
+    expect(exploredDone.job.accessMode).toBe("read-only");
+    expect(exploredDone.job.tools).toBe("read,grep,find,ls");
+    expect(exploredDone.state.accessMode).toBe("read-only");
+
+    const reviewed = send(
+      root,
+      project,
+      ["--role", "reviewer", "--write", "--prompt", "TASK_OK reviewer-write"],
+      env,
+    );
+    expect(reviewed.json.ok).toBe(true);
+    const reviewedDone = await waitForTerminal(
+      root,
+      project,
+      reviewed.json.jobId,
+    );
+    expect(reviewedDone.job.accessMode).toBe("read-only");
+    expect(reviewedDone.job.tools).toBe("read,grep,find,ls");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+    const toolsOf = (args: string[]) => args[args.indexOf("--tools") + 1];
+    expect(calls.map(toolsOf)).toEqual([
+      "read,grep,find,ls",
+      "read,grep,find,ls",
+    ]);
+  });
+
+  it("keeps explicit --write for custom roles exclusive", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "custom-write-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    const sent = send(
+      root,
+      project,
+      ["--role", "mywriter", "--write", "--prompt", "TASK_OK custom-write"],
+      env,
+    );
+    expect(sent.json.ok).toBe(true);
+    const { job, state } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+    );
+    expect(job.accessMode).toBe("exclusive");
+    expect(job.tools).toContain("edit");
+    expect(job.tools).toContain("write");
+    expect(state.accessMode).toBe("exclusive");
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+    expect(calls[0][calls[0].indexOf("--tools") + 1]).toContain("edit");
+  });
+
+  it("corrects a stale exclusive accessMode for built-in read-only roles in status and on dispatch", async () => {
+    const { root, project, env } = makeWorkspace();
+    const projectsDirPath = path.join(root, "projects");
+    fs.mkdirSync(projectsDirPath, { recursive: true });
+    fs.writeFileSync(
+      stateFile(root, project, "explore"),
+      JSON.stringify({
+        version: 1,
+        project,
+        role: "explore",
+        accessMode: "exclusive",
+        sessionId: "stale-explore-session",
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        runs: 3,
+        lastUsedAt: "2026-01-02T00:00:00.000Z",
+        lastStatus: "done",
+        lastError: "",
+        lastJobId: "old-explore-job",
+      }),
+      "utf8",
+    );
+
+    const status = runBridge(
+      root,
+      ["status", "--project", project, "--role", "explore"],
+      env,
+    );
+    expect(status.result.status).toBe(0);
+    expect(status.json.sessionId).toBe("stale-explore-session");
+    expect(status.json.accessMode).toBe("read-only");
+
+    const sent = send(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_OK explore-corrected"],
+      env,
+    );
+    expect(sent.json.ok).toBe(true);
+    const { job, state } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+    );
+    expect(job.sessionId).toBe("stale-explore-session");
+    expect(job.accessMode).toBe("read-only");
+    expect(state.accessMode).toBe("read-only");
+    expect(readState(root, project, "explore").accessMode).toBe("read-only");
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

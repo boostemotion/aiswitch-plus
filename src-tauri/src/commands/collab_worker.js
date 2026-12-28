@@ -29,7 +29,7 @@ const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.7.0";
+const BRIDGE_VERSION = "1.8.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -289,6 +289,10 @@ function resolveRoleDefinition(role) {
   };
 }
 
+function isBuiltinReadOnlyRole(role) {
+  return defaultRoleLibrary().get(role)?.access === "read-only";
+}
+
 function accessModeFor(role, options = {}, defaultAccess = "") {
   if (options.write && options.readOnly) {
     return {
@@ -297,6 +301,16 @@ function accessModeFor(role, options = {}, defaultAccess = "") {
     };
   }
   if (options.readOnly) return { ok: true, mode: "read-only" };
+  // 内置只读角色（默认定义为 read-only，如 explore/reviewer）不得被 --write
+  // 升级为可写；用户若在角色库里把内置角色改成 exclusive，则 definition 的
+  // defaultAccess 不再是 read-only，走正常路径。自定义角色的显式 --write 不受影响。
+  if (
+    options.write &&
+    defaultAccess === "read-only" &&
+    isBuiltinReadOnlyRole(role)
+  ) {
+    return { ok: true, mode: "read-only" };
+  }
   if (options.write) return { ok: true, mode: "exclusive" };
   if (defaultAccess === "exclusive" || defaultAccess === "read-only") {
     return { ok: true, mode: defaultAccess };
@@ -413,15 +427,22 @@ function resolvePiAgentDir(config) {
 
 function normalizeState(project, role, current, config) {
   const source = current || {};
+  const stateRole = roleOrDefault(source.role, role);
+  const definition = resolveRoleDefinition(stateRole).definition;
+  // 当前角色定义优先于旧 state 里可能错误的 accessMode：内置只读角色定义为
+  // read-only 时强制纠偏；其余角色保留已保存的 accessMode（显式 --write 的
+  // 自定义角色语义不变）。
+  const correctedAccessMode =
+    definition.access === "read-only" && isBuiltinReadOnlyRole(stateRole)
+      ? "read-only"
+      : source.accessMode ||
+        definition.access ||
+        (EXCLUSIVE_ROLES.has(stateRole) ? "exclusive" : "read-only");
   return {
     version: source.version || 1,
     project: source.project || project,
     role: source.role || role || DEFAULT_ROLE,
-    accessMode:
-      source.accessMode ||
-      (EXCLUSIVE_ROLES.has(roleOrDefault(source.role, role))
-        ? "exclusive"
-        : "read-only"),
+    accessMode: correctedAccessMode,
     sessionId: source.sessionId || crypto.randomUUID(),
     provider: source.provider || config.provider,
     model: source.model || config.model,
@@ -439,6 +460,7 @@ function normalizeState(project, role, current, config) {
     wakeError: source.wakeError || "",
     wakeFinishedAt: source.wakeFinishedAt ?? null,
     ...source,
+    accessMode: correctedAccessMode,
   };
 }
 

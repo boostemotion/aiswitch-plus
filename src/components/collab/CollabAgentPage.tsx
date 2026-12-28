@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import {
@@ -28,7 +33,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { PageTabs } from "@/components/ui/page-tabs";
 import { HelpTip } from "@/components/ui/help-tip";
 import { SearchField } from "@/components/ui/search-field";
@@ -107,8 +111,6 @@ type CollabStatus = {
   roles?: CollabRoleDefinition[];
 };
 
-type CollabProjectMode = "single" | "queue";
-
 type CollabQueueEntry = {
   id: string;
   role: string;
@@ -119,6 +121,8 @@ type CollabQueueEntry = {
   blockedReason?: string;
   cancelRequested?: boolean;
   jobId?: string;
+  brief?: string;
+  startedAt?: string | null;
   createdAt?: string;
 };
 
@@ -138,12 +142,6 @@ type CollabQueueStatus = {
 };
 
 type CollabCategory = "overview" | "queue" | "workers" | "roles";
-
-type CollabProjectModeStatus = {
-  project: string;
-  mode: string;
-  activated: boolean;
-};
 
 const QUEUE_POLL_INTERVAL_MS = 3000;
 const UNKNOWN_AGENT_KEY = "__unknown__";
@@ -331,74 +329,89 @@ export function CollabAgentPage({
       queueProjects.push(worker.project);
     }
   }
-  const [queueProject, setQueueProject] = useState("");
-  const [projectMode, setProjectMode] = useState<CollabProjectMode>("queue");
-  const targetProject = queueProject || queueProjects[0] || "";
-  useEffect(() => {
-    if (queueProjects.length > 0 && !queueProjects.includes(queueProject)) {
-      setQueueProject(queueProjects[0]);
-    }
-    // queueProjects is rebuilt each render; only its membership matters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueProject, data?.workers]);
-  const queueQuery = useQuery({
-    queryKey: ["collab-queue", targetProject],
-    queryFn: () =>
-      invoke<CollabQueueStatus>("get_collab_queue", {
-        project: targetProject,
-      }),
-    enabled: Boolean(targetProject),
-    staleTime: 0,
-    refetchOnMount: "always",
-    retry: false,
-    // 仅在队列分类且已选项目时轻量轮询，让旧 direct 任务完成后页面自动刷新；
-    // 切走分类即停，窗口不可见时不轮询（TanStack 默认 background 不轮询）。
-    refetchInterval:
-      category === "queue" && targetProject ? QUEUE_POLL_INTERVAL_MS : false,
+  // 队列分类按项目聚合：以 collab-status 的 workers 收集全部协作项目，
+  // 每个项目各发一次 get_collab_queue（复用现有命令，不新增接口）。
+  const queueQueries = useQueries({
+    queries: queueProjects.map((project) => ({
+      queryKey: ["collab-queue", project],
+      queryFn: () => invoke<CollabQueueStatus>("get_collab_queue", { project }),
+      enabled: category === "queue" && Boolean(project),
+      staleTime: 0,
+      refetchOnMount: "always",
+      retry: false,
+      // 仅队列分类轮询；切走分类即停，窗口不可见时不轮询（TanStack 默认）。
+      refetchInterval:
+        category === "queue" && project ? QUEUE_POLL_INTERVAL_MS : false,
+    })),
   });
-  const activeQueueEntries = (queueQuery.data?.entries ?? []).filter(
-    (entry) => entry.status === "pending" || entry.status === "running",
-  );
-  // 队列为空时，该项目的固定会话可能仍在跑旧的 direct 任务；完成后桥接器会
-  // 自动派发队列并唤醒主代理，这里只做提示，不误判已结束的状态。
-  const activeDirectWorkers = targetProject
-    ? (data?.workers ?? []).filter(
+  const queueProjectGroups = queueProjects
+    .map((project, index) => {
+      const entries = (queueQueries[index]?.data?.entries ?? []).filter(
+        (entry) => entry.status === "pending" || entry.status === "running",
+      );
+      const runningWorkers = (data?.workers ?? []).filter(
         (worker) =>
-          worker.project === targetProject &&
+          worker.project === project &&
           (worker.lastStatus === "running" || worker.lastStatus === "queued"),
-      )
-    : [];
-  useEffect(() => {
-    const mode = queueQuery.data?.mode;
-    if (mode === "single" || mode === "queue") {
-      setProjectMode(mode);
-    }
-  }, [queueQuery.data?.project, queueQuery.data?.mode]);
-  const setMode = useMutation({
-    mutationFn: (mode: CollabProjectMode) =>
-      invoke<CollabProjectModeStatus>("set_collab_project_mode", {
-        project: targetProject,
-        mode,
-      }),
-    onSuccess: (next) => {
-      if (next.mode === "single" || next.mode === "queue") {
-        setProjectMode(next.mode);
+      );
+      const pending = entries.filter(
+        (entry) => entry.status === "pending",
+      ).length;
+      const running = entries.length - pending;
+      return {
+        project,
+        query: queueQueries[index],
+        entries,
+        pending,
+        running,
+        runningWorkers,
+        hasRunning: running > 0 || runningWorkers.length > 0,
+      };
+    })
+    .filter(
+      (group) => group.entries.length > 0 || group.runningWorkers.length > 0,
+    )
+    .sort(
+      (left, right) =>
+        Number(right.hasRunning) - Number(left.hasRunning) ||
+        right.entries.length - left.entries.length ||
+        left.project.localeCompare(right.project),
+    );
+  const [expandedQueueProjects, setExpandedQueueProjects] =
+    useState<Set<string> | null>(null);
+  const defaultExpandedQueueProject = new Set(
+    [
+      (
+        queueProjectGroups.find((group) => group.hasRunning) ??
+        queueProjectGroups[0]
+      )?.project,
+    ].filter(Boolean) as string[],
+  );
+  const isQueueProjectOpen = (project: string) =>
+    expandedQueueProjects
+      ? expandedQueueProjects.has(project)
+      : defaultExpandedQueueProject.has(project);
+  const toggleQueueProject = (project: string) =>
+    setExpandedQueueProjects((current) => {
+      const next = new Set(current ?? defaultExpandedQueueProject);
+      if (next.has(project)) {
+        next.delete(project);
+      } else {
+        next.add(project);
       }
-      void client.invalidateQueries({
-        queryKey: ["collab-queue", targetProject],
-      });
-      toast.success(t("collab.modeSaved", { defaultValue: "项目模式已保存" }));
-    },
-    onError: (error) => toast.error(String(error)),
-  });
+      return next;
+    });
+  const queueAnyLoading = queueQueries.some((query) => query?.isLoading);
+  const queueAnyFetching = queueQueries.some((query) => query?.isFetching);
+  const queueFirstError = queueQueries.find((query) => query?.isError)?.error;
   const cancelQueueTask = useMutation({
-    mutationFn: (id: string) =>
+    mutationFn: (target: { project: string; id: string }) =>
       invoke<CollabQueueStatus>("cancel_collab_queue_task", {
-        project: targetProject,
-        id,
+        project: target.project,
+        id: target.id,
       }),
-    onSuccess: (next) => {
-      client.setQueryData(["collab-queue", targetProject], next);
+    onSuccess: (next, target) => {
+      client.setQueryData(["collab-queue", target.project], next);
       toast.success(
         t("collab.queueCancelled", { defaultValue: "队列任务已取消" }),
       );
@@ -414,7 +427,6 @@ export function CollabAgentPage({
     saveConfig.isPending ||
     saveRole.isPending ||
     deleteRole.isPending ||
-    setMode.isPending ||
     cancelQueueTask.isPending;
   const roleDefinitions = data?.roles ?? [];
   const startAddRole = () => {
@@ -589,8 +601,14 @@ export function CollabAgentPage({
     }).sort((left, right) => right.latestTime - left.latestTime);
   };
   const allProjectGroups = groupWorkersByProject(data?.workers ?? []);
+  // 默认展开规则：有运行中任务的项目组全部展开（含多个），没有运行时全部收起；
+  // 用户手动展开/收起后以手动状态为准（expandedProjects 非 null 时不再看默认值）。
   const defaultExpandedProjects = new Set(
-    allProjectGroups[0] ? [allProjectGroups[0].key] : [],
+    allProjectGroups
+      .filter((group) =>
+        group.workers.some((worker) => isWorkerRunning(worker)),
+      )
+      .map((group) => group.key),
   );
   const [workerQuery, setWorkerQuery] = useState("");
   const [agentFilter, setAgentFilter] = useState("all");
@@ -626,6 +644,29 @@ export function CollabAgentPage({
       }
       return next;
     });
+  const queueEntrySummary = (entry: CollabQueueEntry) => {
+    const text = (entry.brief || "")
+      .split("\n")
+      .map((line) => line.trim().replace(/\s+/g, " "))
+      .find(Boolean);
+    if (!text) return "";
+    return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+  };
+
+  const BUILTIN_READONLY_ROLE_NAMES = new Set(["explore", "reviewer"]);
+  // 内置只读角色以当前角色定义为准：旧 state 里错误的 exclusive 不得盖过定义。
+  const effectiveWorkerAccessMode = (worker: CollabWorkerSummary) => {
+    const role = worker.role || "coder";
+    if (!BUILTIN_READONLY_ROLE_NAMES.has(role)) {
+      return worker.accessMode;
+    }
+    const definition = (data?.roles ?? []).find((item) => item.name === role);
+    if (definition ? definition.access === "read-only" : true) {
+      return "read-only";
+    }
+    return worker.accessMode;
+  };
+
   const wakeStatusLabel = (wakeStatus?: string) => {
     switch (wakeStatus) {
       case "pending":
@@ -1096,283 +1137,255 @@ export function CollabAgentPage({
                   <p className="mt-1 text-sm text-fg-2">
                     {t("collab.queueBody", {
                       defaultValue:
-                        "按项目管理协作模式与排队任务；队列任务通过桥接器自动派发。",
+                        "按项目查看排队任务；队列任务通过桥接器自动派发。",
                     })}
                   </p>
-                  {queueQuery.data && (
-                    <p className="mt-1 text-xs text-fg-3">
-                      {t("collab.queueCounts", {
-                        defaultValue: "待处理 {{pending}} · 运行中 {{running}}",
-                        pending: queueQuery.data.counts?.pending ?? 0,
-                        running: queueQuery.data.counts?.running ?? 0,
-                      })}
-                      {(queueQuery.data.counts?.failed ?? 0) > 0 && (
-                        <span className="ms-2 text-warning-text">
-                          {t("collab.queueFailedTotal", {
-                            defaultValue: "失败 {{failed}}",
-                            failed: queueQuery.data.counts?.failed ?? 0,
-                          })}
-                        </span>
-                      )}
-                    </p>
-                  )}
                 </div>
                 <Button
                   variant="outline"
                   size="compact"
                   onClick={() =>
-                    void client.invalidateQueries({
-                      queryKey: ["collab-queue", targetProject],
-                    })
+                    queueQueries.forEach((query) => void query?.refetch())
                   }
-                  disabled={queueQuery.isFetching || !targetProject}
+                  disabled={queueAnyFetching || queueProjects.length === 0}
                   title={t("collab.refresh", { defaultValue: "刷新" })}
                   aria-label={t("collab.refresh", { defaultValue: "刷新" })}
                 >
                   <RefreshCw
-                    className={cn(
-                      "size-4",
-                      queueQuery.isFetching && "animate-spin",
-                    )}
+                    className={cn("size-4", queueAnyFetching && "animate-spin")}
                   />
                 </Button>
               </div>
               <div className="space-y-4 px-5 py-4">
-                {!targetProject ? (
+                {queueAnyLoading && queueProjectGroups.length === 0 ? (
                   <div className="py-2 text-sm text-fg-2">
-                    {t("collab.queueNoProject", {
-                      defaultValue: "需要先选择或激活一个项目后查看队列。",
+                    {t("collab.queueLoading", {
+                      defaultValue: "加载中…",
+                    })}
+                  </div>
+                ) : queueFirstError && queueProjectGroups.length === 0 ? (
+                  <div className="py-2 text-sm text-danger-text">
+                    {t("collab.queueLoadFailed", {
+                      defaultValue: "加载队列失败",
+                    })}
+                    {": "}
+                    {String(queueFirstError)}
+                  </div>
+                ) : queueProjectGroups.length === 0 ? (
+                  <div className="py-2 text-sm text-fg-2">
+                    {t("collab.queueEmpty", {
+                      defaultValue: "暂无活跃队列任务。",
                     })}
                   </div>
                 ) : (
-                  <>
-                    <div className="flex flex-wrap items-end gap-3">
-                      <div className="min-w-44 flex-1 space-y-1.5">
-                        <div className="text-xs text-fg-3">
-                          {t("collab.queueProject", {
-                            defaultValue: "项目",
-                          })}
-                        </div>
-                        <Select
-                          value={targetProject}
-                          onValueChange={setQueueProject}
-                        >
-                          <SelectTrigger
-                            aria-label={t("collab.queueProject", {
-                              defaultValue: "项目",
-                            })}
-                            className="w-full"
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {queueProjects.map((project) => (
-                              <SelectItem key={project} value={project}>
-                                {project}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-1 text-xs text-fg-3">
-                          {t("collab.queueModeLabel", {
-                            defaultValue: "项目模式",
-                          })}
-                          <HelpTip
-                            title={t("collab.queueModeHelpTitle", {
-                              defaultValue: "项目模式说明",
-                            })}
-                          >
-                            {t("collab.queueModeHelpBody", {
-                              defaultValue:
-                                "single 为单任务直派，queue 为入队后自动派发并批量唤醒，推荐用于长期协作。",
-                            })}
-                          </HelpTip>
-                        </div>
-                        <SegmentedControl<CollabProjectMode>
-                          aria-label={t("collab.queueModeLabel", {
-                            defaultValue: "项目模式",
-                          })}
-                          size="sm"
-                          value={projectMode}
-                          onValueChange={(mode) => setMode.mutate(mode)}
-                          items={[
-                            {
-                              value: "single",
-                              label: t("collab.modeSingle", {
-                                defaultValue: "单 coder",
-                              }),
-                              disabled: setMode.isPending,
-                            },
-                            {
-                              value: "queue",
-                              label: t("collab.modeQueue", {
-                                defaultValue: "队列协作",
-                              }),
-                              disabled: setMode.isPending,
-                            },
-                          ]}
-                        />
-                      </div>
-                    </div>
-
-                    {queueQuery.isLoading ? (
-                      <div className="py-2 text-sm text-fg-2">
-                        {t("collab.queueLoading", {
-                          defaultValue: "加载中…",
-                        })}
-                      </div>
-                    ) : queueQuery.isError ? (
-                      <div className="py-2 text-sm text-danger-text">
-                        {t("collab.queueLoadFailed", {
-                          defaultValue: "加载队列失败",
-                        })}
-                        {": "}
-                        {String(queueQuery.error)}
-                      </div>
-                    ) : queueQuery.data && activeQueueEntries.length === 0 ? (
-                      activeDirectWorkers.length > 0 ? (
-                        <div
-                          role="status"
-                          aria-live="polite"
-                          className="space-y-1 py-2 text-sm text-fg-2"
-                        >
-                          {t("collab.queueEmptyWorkerRunning", {
-                            defaultValue:
-                              "队列为空；该项目的固定会话仍在运行旧任务（{{role}} / {{job}}）。完成后会自动派发队列任务并唤醒主代理。",
-                            role: activeDirectWorkers[0].role || "coder",
-                            job:
-                              activeDirectWorkers[0].lastJobId ||
-                              t("collab.queueWorkerUnknownJob", {
-                                defaultValue: "任务 ID 未知",
-                              }),
-                          })}
-                        </div>
-                      ) : (
-                        <div className="py-2 text-sm text-fg-2">
-                          {t("collab.queueEmpty", {
-                            defaultValue: "暂无队列任务。",
-                          })}
-                        </div>
-                      )
-                    ) : (
-                      <div className="divide-y divide-border">
-                        {activeQueueEntries.map((entry) => {
-                          const queueBusy = cancelQueueTask.isPending;
-                          const statusLabel =
-                            entry.status === "pending"
-                              ? t("collab.queueStatusPending", {
-                                  defaultValue: "等待中",
-                                })
-                              : entry.status === "running"
-                                ? t("collab.queueStatusRunning", {
-                                    defaultValue: "运行中",
-                                  })
-                                : entry.status === "done"
-                                  ? t("collab.queueStatusDone", {
-                                      defaultValue: "已完成",
-                                    })
-                                  : entry.status === "failed"
-                                    ? t("collab.queueStatusFailed", {
-                                        defaultValue: "失败",
-                                      })
-                                    : entry.status === "cancelled"
-                                      ? t("collab.queueStatusCancelled", {
-                                          defaultValue: "已取消",
-                                        })
-                                      : entry.status;
-                          return (
-                            <div
-                              key={entry.id}
-                              className="flex flex-wrap items-start gap-3 py-3.5"
-                            >
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono text-sm font-medium text-fg-1">
-                                    {entry.role}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      "inline-flex items-center rounded-full px-2 py-0.5 text-caption",
-                                      entry.status === "done"
-                                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                        : entry.status === "failed"
-                                          ? "bg-red-500/10 text-red-700 dark:text-red-300"
-                                          : entry.status === "running"
-                                            ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                            : entry.status === "cancelled"
-                                              ? "bg-subtle text-fg-3"
-                                              : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-                                    )}
-                                  >
-                                    {statusLabel}
-                                  </span>
-                                  {entry.cancelRequested && (
-                                    <span className="text-xs text-warning-text">
-                                      {t("collab.queueCancelRequested", {
-                                        defaultValue: "已请求取消",
-                                      })}
-                                    </span>
+                  <div className="divide-y divide-border">
+                    {queueProjectGroups.map((group) => {
+                      const open = isQueueProjectOpen(group.project);
+                      const contentId = `collab-queue-project-${encodeURIComponent(group.project)}`;
+                      return (
+                        <div key={group.project}>
+                          <div className="flex h-9 items-center gap-3 bg-subtle pe-3 ps-2.5">
+                            <h3 className="m-0 flex min-w-0 flex-1 text-body font-semibold text-fg-1">
+                              <button
+                                type="button"
+                                aria-expanded={open}
+                                aria-controls={contentId}
+                                onClick={() =>
+                                  toggleQueueProject(group.project)
+                                }
+                                title={group.project}
+                                className="flex h-7 w-full min-w-0 max-w-full items-center gap-2.5 rounded-control pe-2 ps-1.5 text-left font-semibold transition-colors hover:bg-selected"
+                              >
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  strokeWidth={2}
+                                  className={cn(
+                                    "h-4 w-4 shrink-0 text-fg-2 transition-transform duration-150",
+                                    !open && "-rotate-90",
                                   )}
-                                </div>
-                                <div className="text-xs text-fg-2">
-                                  {t("collab.queuePriority", {
-                                    defaultValue: "优先级 {{priority}}",
-                                    priority: entry.priority,
-                                  })}
-                                  {" · "}
-                                  {t("collab.queueAttempts", {
-                                    defaultValue: "尝试 {{attempts}} 次",
-                                    attempts: entry.attempts,
-                                  })}
-                                  {entry.jobId &&
-                                    ` · job ${entry.jobId.length > 8 ? `${entry.jobId.slice(0, 8)}…` : entry.jobId}`}
-                                </div>
-                                {entry.blocked && (
-                                  <div className="text-xs text-warning-text">
-                                    {entry.blockedReason ||
-                                      t("collab.queueBlocked", {
-                                        defaultValue:
-                                          "已阻塞：依赖失败或已取消",
-                                      })}
-                                  </div>
+                                />
+                                {group.hasRunning && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500"
+                                  />
                                 )}
-                                {entry.status === "running" && (
-                                  <div className="text-xs text-fg-3">
-                                    {t("collab.queueCancelRunningNote", {
+                                <span className="shrink-0 whitespace-nowrap">
+                                  {projectLabelOf(group.project)}
+                                </span>
+                                <span className="flex min-w-0 whitespace-nowrap text-caption font-normal text-fg-3">
+                                  <span className="min-w-0 truncate">
+                                    {group.project}
+                                  </span>
+                                </span>
+                              </button>
+                            </h3>
+                            <span className="min-w-0 max-w-[55%] truncate whitespace-nowrap text-caption tabular-nums text-fg-2">
+                              {t("collab.queueCounts", {
+                                defaultValue:
+                                  "待处理 {{pending}} · 运行中 {{running}}",
+                                pending: group.pending,
+                                running: group.running,
+                              })}
+                            </span>
+                          </div>
+                          {open && (
+                            <div
+                              id={contentId}
+                              className="divide-y divide-border"
+                            >
+                              {group.entries.map((entry) => {
+                                const queueBusy = cancelQueueTask.isPending;
+                                const statusLabel =
+                                  entry.status === "running"
+                                    ? t("collab.queueStatusRunning", {
+                                        defaultValue: "运行中",
+                                      })
+                                    : t("collab.queueStatusPending", {
+                                        defaultValue: "等待中",
+                                      });
+                                const summary = queueEntrySummary(entry);
+                                const startedMs = entry.startedAt
+                                  ? Date.parse(entry.startedAt)
+                                  : NaN;
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    className="group flex flex-wrap items-center gap-2.5 bg-surface pe-3 ps-4 py-2.5 transition-colors hover:bg-subtle focus-within:bg-subtle"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                        <span className="rounded-full bg-subtle px-2 py-0.5 text-caption font-medium text-fg-1">
+                                          {entry.role}
+                                        </span>
+                                        {entry.status === "running" && (
+                                          <span
+                                            aria-hidden="true"
+                                            className="size-1.5 animate-pulse rounded-full bg-emerald-500"
+                                          />
+                                        )}
+                                        <span
+                                          className={cn(
+                                            "inline-flex items-center rounded-full px-2 py-0.5 text-caption",
+                                            entry.status === "running"
+                                              ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                              : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+                                          )}
+                                        >
+                                          {statusLabel}
+                                        </span>
+                                        {entry.cancelRequested && (
+                                          <span className="text-xs text-warning-text">
+                                            {t("collab.queueCancelRequested", {
+                                              defaultValue: "已请求取消",
+                                            })}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {summary && (
+                                        <div
+                                          className="mt-0.5 truncate text-body text-fg-1"
+                                          title={summary}
+                                        >
+                                          {summary}
+                                        </div>
+                                      )}
+                                      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap text-caption text-fg-2">
+                                        <span>
+                                          {t("collab.queuePriority", {
+                                            defaultValue: "优先级 {{priority}}",
+                                            priority: entry.priority,
+                                          })}
+                                          {" · "}
+                                          {t("collab.queueAttempts", {
+                                            defaultValue:
+                                              "尝试 {{attempts}} 次",
+                                            attempts: entry.attempts,
+                                          })}
+                                          {entry.jobId &&
+                                            ` · job ${entry.jobId.length > 8 ? `${entry.jobId.slice(0, 8)}…` : entry.jobId}`}
+                                          {Number.isFinite(startedMs) && (
+                                            <>
+                                              {" "}
+                                              ·{" "}
+                                              {t("collab.queueStarted", {
+                                                defaultValue: "开始 {{time}}",
+                                                time: formatRelativeTime(
+                                                  startedMs,
+                                                  t,
+                                                ),
+                                              })}
+                                            </>
+                                          )}
+                                        </span>
+                                      </div>
+                                      {entry.blocked && (
+                                        <div className="text-xs text-warning-text">
+                                          {entry.blockedReason ||
+                                            t("collab.queueBlocked", {
+                                              defaultValue:
+                                                "已阻塞：依赖失败或已取消",
+                                            })}
+                                        </div>
+                                      )}
+                                      {entry.status === "running" && (
+                                        <div className="text-xs text-fg-3">
+                                          {t("collab.queueCancelRunningNote", {
+                                            defaultValue:
+                                              "取消运行中的任务会先标记请求，再终止对应 worker 进程树。",
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <Button
+                                      variant="ghost"
+                                      size="compact"
+                                      className="text-fg-2 hover:text-destructive"
+                                      aria-label={t("collab.queueCancelLabel", {
+                                        defaultValue: "取消任务 {{id}}",
+                                        id: entry.id,
+                                      })}
+                                      onClick={() =>
+                                        cancelQueueTask.mutate({
+                                          project: group.project,
+                                          id: entry.id,
+                                        })
+                                      }
+                                      disabled={queueBusy}
+                                    >
+                                      {t("collab.queueCancel", {
+                                        defaultValue: "取消",
+                                      })}
+                                    </Button>
+                                  </div>
+                                );
+                              })}
+                              {group.entries.length === 0 &&
+                                group.runningWorkers.length > 0 && (
+                                  <div
+                                    role="status"
+                                    aria-live="polite"
+                                    className="px-5 py-3 text-sm text-fg-2"
+                                  >
+                                    {t("collab.queueEmptyWorkerRunning", {
                                       defaultValue:
-                                        "取消运行中的任务会先标记请求，再终止对应 worker 进程树。",
+                                        "队列为空；该项目的固定会话仍在运行旧任务（{{role}} / {{job}}）。完成后会自动派发队列任务并唤醒主代理。",
+                                      role:
+                                        group.runningWorkers[0].role || "coder",
+                                      job:
+                                        group.runningWorkers[0].lastJobId ||
+                                        t("collab.queueWorkerUnknownJob", {
+                                          defaultValue: "任务 ID 未知",
+                                        }),
                                     })}
                                   </div>
                                 )}
-                              </div>
-                              {(entry.status === "pending" ||
-                                entry.status === "running") && (
-                                <Button
-                                  variant="ghost"
-                                  size="compact"
-                                  className="text-fg-2 hover:text-destructive"
-                                  aria-label={t("collab.queueCancelLabel", {
-                                    defaultValue: "取消任务 {{id}}",
-                                    id: entry.id,
-                                  })}
-                                  onClick={() =>
-                                    cancelQueueTask.mutate(entry.id)
-                                  }
-                                  disabled={queueBusy}
-                                >
-                                  {t("collab.queueCancel", {
-                                    defaultValue: "取消",
-                                  })}
-                                </Button>
-                              )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </section>
@@ -1543,7 +1556,8 @@ export function CollabAgentPage({
                               >
                                 {projectGroup.workers.map((worker) => {
                                   const readOnly =
-                                    worker.accessMode === "read-only";
+                                    effectiveWorkerAccessMode(worker) ===
+                                    "read-only";
                                   const isRunning =
                                     worker.lastStatus === "running" ||
                                     worker.lastStatus === "queued";

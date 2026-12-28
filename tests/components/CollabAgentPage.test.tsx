@@ -30,11 +30,15 @@ const selectCategory = async (label: string) => {
   fireEvent.click(await screen.findByRole("tab", { name: label }));
 };
 
+const toggleFixedProject = async (name: RegExp) => {
+  fireEvent.click(await screen.findByRole("button", { name }));
+};
+
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.7.0",
-  installedBridgeVersion: "1.7.0",
+  bridgeVersion: "1.8.0",
+  installedBridgeVersion: "1.8.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -85,8 +89,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.7.0",
-      installedSkillVersion: "1.7.0",
+      skillVersion: "1.8.0",
+      installedSkillVersion: "1.8.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -94,8 +98,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.7.0",
-      installedSkillVersion: "1.7.0",
+      skillVersion: "1.8.0",
+      installedSkillVersion: "1.8.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -103,8 +107,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.7.0",
-      installedSkillVersion: "1.7.0",
+      skillVersion: "1.8.0",
+      installedSkillVersion: "1.8.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -116,6 +120,7 @@ const defaultQueue = () => ({
   entries: [
     {
       id: "q-pending",
+      brief: "TASK_OK queue-pending-brief",
       role: "coder",
       status: "pending",
       priority: 5,
@@ -128,6 +133,7 @@ const defaultQueue = () => ({
     },
     {
       id: "q-running",
+      brief: "TASK_OK queue-running-brief",
       role: "explore",
       status: "running",
       priority: 0,
@@ -140,6 +146,7 @@ const defaultQueue = () => ({
     },
     {
       id: "q-done",
+      brief: "TASK_OK queue-done-brief",
       role: "coder",
       status: "done",
       priority: 0,
@@ -152,6 +159,7 @@ const defaultQueue = () => ({
     },
     {
       id: "q-failed",
+      brief: "TASK_FAIL queue-failed-brief",
       role: "builder",
       status: "failed",
       priority: 0,
@@ -164,6 +172,7 @@ const defaultQueue = () => ({
     },
     {
       id: "q-blocked",
+      brief: "TASK_OK queue-blocked-brief",
       role: "reviewer",
       status: "pending",
       priority: 0,
@@ -208,6 +217,7 @@ function mockApi(
     modelsError?: Error;
     nextStatus?: Partial<typeof baseStatus>;
     queue?: ReturnType<typeof defaultQueue>;
+    queues?: Record<string, ReturnType<typeof defaultQueue>>;
   } = {},
 ) {
   const current = { ...baseStatus, ...statusOverride };
@@ -271,7 +281,9 @@ function mockApi(
       });
     }
     if (command === "get_collab_queue") {
-      return Promise.resolve(structuredClone(queueState));
+      return Promise.resolve(
+        structuredClone(options.queues?.[args?.project] ?? queueState),
+      );
     }
     if (command === "set_collab_project_mode") {
       queueState = { ...queueState, mode: args?.mode };
@@ -373,13 +385,15 @@ describe("CollabAgentPage", () => {
     expect(
       screen.queryByText(/Codex 使用 Skill \+ Shell/),
     ).not.toBeInTheDocument();
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
     expect(
-      screen.getByText("Fixed login flow and verified tests."),
+      await screen.findByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.7.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.7.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.8.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.8.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -398,6 +412,8 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("已完成")).toBeInTheDocument();
     expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
     expect(screen.queryByText(/唤醒 唤醒失败/)).not.toBeInTheDocument();
@@ -417,6 +433,8 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
     expect(await screen.findAllByText("失败")).not.toHaveLength(0);
     expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
     expect(screen.getByText("Task failed.")).toBeInTheDocument();
@@ -580,8 +598,8 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.7.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.7.0")).toBeInTheDocument();
+    expect(screen.getByText("桥接器版本 unknown -> 1.8.0")).toBeInTheDocument();
+    expect(screen.getByText("Skill 版本 unknown -> 1.8.0")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -691,7 +709,7 @@ describe("CollabAgentPage", () => {
     expect(screen.getByText("claude-running")).toBeInTheDocument();
   });
 
-  it("shows all project rows by default when nothing is running", async () => {
+  it("keeps all project groups collapsed by default when nothing is running and expands on click", async () => {
     mockApi({
       workerCount: 3,
       workers: [
@@ -720,7 +738,14 @@ describe("CollabAgentPage", () => {
       ],
     });
     renderPage();
+    await selectCategory("固定会话");
 
+    const toggle = await screen.findByRole("button", { name: /D:\/project/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("opencode-recent")).not.toBeInTheDocument();
+    expect(screen.queryByText("codex-old")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
     expect(await screen.findByText("opencode-recent")).toBeInTheDocument();
     expect(screen.getByText("codex-old")).toBeInTheDocument();
     expect(screen.getByText("unknown-session")).toBeInTheDocument();
@@ -750,7 +775,8 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     const search = await screen.findByLabelText("搜索固定会话");
-    expect(screen.getByText("codex-session")).toBeInTheDocument();
+    // 无运行任务时默认收起；搜索命中时自动展开。
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: "explore" } });
     expect(screen.getByText("explore-session")).toBeInTheDocument();
@@ -785,7 +811,7 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    expect(await screen.findByText("codex-session")).toBeInTheDocument();
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     expect(screen.getByText("claude-session")).toBeInTheDocument();
@@ -799,6 +825,9 @@ describe("CollabAgentPage", () => {
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    // 清除筛选后无运行任务，项目组回到默认收起。
+    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    await toggleFixedProject(/D:\/project/);
     expect(screen.getByText("codex-session")).toBeInTheDocument();
     expect(screen.getByText("claude-session")).toBeInTheDocument();
   });
@@ -911,6 +940,7 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("builder-session-1")).toBeInTheDocument();
     expect(screen.getAllByText(/builder/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "更换固定会话" }));
@@ -1058,14 +1088,17 @@ describe("CollabAgentPage", () => {
     );
   });
 
-  it("shows project mode switch, queue counts and entries with blocked reason and truncated job id", async () => {
+  it("groups active queue tasks by project without mode controls or failed counts", async () => {
     renderPage();
     await selectCategory("队列任务");
     expect(
       await screen.findByRole("heading", { name: "队列任务" }),
     ).toBeInTheDocument();
     expect(await screen.findByText(/待处理 2 · 运行中 1/)).toBeInTheDocument();
-    expect(screen.getByText("失败 1")).toBeInTheDocument();
+    expect(screen.queryByText("失败 1")).not.toBeInTheDocument();
+    expect(
+      screen.queryAllByText(/失败 \d/).filter((el) => !el.closest(".sr-only")),
+    ).toHaveLength(0);
     expect(
       screen.queryAllByText(/已取消/).filter((el) => !el.closest(".sr-only")),
     ).toHaveLength(0);
@@ -1073,6 +1106,20 @@ describe("CollabAgentPage", () => {
     expect(screen.queryByText(/job-failed/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "重试任务 q-failed" }),
+    ).not.toBeInTheDocument();
+    // 不再有项目下拉与模式切换控件（固定为队列协作）。
+    expect(
+      screen.queryByRole("combobox", { name: "项目" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("项目模式")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "单 coder" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "队列协作" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "主多子协作" }),
     ).not.toBeInTheDocument();
     expect(api.invoke).toHaveBeenCalledWith("get_collab_queue", {
       project: "D:/project",
@@ -1083,70 +1130,113 @@ describe("CollabAgentPage", () => {
     expect(screen.getByText(/job job-runn…/)).toBeInTheDocument();
     expect(screen.getByText(/优先级 5/)).toBeInTheDocument();
     expect(screen.getByText(/尝试 1 次/)).toBeInTheDocument();
+    expect(screen.getByText("TASK_OK queue-running-brief")).toBeInTheDocument();
 
+    // 项目组头可折叠：收起后行隐藏，再展开恢复。
+    const toggle = screen.getByRole("button", { name: /D:\/project/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(
-      screen.queryByRole("button", { name: "主多子协作" }),
+      screen.queryByText("TASK_OK queue-running-brief"),
     ).not.toBeInTheDocument();
+    fireEvent.click(toggle);
     expect(
-      screen.getByRole("button", { name: "单 coder" }),
+      await screen.findByText("TASK_OK queue-running-brief"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
-    await waitFor(() =>
-      expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
-        project: "D:/project",
-        mode: "queue",
-      }),
-    );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      ),
-    );
   });
 
-  it("keeps the old project mode when switching fails", async () => {
-    mockApi();
-    api.invoke.mockImplementation((command: string, args?: any) => {
-      if (command === "set_collab_project_mode") {
-        return Promise.reject(new Error("mode switch failed"));
-      }
-      if (command === "get_collab_queue") {
-        return Promise.resolve(defaultQueue());
-      }
-      if (command === "get_collab_status") return Promise.resolve(baseStatus);
-      if (command === "list_collab_pi_models") return Promise.resolve(models);
-      return Promise.resolve(baseStatus);
-      void args;
-    });
+  it("shows multiple projects as collapsible queue groups with running projects expanded first", async () => {
+    mockApi(
+      {
+        workers: [
+          baseStatus.workers[0],
+          {
+            ...baseStatus.workers[0],
+            project: "D:/other",
+            role: "builder",
+            sessionId: "other-session",
+            lastStatus: "done",
+          },
+        ],
+      },
+      {
+        queues: {
+          "D:/project": defaultQueue(),
+          "D:/other": {
+            project: "D:/other",
+            mode: "queue",
+            entries: [
+              {
+                id: "q-other-pending",
+                brief: "TASK_OK other-pending-brief",
+                role: "builder",
+                status: "pending",
+                priority: 0,
+                attempts: 0,
+                blocked: false,
+                blockedReason: "",
+                cancelRequested: false,
+                jobId: "",
+                createdAt: "2026-01-01T00:05:00.000Z",
+              },
+              {
+                id: "q-other-failed",
+                brief: "TASK_FAIL other-failed-brief",
+                role: "builder",
+                status: "failed",
+                priority: 0,
+                attempts: 1,
+                blocked: false,
+                blockedReason: "",
+                cancelRequested: false,
+                jobId: "job-other-failed",
+                createdAt: "2026-01-01T00:06:00.000Z",
+              },
+            ],
+            counts: {
+              pending: 1,
+              running: 0,
+              done: 0,
+              failed: 1,
+              cancelled: 0,
+            },
+          },
+        },
+      },
+    );
     renderPage();
     await selectCategory("队列任务");
-    await screen.findByText(/待处理 2 · 运行中 1/);
-    fireEvent.click(screen.getByRole("button", { name: "队列协作" }));
-    await waitFor(() =>
-      expect(api.invoke).toHaveBeenCalledWith("set_collab_project_mode", {
-        project: "D:/project",
-        mode: "queue",
-      }),
-    );
-    expect(screen.getByRole("button", { name: "队列协作" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+
+    // 运行中的项目组默认展开并显示其活跃行。
     expect(
-      screen.queryByRole("button", { name: "主多子协作" }),
+      await screen.findByText("TASK_OK queue-running-brief"),
+    ).toBeInTheDocument();
+    const projectToggle = screen.getByRole("button", { name: /D:\/project/ });
+    expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+
+    // 待处理项目组存在但默认收起，展开后才显示其行；失败行不显示。
+    const otherToggle = screen.getByRole("button", { name: /D:\/other/ });
+    expect(otherToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByText("TASK_OK other-pending-brief"),
     ).not.toBeInTheDocument();
+    fireEvent.click(otherToggle);
+    expect(
+      await screen.findByText("TASK_OK other-pending-brief"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/other-failed-brief/)).not.toBeInTheDocument();
+    expect(screen.queryByText("失败 1")).not.toBeInTheDocument();
+    expect(api.invoke).toHaveBeenCalledWith("get_collab_queue", {
+      project: "D:/other",
+    });
   });
 
   it("cancels pending and running queue tasks and hides finished entries", async () => {
     renderPage();
     await selectCategory("队列任务");
     await screen.findByText(/待处理 2 · 运行中 1/);
-    expect(screen.getByText("失败 1")).toBeInTheDocument();
+    expect(screen.queryByText("失败 1")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "重试任务 q-failed" }),
     ).not.toBeInTheDocument();
@@ -1205,8 +1295,9 @@ describe("CollabAgentPage", () => {
       },
     );
     renderPage();
-    expect(await screen.findByText("暂无队列任务。")).toBeInTheDocument();
-    expect(screen.getByText(/待处理 0 · 运行中 0/)).toBeInTheDocument();
+    await selectCategory("队列任务");
+    expect(await screen.findByText("暂无活跃队列任务。")).toBeInTheDocument();
+    expect(screen.queryByText(/待处理 \d/)).not.toBeInTheDocument();
     expect(
       screen.queryAllByText(/已取消/).filter((el) => !el.closest(".sr-only")),
     ).toHaveLength(0);
@@ -1241,7 +1332,7 @@ describe("CollabAgentPage", () => {
     expect(notice).toHaveTextContent(
       "队列为空；该项目的固定会话仍在运行旧任务（coder / job-direct-9）。完成后会自动派发队列任务并唤醒主代理。",
     );
-    expect(screen.queryByText("暂无队列任务。")).not.toBeInTheDocument();
+    expect(screen.queryByText("暂无活跃队列任务。")).not.toBeInTheDocument();
   });
 
   it("keeps the plain empty state when the project's workers are finished", async () => {
@@ -1260,7 +1351,7 @@ describe("CollabAgentPage", () => {
     );
     renderPage();
     await selectCategory("队列任务");
-    expect(await screen.findByText("暂无队列任务。")).toBeInTheDocument();
+    expect(await screen.findByText("暂无活跃队列任务。")).toBeInTheDocument();
     expect(screen.queryByText(/仍在运行旧任务/)).not.toBeInTheDocument();
   });
 
@@ -1291,9 +1382,9 @@ describe("CollabAgentPage", () => {
       const queueCalls = () =>
         api.invoke.mock.calls.filter(([cmd]) => cmd === "get_collab_queue")
           .length;
-      // 其他分类（概览）不轮询。
+      // 其他分类（概览）不查询也不轮询。
       const beforeQueueTab = queueCalls();
-      expect(beforeQueueTab).toBeGreaterThanOrEqual(1);
+      expect(beforeQueueTab).toBe(0);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(9000);
       });
@@ -1326,9 +1417,7 @@ describe("CollabAgentPage", () => {
   it("shows the no-project queue state without requesting the queue", async () => {
     mockApi({ workers: [] });
     renderPage();
-    expect(
-      await screen.findByText("需要先选择或激活一个项目后查看队列。"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("暂无活跃队列任务。")).toBeInTheDocument();
     expect(api.invoke).not.toHaveBeenCalledWith(
       "get_collab_queue",
       expect.anything(),
@@ -1378,8 +1467,8 @@ describe("CollabAgentPage", () => {
       name: "队列说明",
     });
     expect(
-      await screen.findByRole("button", { name: "项目模式说明" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "项目模式说明" }),
+    ).not.toBeInTheDocument();
 
     // Before hovering, only HelpTip's sr-only copy is present; no card.
     expect(
@@ -1459,6 +1548,11 @@ describe("CollabAgentPage", () => {
     const projectToggle = await screen.findByRole("button", {
       name: /D:\/project/,
     });
+    // 无运行任务时默认收起。
+    expect(projectToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+
+    fireEvent.click(projectToggle);
     expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     // 不再有内层主代理组头：只剩筛选 chip 这一个 Codex 按钮；
     // 行内以文本标签标明主代理。
@@ -1474,10 +1568,79 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("expands every project with running workers by default and keeps idle projects collapsed", async () => {
+    mockApi({
+      workerCount: 3,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/project",
+          sessionId: "session-running-a",
+          lastStatus: "running",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/other",
+          role: "builder",
+          sessionId: "session-queued-b",
+          lastStatus: "queued",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/third",
+          role: "reviewer",
+          sessionId: "session-done-c",
+          lastStatus: "done",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+
+    const toggleFor = (pattern: RegExp) =>
+      screen.getByRole("button", { name: pattern });
+    expect(
+      await screen.findByRole("button", { name: /D:\/project/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(toggleFor(/D:\/other/)).toHaveAttribute("aria-expanded", "true");
+    expect(toggleFor(/D:\/third/)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("session-running-a")).toBeInTheDocument();
+    expect(screen.getByText("session-queued-b")).toBeInTheDocument();
+    expect(screen.queryByText("session-done-c")).not.toBeInTheDocument();
+
+    // 手动展开空闲项目、收起运行项目仍有效。
+    fireEvent.click(toggleFor(/D:\/third/));
+    expect(screen.getByText("session-done-c")).toBeInTheDocument();
+    fireEvent.click(toggleFor(/D:\/project/));
+    expect(screen.queryByText("session-running-a")).not.toBeInTheDocument();
+    expect(screen.getByText("session-queued-b")).toBeInTheDocument();
+  });
+
+  it("labels a built-in read-only role as read-only even when old state says exclusive", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          role: "explore",
+          accessMode: "exclusive",
+          sessionId: "explore-session",
+          lastStatus: "done",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
+    expect(await screen.findByText("explore-session")).toBeInTheDocument();
+    expect(screen.getByText("只读并行")).toBeInTheDocument();
+    expect(screen.queryByText("独占可写/执行")).not.toBeInTheDocument();
+  });
+
   it("opens the fixed worker's Pi session history", async () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
     await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
     const button = await screen.findByRole("button", {
       name: "查看会话历史",
     });
