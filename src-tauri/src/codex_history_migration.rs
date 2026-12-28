@@ -123,46 +123,70 @@ pub struct CodexProviderTemplateBucketMigrationOutcome {
 pub fn maybe_migrate_codex_third_party_history_provider_bucket(
     db: &Database,
 ) -> Result<CodexHistoryProviderBucketMigrationOutcome, AppError> {
-    if crate::settings::is_codex_third_party_history_provider_bucket_migrated() {
+    // 来源 = AIswitch 数据库里已知的旧三方 provider id + 当前 live 配置中
+    // 非激活、非 AIswitch 托管、base_url 指向本机回环网关的残留 provider id
+    // （如被其他本地工具改写过入口地址的条目）。迁移记录已有的 id 不重复处理；
+    // 之后新出现的此类 id 会以增量形式补迁，不必等整体迁移版本升级。
+    let mut source_provider_ids = collect_source_model_provider_ids(db)?;
+    source_provider_ids.extend(collect_live_loopback_gateway_provider_ids());
+
+    let record = crate::settings::codex_third_party_history_provider_bucket_record();
+    let already_recorded: BTreeSet<String> = record
+        .as_ref()
+        .map(|record| record.source_provider_ids.iter().cloned().collect())
+        .unwrap_or_default();
+    let pending: BTreeSet<String> = source_provider_ids
+        .difference(&already_recorded)
+        .filter(|id| *id != CC_SWITCH_CODEX_MODEL_PROVIDER_ID)
+        .cloned()
+        .collect();
+
+    if pending.is_empty() {
+        if record.is_none() {
+            crate::settings::mark_codex_third_party_history_provider_bucket_migrated(
+                CodexThirdPartyHistoryProviderBucketMigration {
+                    completed_at: Utc::now().to_rfc3339(),
+                    target_provider_id: CC_SWITCH_CODEX_MODEL_PROVIDER_ID.to_string(),
+                    source_provider_ids: Vec::new(),
+                    migrated_jsonl_files: 0,
+                    migrated_state_rows: 0,
+                    scanned_history_files: true,
+                },
+            )?;
+            return Ok(CodexHistoryProviderBucketMigrationOutcome {
+                skipped_reason: Some("no_third_party_provider_ids".to_string()),
+                ..Default::default()
+            });
+        }
         return Ok(CodexHistoryProviderBucketMigrationOutcome {
             skipped_reason: Some("already_migrated".to_string()),
             ..Default::default()
         });
     }
 
-    let source_provider_ids = collect_source_model_provider_ids(db)?;
-    if source_provider_ids.is_empty() {
-        crate::settings::mark_codex_third_party_history_provider_bucket_migrated(
-            CodexThirdPartyHistoryProviderBucketMigration {
-                completed_at: Utc::now().to_rfc3339(),
-                target_provider_id: CC_SWITCH_CODEX_MODEL_PROVIDER_ID.to_string(),
-                source_provider_ids: Vec::new(),
-                migrated_jsonl_files: 0,
-                migrated_state_rows: 0,
-                scanned_history_files: true,
-            },
-        )?;
-        return Ok(CodexHistoryProviderBucketMigrationOutcome {
-            skipped_reason: Some("no_third_party_provider_ids".to_string()),
-            ..Default::default()
-        });
-    }
-
     let backup_root = migration_backup_root(MIGRATION_NAME);
     let codex_dir = get_codex_config_dir();
-    let migrated_jsonl_files =
-        migrate_codex_jsonl_files(&codex_dir, &source_provider_ids, &backup_root)?;
-    let migrated_state_rows =
-        migrate_codex_state_dbs(&codex_dir, &source_provider_ids, &backup_root)?;
+    let migrated_jsonl_files = migrate_codex_jsonl_files(&codex_dir, &pending, &backup_root)?;
+    let migrated_state_rows = migrate_codex_state_dbs(&codex_dir, &pending, &backup_root)?;
 
-    let source_provider_ids_vec: Vec<String> = source_provider_ids.iter().cloned().collect();
+    let mut all_recorded = already_recorded;
+    all_recorded.extend(source_provider_ids.iter().cloned());
+    let source_provider_ids_vec: Vec<String> = pending.iter().cloned().collect();
     crate::settings::mark_codex_third_party_history_provider_bucket_migrated(
         CodexThirdPartyHistoryProviderBucketMigration {
             completed_at: Utc::now().to_rfc3339(),
             target_provider_id: CC_SWITCH_CODEX_MODEL_PROVIDER_ID.to_string(),
-            source_provider_ids: source_provider_ids_vec.clone(),
-            migrated_jsonl_files,
-            migrated_state_rows,
+            source_provider_ids: all_recorded.into_iter().collect(),
+            migrated_jsonl_files: record
+                .as_ref()
+                .map(|record| record.migrated_jsonl_files)
+                .unwrap_or_default()
+                + migrated_jsonl_files,
+            migrated_state_rows: record
+                .as_ref()
+                .map(|record| record.migrated_state_rows)
+                .unwrap_or_default()
+                + migrated_state_rows,
             scanned_history_files: true,
         },
     )?;
@@ -173,6 +197,72 @@ pub fn maybe_migrate_codex_third_party_history_provider_bucket(
         migrated_state_rows,
         skipped_reason: None,
     })
+}
+
+/// 内置 provider id：没有 model_provider 时的默认桶（openai）与 Codex 自带
+/// 的本地 provider，不参与历史桶迁移。
+const CODEX_BUILTIN_MODEL_PROVIDER_IDS: &[&str] = &["openai", "ollama", "lmstudio"];
+
+/// 收集 live 配置中“休眠的本机回环网关”provider id：条目存在、`base_url`
+/// 指向 127.0.0.1 / localhost / ::1，但它不是当前激活的 provider，也不是
+/// AIswitch 托管的 custom / 官方代理 id。这类条目通常是其他本地工具接管时
+/// 改写的残留入口，旧线程一旦按它恢复就会被路由到那个本地网关。
+fn collect_live_loopback_gateway_provider_ids() -> BTreeSet<String> {
+    let Ok(config_text) = read_codex_config_text() else {
+        return BTreeSet::new();
+    };
+    live_loopback_gateway_provider_ids_from_config(&config_text)
+}
+
+fn live_loopback_gateway_provider_ids_from_config(config_text: &str) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let Ok(doc) = config_text.parse::<DocumentMut>() else {
+        return ids;
+    };
+    let active_provider_id = doc
+        .get("model_provider")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let Some(providers) = doc.get("model_providers").and_then(|item| item.as_table()) else {
+        return ids;
+    };
+    for (provider_id, provider_item) in providers.iter() {
+        let provider_id = provider_id.trim();
+        if provider_id.is_empty()
+            || Some(provider_id) == active_provider_id
+            || provider_id == CC_SWITCH_CODEX_MODEL_PROVIDER_ID
+            || provider_id == CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID
+            || CODEX_BUILTIN_MODEL_PROVIDER_IDS
+                .iter()
+                .any(|builtin| builtin.eq_ignore_ascii_case(provider_id))
+        {
+            continue;
+        }
+        let Some(base_url) = provider_item.get("base_url").and_then(|item| item.as_str()) else {
+            continue;
+        };
+        if is_loopback_base_url(base_url) {
+            ids.insert(provider_id.to_string());
+        }
+    }
+    ids
+}
+
+fn is_loopback_base_url(base_url: &str) -> bool {
+    let after_scheme = base_url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(base_url);
+    let authority = after_scheme.split('/').next().unwrap_or("").trim();
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    }
+    .trim()
+    .to_ascii_lowercase();
+    host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
 pub fn maybe_migrate_codex_provider_template_bucket(
@@ -1621,6 +1711,88 @@ mod tests {
 
     fn source_ids(values: &[&str]) -> BTreeSet<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn collects_dormant_loopback_gateway_providers_from_live_config() {
+        // 回归：其他本地工具把某个 provider 条目的 base_url 改成本机回环网关后，
+        // 按该条目恢复的旧线程会被路由到那个本地网关（如 magpie 类残留）。
+        // 收集规则是通用的回环判定，不依赖具体工具名或端口。
+        let config = r#"model_provider = "custom"
+model = "gpt-test"
+
+[model_providers.codex_local_access]
+name = "Azure OpenAI"
+base_url = "http://127.0.0.1:4999/v1"
+wire_api = "responses"
+
+[model_providers.magpie-entry]
+name = "local gateway"
+base_url = "http://localhost:8231/v1"
+
+[model_providers.remote-relay]
+name = "Remote Relay"
+base_url = "https://relay.example.com/v1"
+
+[model_providers.custom]
+name = "custom"
+base_url = "https://switch.example.com/v1"
+"#;
+        assert_eq!(
+            live_loopback_gateway_provider_ids_from_config(config),
+            source_ids(&["codex_local_access", "magpie-entry"])
+        );
+
+        // 当前激活的就是回环网关条目时不收集（用户正在主动使用它）。
+        let active_loopback = r#"model_provider = "codex_local_access"
+
+[model_providers.codex_local_access]
+base_url = "http://127.0.0.1:4999/v1"
+"#;
+        assert!(live_loopback_gateway_provider_ids_from_config(active_loopback).is_empty());
+
+        // AIswitch 托管 id 与内置 id 永不收集。
+        let managed = r#"model_provider = "custom"
+
+[model_providers.custom]
+base_url = "http://127.0.0.1:15721/codex"
+
+[model_providers.cc-switch-official]
+base_url = "http://127.0.0.1:15721/codex"
+
+[model_providers.ollama]
+base_url = "http://localhost:11434/v1"
+"#;
+        assert!(live_loopback_gateway_provider_ids_from_config(managed).is_empty());
+        assert!(live_loopback_gateway_provider_ids_from_config("not toml [").is_empty());
+    }
+
+    #[test]
+    fn loopback_base_url_matches_local_hosts_only() {
+        assert!(is_loopback_base_url("http://127.0.0.1:3425/v1"));
+        assert!(is_loopback_base_url("http://localhost:4999"));
+        assert!(is_loopback_base_url("http://[::1]:8080/v1"));
+        assert!(!is_loopback_base_url("https://subsg.midnight.de5.net/v1"));
+        assert!(!is_loopback_base_url("http://127000.example.com/v1"));
+    }
+
+    #[test]
+    fn rewrites_session_meta_for_arbitrary_loopback_gateway_provider() {
+        let line = r#"{"type":"session_meta","payload":{"id":"t1","model_provider":"codex_local_access"}}"#;
+        let rewritten = rewrite_codex_session_meta_line(
+            line,
+            &source_ids(&["codex_local_access"]).into_iter().collect(),
+            CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
+        )
+        .expect("meta line rewritten");
+        assert!(rewritten.contains(r#""model_provider":"custom""#));
+        // 未列入来源的 id 不改写。
+        assert!(rewrite_codex_session_meta_line(
+            line,
+            &source_ids(&["someone-else"]).into_iter().collect(),
+            CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
+        )
+        .is_none());
     }
 
     #[test]

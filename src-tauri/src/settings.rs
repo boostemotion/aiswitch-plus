@@ -1732,6 +1732,19 @@ pub fn is_codex_third_party_history_provider_bucket_migrated() -> bool {
         .is_some_and(|m| m.scanned_history_files)
 }
 
+pub fn codex_third_party_history_provider_bucket_record(
+) -> Option<CodexThirdPartyHistoryProviderBucketMigration> {
+    get_settings()
+        .local_migrations
+        .as_ref()
+        .and_then(|migrations| {
+            migrations
+                .codex_third_party_history_provider_bucket_v1
+                .clone()
+        })
+        .filter(|record| record.scanned_history_files)
+}
+
 pub fn mark_codex_third_party_history_provider_bucket_migrated(
     migration: CodexThirdPartyHistoryProviderBucketMigration,
 ) -> Result<(), AppError> {

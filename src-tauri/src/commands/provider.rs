@@ -242,6 +242,16 @@ fn switch_provider_internal(
         .flatten();
     let mut result = ProviderService::switch(state, app_type.clone(), id)?;
     if matches!(app_type, AppType::Codex) {
+        // 切换到 custom 桶后，把留在其他本地回环网关/旧桶里的线程增量迁进
+        // custom，使旧线程跟随刚切换的目标供应商；没有待迁来源时这是廉价空转。
+        // 迁移失败只告警，不回滚已成功的切换。
+        let current_bucket = crate::codex_history_migration::codex_live_history_bucket();
+        if current_bucket.as_deref() == Some(crate::codex_config::CC_SWITCH_CODEX_MODEL_PROVIDER_ID)
+        {
+            if let Err(error) = crate::codex_history_migration::maybe_migrate_codex_third_party_history_provider_bucket(&state.db) {
+                log::warn!("Codex 历史桶切换后增量迁移失败: {error}");
+            }
+        }
         result.codex_history_split = crate::codex_history_migration::codex_history_split_hint(
             codex_bucket_before.as_deref(),
         );
