@@ -16,6 +16,9 @@
 - 聚合继续使用官方 Stack：选哪家发哪家，不自动故障转移，AIswitch+ 需保持运行。
 - 独立插件市场不恢复，插件安装、卸载、启停由各 Agent 官方 CLI 负责。
 - 旧版账号文件导入/预览/去重、加密目录、列表管理及手动健康检查不恢复；官方 OAuth 账号中心不能代替独立文件账号管理。
+- 协作代理固定 Pi Worker 支持角色定义库与能力分层、single/queue 模式队列、主/备模型及独立思考档位（连续失败达阈值才降级）和桥接器/Skill 版本比较防降级。
+- 会话历史支持本地自定义标题/重命名（只写 AIswitch+ 本地数据库，不改原文件），并隐藏子代理/子会话与协作 Worker 会话；OpenCode 模型拉取可识别嵌套 reasoning effort（含 deepseek 档位兜底）并清理 V2 遗留 `setCacheKey`。
+- 当前上游底座为 CC Switch `4.0.65`，基线、移植与验证记录见[上游基线与验证记录](./maintenance/upstream-rebuild-zh.md)。
 
 ## 平台差异
 

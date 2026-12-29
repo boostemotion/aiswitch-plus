@@ -2,11 +2,32 @@
   "version": "4.0.65.3",
   "items": [
     {
+      "type": "improve",
+      "zh": "主备模型可配独立思考档位，连续失败达阈值才降级",
+      "zh-TW": "主備模型可設獨立思考檔位，連續失敗達閾值才降級",
+      "en": "Separate thinking levels for primary and fallback models; fallback starts after repeated failures",
+      "ja": "メインと予備モデルで思考レベルを個別設定、連続失敗後に予備へ切替"
+    },
+    {
       "type": "new",
-      "zh": "可配置备用模型，主模型连续失败达阈值后自动降级",
-      "zh-TW": "可配置備用模型，主模型連續失敗達閾值後自動降級",
-      "en": "Optional fallback model kicks in after repeated primary failures",
-      "ja": "予備モデルを設定可能、主モデルの連続失敗後に自動で切替"
+      "zh": "会话历史支持本地重命名，不改原始会话文件",
+      "zh-TW": "工作階段歷史支援本機重新命名，不改原始檔案",
+      "en": "Rename sessions locally without changing original session files",
+      "ja": "セッション履歴をローカルで名前変更、元ファイルは変更しません"
+    },
+    {
+      "type": "improve",
+      "zh": "会话历史隐藏子代理、子会话与协作 Worker 子会话",
+      "zh-TW": "工作階段歷史隱藏子代理、子工作階段與協作 Worker 子工作階段",
+      "en": "Session history hides subagent, child, and collab worker sessions",
+      "ja": "セッション履歴でサブエージェントや協業ワーカーの子セッションを非表示"
+    },
+    {
+      "type": "fix",
+      "zh": "模型拉取识别嵌套思考档位，deepseek 变体兜底 low/high/max",
+      "zh-TW": "模型拉取識別巢狀檔位，deepseek 變體兜底 low/high/max",
+      "en": "Model fetch reads nested reasoning efforts and falls back to low/high/max for deepseek variants",
+      "ja": "ネスト思考設定を認識し deepseek 変種は low/high/max に"
     },
     {
       "type": "fix",
@@ -24,10 +45,10 @@
     },
     {
       "type": "improve",
-      "zh": "固定会话保留主代理一键启动、复制恢复命令和更换会话",
-      "zh-TW": "固定會話保留主代理一鍵啟動、複製恢復命令和更換會話",
-      "en": "Fixed-session rows keep main-agent launch, resume copy, and replace actions",
-      "ja": "固定セッション行でメインエージェント起動・復元コピー・差し替えを維持"
+      "zh": "固定会话分组标题行可一键启动或复制主代理恢复命令",
+      "zh-TW": "固定會話分組標題列可一鍵啟動或複製主代理恢復命令",
+      "en": "Fixed-session group headers host main-agent launch and resume-copy actions",
+      "ja": "固定セッション見出し行からメインエージェントの起動・復元コピーが可能に"
     },
     {
       "type": "fix",
@@ -42,6 +63,13 @@
       "zh-TW": "修復 OpenCode 快取標記被上游拒絕的問題",
       "en": "Fixes OpenCode cache key being rejected by the upstream API",
       "ja": "OpenCodeのキャッシュキーが上流APIで拒否される問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "已合并上游 4.0.65：Grok Build Desktop 与用量导出",
+      "zh-TW": "已合併上游 4.0.65：Grok Build Desktop 與用量匯出",
+      "en": "Merged upstream 4.0.65: Grok Build Desktop, usage export, and more",
+      "ja": "上流 4.0.65 を統合、Grok Build Desktop と使用量エクスポートなど"
     }
   ]
 }

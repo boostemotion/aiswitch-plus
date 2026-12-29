@@ -16,12 +16,12 @@
 ## 计划保留的 AIswitch+ 增强
 
 - **版本与更新**：保留 AIswitch+ 自身版本检查和上游 CC Switch 跟进提醒，并在“设置 → 关于”中分开显示。Linux 发布后，AppImage 可做原地自更新；deb/rpm 只做版本提示并交给系统包管理器或打开 Releases 页面。
-- **模型能力自动匹配**：从供应商接口、预设、Pi、OpenCode、models.dev、本地目录和 OpenRouter 等来源自动补齐上下文窗口、最大输出、推理/识图能力和思考档位，保留手填值与明确关闭状态。请求日志思考强度使用官方 4.0.58 原生能力。
-- **会话历史与废纸篓**：保留 Codex 历史 ZIP 导入导出及可见性修复、文件会话废纸篓和 OpenCode V1/V2 官方命令删除；路径改用 Linux 的 XDG / 默认配置目录，其他原生存储按各自能力处理。
+- **模型能力自动匹配**：从供应商接口、预设、Pi、OpenCode、models.dev、本地模型目录和 OpenRouter 等来源自动补齐上下文窗口、最大输出、推理/识图能力和思考档位，保留手填值与明确关闭状态；支持解析供应商 `/models` 的嵌套 `capabilities.reasoning.effort` 与 deepseek 变体档位兜底，OpenCode V2 配置会把遗留 `setCacheKey` 迁移为 `compatibility.supportsPromptCacheKey` 并避免作为请求参数发送。请求日志思考强度使用官方 4.0.58 原生能力。
+- **会话历史与废纸篓**：保留 Codex 历史 ZIP 导入导出及可见性修复、文件会话废纸篓和 OpenCode V1/V2 官方命令删除；支持会话历史本地自定义标题/重命名（仅保存 AIswitch+ 本地数据库标记，不改原文件，可搜索、可恢复原题），并在列表/计数/搜索中隐藏子代理、子会话与协作 Worker 会话；路径改用 Linux 的 XDG / 默认配置目录，其他原生存储按各自能力处理。
 - **可移植恢复命令**：从会话列表和阅读器复制或直接打开“进入项目目录并恢复会话”的命令；Linux 使用 POSIX shell 语法，不使用 Windows 的 `Set-Location` 和 PowerShell 环境变量写法。
 - **YOLO**：保留 Claude Code / Codex 的单独或一键开关、状态检查、自动备份和最近备份保留，备份位置按 Linux 配置目录调整。
 - **完成通知**：保留 Codex、Claude Code、OpenCode、Pi、Oh My Pi、Antigravity CLI 的完成/错误通知、测试通知、增量扫描和去重；通知方式改用 Linux 桌面通知。
-- **协作代理**：保留项目级激活、为 Codex / Claude Code / OpenCode 安装更新或卸载 Skill、固定 Pi Worker（`explore`/`reviewer` 只读研究角色可运行只读 shell 搜索，禁止 edit/write）、角色定义库（未知角色派发会被拒绝）、同一项目单写者硬锁、只读角色并行、异步派发与安全唤醒，以及两种项目模式（single/queue：队列自动派发与信箱批量唤醒，支持 `--notify-on-done` 按任务立即通知且不重复计入批量唤醒，页面按项目分组只显示队列活跃条目（无失败计数））、页面四分类页签（概览/队列任务/固定会话/角色定义；固定会话整行进入历史，从协作页进入时返回协作代理）和模型/思考档位配置、会话联动；路径和唤醒命令改用 Linux / POSIX 形式，不再使用 Windows 隐藏控制台参数。
+- **协作代理**：保留项目级激活、为 Codex / Claude Code / OpenCode 安装更新或卸载 Skill、固定 Pi Worker（`explore`/`reviewer` 只读研究角色可运行只读 shell 搜索，禁止 edit/write）、角色定义库（未知角色派发会被拒绝）、同一项目单写者硬锁、只读角色并行、异步派发与安全唤醒，以及两种项目模式（single/queue：队列自动派发与信箱批量唤醒，支持 `--notify-on-done` 按任务立即通知且不重复计入批量唤醒，页面按项目分组只显示队列活跃条目（无失败计数））、页面四分类页签（概览/队列任务/固定会话/角色定义；固定会话整行进入历史，从协作页进入时返回协作代理；分组标题行摘要左侧提供主代理复制恢复命令/一键启动按钮）、主/备模型及独立思考档位（备用模型连续失败默认 5 次后降级，`fallbackThinking` 独立设置）、桥接器/Skill 版本比较与防降级更新、和模型/思考档位配置、会话联动；路径和唤醒命令改用 Linux / POSIX 形式，不再使用 Windows 隐藏控制台参数。
 - **RTK 与 Billion-context**：保留设置页、版本/路径检测、安装和各 Agent 开关；配置目录、命令参数和后台调用按 Linux 环境适配，行为仍以实际检测结果为准。
 - **统一供应商复用**：保留 Claude、Codex、Gemini、Pi、OpenCode、Hermes 共用 API 地址和 Key、各应用独立保存模型和协议，以及自定义供应商复制到其他应用。
 - **工具日志与检测**：保留工具安装/更新日志，以及 Oh My Pi 等程序的 PATH、用户目录和受管程序目录检测，路径规则改为 Linux 约定（如 `~/.local/bin`、`$XDG_DATA_HOME`）。

@@ -2,7 +2,7 @@
 
 以官方 CC Switch 主线为底座并包含其后续提交，使用官方新版界面；实际源码版本和安装包版本以 `package.json`、Git 标签及 Releases 页面为准。维护原则：跟随上游，以独立模块保留必要特色。
 
-保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型上下文自动匹配、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder/builder/verifier 角色，single/queue 两种项目模式含自动派发队列，角色并发与能力分层及 explore 受控报告，异步派发与安全唤醒），以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts、用量与请求日志思考强度等沿用官方。
+保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型能力与思考档位自动匹配（含 OpenCode 嵌套 reasoning effort 识别与 V2 `setCacheKey` 清理）、会话历史本地自定义标题/重命名及子代理/协作 Worker 子会话隐藏、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder/builder/verifier 角色，single/queue 两种项目模式含自动派发队列，角色并发与能力分层及 explore 受控报告，主/备模型及独立思考档位、连续失败降级，桥接器/Skill 版本比较防降级，异步派发与安全唤醒），以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP、Skills、Prompts、用量与请求日志思考强度等沿用官方。
 
 - [特色功能清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 适配清单（规划）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md)
 - [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
@@ -353,7 +353,7 @@ Download the latest Linux build from the [Releases](https://github.com/farion123
 - **Prompts**: Click "Prompts" in the sidebar → Create prompts with the Markdown editor → Enable one to write it to that tool's prompt file
 - **Skills**: Click "Skills" in the sidebar → "Discover Skills" → Search skills.sh or browse GitHub repos → One-click install to supported tools
 - **Projects**: First turn on "Show project switcher" in "Settings → General", then on the Claude Code, Claude Desktop, or Codex page, open the project switcher at the top → "New project" to save the current configuration; later, pick it from the switcher to switch the whole setup at once
-- **Sessions**: Click "Sessions" in the sidebar → Browse and search conversation history, open the reading view, or restore each tool's sessions
+- **Sessions**: Click "Sessions" in the sidebar → Browse and search conversation history, open the reading view, or restore each tool's sessions. AIswitch+ adds local custom titles (rename without changing source files) and hides subagent, child, and collaboration worker sub-sessions.
 - **Accounts**: Click "Accounts" in the sidebar to manage sign-ins for Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, and Qoder accounts, and use your subscriptions as providers. Kimi Code supports multiple official accounts, each with separate credentials and a native provider; the first login uses Kimi's native default credential slot. Manage sign-in, reauthentication and sign-out here. Official Kimi OAuth nodes still present in the native configuration are protected on the provider page; saved profiles can be deleted after their native nodes are removed.
 
 > **Note**: On first launch, CC Switch automatically imports your existing Claude Code, Codex, Gemini CLI, Grok Build, and Antigravity configuration as a provider named `default` and adds an official provider for each of these tools and Claude Desktop, so nothing you had configured is lost.
@@ -392,7 +392,7 @@ For detailed guides on every feature, check out the **[User Manual](docs/user-ma
 - **Local Routing**: CC Switch forwards requests on your machine and converts API formats; see [Local Routing & Failover](#local-routing--failover) below. Claude Desktop also has Direct and Routing modes and goes through the same local routing, but without failover; "Model Mapping" providers (non-Claude models) only work in Routing mode.
 - **Aggregation**: Puts models from several providers into one model list and sends each request to the provider of the model you pick; see [Aggregation Mode](#aggregation-mode) below.
 - **Tray**: Switch-mode tools switch providers from the tray; coexist-mode tools add providers from the tray, and removing them stays in the main window.
-- **Sessions**: Browse and search conversation history, open the reading view, and copy a resume command to continue a conversation (resuming OpenClaw, Hermes, DeepSeek Harness, WorkBuddy, and ZCode sessions isn't supported yet). Hermes shows only the 500 most recent sessions.
+- **Sessions**: Browse and search conversation history, open the reading view, and copy a resume command to continue a conversation (resuming OpenClaw, Hermes, DeepSeek Harness, WorkBuddy, and ZCode sessions isn't supported yet). Hermes shows only the 500 most recent sessions. AIswitch+ adds local custom session titles and hides subagent, child, and collaboration worker sub-sessions.
 - **Usage Stats**: Without local routing, usage is collected from each tool's local session logs; requests that go through local routing are counted as well.
 - The MCP, Skills, Prompts, and Sessions panels opened from the Claude Desktop page apply to Claude Code.
 

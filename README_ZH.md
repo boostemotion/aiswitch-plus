@@ -1,6 +1,6 @@
 # AIswitch+ v4
 
-本仓库基于 CC Switch 官方新版底座，实际版本以 `package.json` 和 Releases 页面为准，保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令、模型上下文自动匹配，可按项目持久激活的「协作代理」固定 Pi Worker（默认 coder，可按需使用 builder/verifier 角色，single/queue 两种项目模式含自动派发队列，角色并发与能力分层、explore 受控报告，异步派发并安全唤醒原会话），以及设置中与 RTK 同级的 Billion-context 集成。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP、Skills 与 Prompts、用量与请求日志思考强度等功能沿用上游。
+本仓库基于 CC Switch 官方新版底座，实际版本以 `package.json` 和 Releases 页面为准，保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令、模型能力与思考档位自动匹配（含 OpenCode 嵌套 reasoning effort 识别与 V2 `setCacheKey` 清理）、会话历史本地自定义标题/重命名（不改原始会话文件）及子代理/协作 Worker 子会话隐藏，可按项目持久激活的「协作代理」固定 Pi Worker（默认 coder，可按需使用 builder/verifier 角色，single/queue 两种项目模式含自动派发队列，角色并发与能力分层、explore 受控报告，主/备模型及独立思考档位、连续失败降级，桥接器/Skill 版本比较防降级，异步派发并安全唤醒原会话），以及设置中与 RTK 同级的 Billion-context 集成。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP、Skills 与 Prompts、用量与请求日志思考强度等功能沿用上游。
 
 设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `releases/latest/download/latest.json`（每个版本独立以 `v<版本>` 发布），Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。
 
@@ -347,7 +347,7 @@ paru -S cc-switch-bin
 - **提示词**：点击侧栏的“提示词” → 使用 Markdown 编辑器创建提示词 → 启用后写入该工具的提示词文件
 - **Skills**：点击侧栏的“Skills” →“发现技能” → 搜索 skills.sh 或浏览 GitHub 仓库 → 一键安装到支持的工具
 - **项目**：先在「设置 → 通用」里打开“显示项目切换”，然后在 Claude Code、Claude Desktop 或 Codex 页面，打开顶部的项目切换器 →“新建项目”，把当前配置保存下来，之后从切换器里选择即可整套切换
-- **会话**：点击侧栏的“会话” → 浏览、搜索会话历史，打开阅读页，或恢复各工具的会话
+- **会话**：点击侧栏的“会话” → 浏览、搜索会话历史，打开阅读页，或恢复各工具的会话；AIswitch+ 额外支持本地自定义标题/重命名（不改原始会话文件），并隐藏子代理、子会话与协作 Worker 子会话
 - **授权中心**：点击侧栏的“授权中心”，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder 等账号登录，把订阅当作供应商使用。Kimi Code 支持同时保存多个官方账号，每个账号使用独立凭据和原生供应商，首个登录沿用 Kimi 原生默认凭据槽位，在此添加、重新登录和退出账号。仍在原生配置中的 Kimi 官方 OAuth 节点在供应商页受到保护；原生节点被移除后，可以删除留下的档案。
 
 > **注意**：首次启动时，CC Switch 会自动把 Claude Code、Codex、Gemini CLI、Grok Build、Antigravity 的现有配置导入为名为 `default` 的供应商，并为这几个工具和 Claude Desktop 添加官方供应商，原有配置不会丢失。
@@ -387,7 +387,7 @@ paru -S cc-switch-bin
 - **本地路由**：由 CC Switch 在本机转发请求并转换接口格式，见下方[本地路由与故障转移](#本地路由与故障转移)。Claude Desktop 也有直连 / 路由两种模式，经同一个本地路由转发，但不做故障转移；“模型映射”的供应商（非 Claude 模型）只能在路由模式下使用。
 - **聚合**：把多家供应商的模型放进同一个模型列表，按所选模型分发请求，见下方[聚合模式](#聚合模式)。
 - **托盘**：切换式工具在托盘里切换供应商；共存式工具在托盘里添加供应商，移除在主界面操作。
-- **会话**：浏览、搜索会话历史，打开阅读页，复制恢复命令继续对话（OpenClaw、Hermes、DeepSeek Harness、WorkBuddy、ZCode 的会话暂不支持恢复）。Hermes 只显示最近 500 个会话。
+- **会话**：浏览、搜索会话历史，打开阅读页，复制恢复命令继续对话（OpenClaw、Hermes、DeepSeek Harness、WorkBuddy、ZCode 的会话暂不支持恢复）。Hermes 只显示最近 500 个会话。AIswitch+ 额外支持本地自定义会话标题，并隐藏子代理、子会话与协作 Worker 子会话。
 - **用量统计**：不开本地路由时，从各工具的本地会话记录统计；经本地路由的请求也会计入。
 - 在 Claude Desktop 页面打开的 MCP、Skills、提示词和会话面板，作用于 Claude Code。
 

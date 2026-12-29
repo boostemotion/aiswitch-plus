@@ -15,9 +15,9 @@
 
 合并官方 `v4.0.65`（`77f5b1a18` 版本提交、`ce808d425` 发布说明）及 `upstream/main` 发布后 1 个提交 `c4c6674d5`，自 `4.0.64` 基线 `0a3490bcb` 起共 27 个上游提交。重点包括 Grok Build Desktop（账号、MCP/插件同步与用量）、用量统计导出 Excel/CSV 与未定价请求快速定价、隐私过滤自定义规则、配额卡一卡多额度行展示、Claude Code 中途系统消息兼容与代理跟随系统代理、Step Code 官方脚本安装识别、Antigravity 直接思考档位与上游流式开关等。
 
-fork 自身版本保持 `4.0.65+3`（显示/tag `4.0.65.3` / `v4.0.65.3`）：其数值高于上游 `4.0.65`，且此前 fork 已发布 `4.0.65.3`，合并上游同号基线无需回退或重复加号。`src/lib/upstreamUpdate.ts` 上游基线常量更新为 `4.0.65`。上游 `v4.0.65` 的 `docs/release-notes/v4.0.65-*.md` 与 `src/whats-new/4.0.65.json` 原样保留；fork 自身 `4.0.65` 说明另存为 `docs/release-notes/v4.0.65-fork-zh.md`，`4.0.65.1`–`4.0.65.3` fork 发布资料未改动。
+fork 自身版本保持 `4.0.65+3`（显示/tag `4.0.65.3` / `v4.0.65.3`）：其数值高于上游 `4.0.65`，且此前 fork 已发布 `4.0.65.3`，合并上游同号基线无需回退或重复加号。`src/lib/upstreamUpdate.ts` 上游基线常量更新为 `4.0.65`。上游 `v4.0.65` 的 `docs/release-notes/v4.0.65-*.md` 与 `src/whats-new/4.0.65.json` 原样保留；fork 自身 `4.0.65` 说明另存为 `docs/release-notes/v4.0.65-fork-zh.md`，`4.0.65.1`–`4.0.65.2` fork 发布资料保持原样；后续文档阶段已按当前 fork 行为补齐 `v4.0.65.3-zh.md` 与 `src/whats-new/4.0.65.3.json`（含上游 4.0.65 合并摘要与会话历史重命名等变更），上游 `v4.0.65` 同名资料仍未改动。
 
-冲突处理：版本四文件保留 fork 名称/标识并以 `4.0.65+3` 定版；语言包按三方结构化合并，接收上游新增键并统一 `AIswitch+` 品牌；`tray.rs` 接收上游 `problem_desktop_not_synced` 问题文案并保留 fork 品牌；`AppsPage.tsx` 合并上游检测失败重试按钮与安装触发元素传参，保留 fork Windows 程序位置选择；上游对已移除的插件管理器 `services/plugin_manager/*` 与 `PluginsPage` 的改动继续按 fork 决定保持删除；协作代理（桥接器/Skill 1.12.0、主备思考档位、备用模型、版本比较防降级、队列/固定会话/角色）、OpenCode `setCacheKey` 与模型 effort 解析修复、双通道更新及上游基线显示均完整保留。Windows 实机验收与安装包构建尚未进行。
+冲突处理：版本四文件保留 fork 名称/标识并以 `4.0.65+3` 定版；语言包按三方结构化合并，接收上游新增键并统一 `AIswitch+` 品牌；`tray.rs` 接收上游 `problem_desktop_not_synced` 问题文案并保留 fork 品牌；`AppsPage.tsx` 合并上游检测失败重试按钮与安装触发元素传参，保留 fork Windows 程序位置选择；上游对已移除的插件管理器 `services/plugin_manager/*` 与 `PluginsPage` 的改动继续按 fork 决定保持删除；协作代理（桥接器/Skill 1.12.0、主备思考档位、备用模型、版本比较防降级、队列/固定会话/角色、固定会话分组标题行主代理操作）、OpenCode `setCacheKey` 与模型嵌套 reasoning effort 解析修复、会话历史本地自定义标题/重命名及隐藏子代理/协作 Worker 子会话、双通道更新及上游基线显示均完整保留。会话历史重命名只写本地表 `session_title_overrides`（`SCHEMA_VERSION = 34`，按 `provider_id` + `session_id` 唯一，迁移自动建表），不修改原始会话文件。Windows 实机验收与安装包构建尚未进行。
 
 ## 2026-12-28 跟进 4.0.64
 
@@ -37,7 +37,7 @@ fork 自身版本保持 `4.0.65+3`（显示/tag `4.0.65.3` / `v4.0.65.3`）：�
 
 Plus 继续保留产品名 `AIswitch+`、`com.aiswitch.desktop`、本仓库发布与自更新通道，以及目录迁移、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、插件目录迁移、RTK、Billion-context、协作代理、统一供应商、可移植恢复命令、模型能力自动匹配和 OpenCode v2 安装分流。插件管理器仍保持删除，只保留 Claude Code / Codex 插件目录 Junction 迁移。
 
-**思考强度已转由官方实现**：此前 `4.0.53` 阶段自建的请求日志思考强度采集、数据库字段与界面展示已全部改用官方 4.0.58 版本，AIswitch+ 不再维护第二套统计逻辑。数据库已推进到 `SCHEMA_VERSION = 33`：`v31 → v32` 仍幂等补齐 Step Code 列，`v32 → v33` 再幂等补齐旧 fork v32 库可能缺失的 `enabled_stepcode`（以及思考强度列），从而同时兼容已安装的旧 fork v32、官方 4.0.64 的 v32 与更早的 v31 数据库。OpenCode 历史 thinking variant 读取仅用于模型编辑器的图形化档位自动检测，不属于用量统计。
+**思考强度已转由官方实现**：此前 `4.0.53` 阶段自建的请求日志思考强度采集、数据库字段与界面展示已全部改用官方 4.0.58 版本，AIswitch+ 不再维护第二套统计逻辑。数据库已推进到 `SCHEMA_VERSION = 34`：`v31 → v32` 仍幂等补齐 Step Code 列，`v32 → v33` 再幂等补齐旧 fork v32 库可能缺失的 `enabled_stepcode`（以及思考强度列），`v33 → v34` 幂等创建会话自定义标题覆盖表 `session_title_overrides`，从而同时兼容旧 fork v32/v33、官方 4.0.64 的 v32 与更早的 v31 数据库。OpenCode 历史 thinking variant 读取仅用于模型编辑器的图形化档位自动检测，不属于用量统计。
 
 **Windows OpenCode 2 自动更新保留**：上游 4.0.58 将 Windows 上的 OpenCode 2.x 全部判为手动更新；AIswitch+ 仅对可验证的 npm / pnpm / Bun / Yarn / Vite+ 全局包安装开放自动更新，未知或独立安装仍保持手动。程序位置迁移同时识别 `@opencode/cli`（优先）与旧 `opencode-ai`，首次安装自定义目录使用 OpenCode 2 包，AIswitch+ 执行的升级结束后会重新迁移并保持 C 盘 npm 入口到 D 盘目录的 Junction。
 

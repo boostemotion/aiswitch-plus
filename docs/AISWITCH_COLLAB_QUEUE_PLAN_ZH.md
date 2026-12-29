@@ -57,7 +57,7 @@
 - 第二阶段排序与可靠性：`--priority` 与 `--depends-on`（依赖未完成不派发、依赖 failed/cancelled 标记 blocked）、只读并行上限 `queueMaxReadOnlyParallel`（缺省 3）、运行超时对账 `queueRunningTimeoutMs`（缺省 0 表示禁用）落地；异常退出与超时默认终态为 failed，`queueAutoRetry`（缺省 false）显式开启时才自动重试一次。
 - 第三阶段页面：协作代理页面增加模式切换与队列视图。最终形态为顶部四分类页签（概览、队列任务、固定会话、角色定义，复用 Skills 页 PageTabs 的左对齐风格）：队列页签不再提供项目下拉或模式切换，按项目分组展示全部活跃队列（组头可折叠，运行中项目默认展开并高亮），组内只显示 pending/running 活跃条目且不显示失败计数，已完成/失败/已取消不显示但保留在桥接器中可查，页面不提供失败重试按钮（`queue retry` 供主代理调用）；各页签面板保持挂载隐藏，切页签不丢失未保存输入与展开状态。固定会话与队列页项目组默认展开规则一致：无运行任务时全部收起，有运行任务时展开全部运行中项目（仅 pending 的项目不自动展开），手动展开/收起优先。
 - 直接 `send` 撞到忙碌独占槽位时桥接器自动入队兜底（返回 queue id 并在空位时自动派发）；唤醒后主代理先查 `queue list` 对账再汇报。
-- 版本：桥接器与 Skill 独立 semver，当前 1.12.0，仅用于显示与诊断；过期判断仍以文件内容字节比对为准。1.5.0 落地运行中追加指令（回合间投递，不中断当前回合）；1.6.0 落地队列资源安全行为（queueAutoRetry 默认 false、cancelRequested 终态 cancelled、running 取消终止进程树）；1.8.0 明确 `wakeStatus`/`wakeError` 仅为单 job 唤醒投递结果（新任务重置、成功清空旧错误，页面在任务结束后不持续显示历史唤醒失败）；1.9.0 `explore`/`reviewer` 获得只读 shell 搜索能力（bash/powershell，不含 edit/write），`explore` 报告由桥接器按受控路径 `docs/research/<jobId>.md` 保存，未知角色派发返回 `UNKNOWN_ROLE`；能力层与并发层分离（builder/verifier 无源码写工具）。1.10.0 新增按任务 opt-in 的 `--notify-on-done`；1.11.0 增加备用模型：配置 `fallbackProvider`/`fallbackModel` 与 `fallbackAfterConsecutiveFailures`（默认 5），主模型连续失败达到阈值才切换，未配置备用保持原执行语义；1.12.0 将主/备思考档位拆分：主模型用 `thinking`、备用用独立的 `fallbackThinking`（缺失/非法时回落主模型档位兼容旧配置），页面与 `config --thinking`/`--fallback-thinking` 分别设置，降级日志/job 摘要记录实际使用的思考档位。：仅显式标记的队列任务终态立即通知主代理一次（含 reportPath 绝对路径与 logPath），条目记录立即通知且后续批量唤醒不重复通知；未标记任务、忙碌自动入队保留标记、手动重试保留标记，旧条目缺字段按 false 兼容。
+- 版本：桥接器与 Skill 独立 semver，当前 1.12.0，用于显示、诊断与更新判断；过期与防降级按三段数值比较（兼容 `v` 前缀与预发布后缀，本地较新或相等不算过期，无法解析时回退文件内容字节比对），安装/更新不会把本地较新版本覆盖回旧内置版本。1.5.0 落地运行中追加指令（回合间投递，不中断当前回合）；1.6.0 落地队列资源安全行为（queueAutoRetry 默认 false、cancelRequested 终态 cancelled、running 取消终止进程树）；1.8.0 明确 `wakeStatus`/`wakeError` 仅为单 job 唤醒投递结果（新任务重置、成功清空旧错误，页面在任务结束后不持续显示历史唤醒失败）；1.9.0 `explore`/`reviewer` 获得只读 shell 搜索能力（bash/powershell，不含 edit/write），`explore` 报告由桥接器按受控路径 `docs/research/<jobId>.md` 保存，未知角色派发返回 `UNKNOWN_ROLE`；能力层与并发层分离（builder/verifier 无源码写工具）。1.10.0 新增按任务 opt-in 的 `--notify-on-done`：仅显式标记的队列任务终态立即通知主代理一次（含 reportPath 绝对路径与 logPath），条目记录立即通知且后续批量唤醒不重复通知；未标记任务、忙碌自动入队保留标记、手动重试保留标记，旧条目缺字段按 false 兼容。1.11.0 增加备用模型：配置 `fallbackProvider`/`fallbackModel` 与 `fallbackAfterConsecutiveFailures`（默认 5，可用 `config --fallback-model` / `--fallback-after-failures` 设置），主模型连续失败达到阈值才切换，未配置备用保持原执行语义；1.12.0 将主/备思考档位拆分：主模型用 `thinking`、备用用独立的 `fallbackThinking`（缺失/非法时回落主模型档位兼容旧配置），页面与 `config --thinking`/`--fallback-thinking` 分别设置，降级日志/job 摘要记录实际使用的思考档位。
 
 ## 验收标准（实施口径）
 
@@ -79,5 +79,5 @@
 
 ## 与当前工作的衔接
 
-- 桥接器与 Skill 版本号先行落地（初始 1.0.0），此后随队列三阶段、运行中追加与队列资源安全行为迭代到 1.6.0；`docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md` 的协作代理章节已按最终行为同步。
+- 桥接器与 Skill 版本号先行落地（初始 1.0.0），此后随队列三阶段、运行中追加、队列资源安全与备用模型/思考档位迭代到 1.12.0；`docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md` 的协作代理章节已按最终行为同步。同期 fork 的会话历史本地重命名/自定义标题与子代理、协作 Worker 子会话隐藏见特色清单，与队列状态机相互独立。
 - 已知边界：页面只显示队列活跃条目，历史条目通过桥接器 `queue list` 与 job 日志查询；队列不自动构建安装包、不自动提交代码、不自动推送，构建与发布仍是显式阶段。
