@@ -2,46 +2,60 @@
   "version": "4.0.65",
   "items": [
     {
-      "type": "fix",
-      "zh": "自动修复旧数据库缺少 Step Code 列导致的 MCP/Skills 报错",
-      "zh-TW": "自動修復舊資料庫缺少 Step Code 欄位造成的 MCP/Skills 報錯",
-      "en": "Fixes MCP/Skills errors from the missing Step Code column in old databases",
-      "ja": "旧データベースの Step Code 列不足による MCP/Skills エラーを自動修復"
+      "type": "new",
+      "zh": "支持 Grok Build Desktop（原 Cursor）账号和 MCP",
+      "zh-TW": "支援 Grok Build Desktop（原 Cursor）帳號和 MCP",
+      "en": "Manage Grok Build Desktop (formerly Cursor) accounts and MCP",
+      "ja": "Grok Build Desktop（旧 Cursor）のアカウントと MCP に対応"
+    },
+    {
+      "type": "new",
+      "zh": "自动统计 Grok Build Desktop 的用量，可在用量设置里关闭",
+      "zh-TW": "自動統計 Grok Build Desktop 的用量，可在用量設定裡關閉",
+      "en": "Grok Build Desktop usage is tracked; you can turn it off in Usage settings",
+      "ja": "Grok Build Desktop の使用量を自動で集計、使用量の設定でオフにできます"
+    },
+    {
+      "type": "new",
+      "zh": "用量统计可以导出成 Excel 或 CSV",
+      "zh-TW": "用量統計可以匯出成 Excel 或 CSV",
+      "en": "Usage can be exported to Excel or CSV",
+      "ja": "使用量を Excel や CSV に書き出せるように"
     },
     {
       "type": "fix",
-      "zh": "队列默认不自动重试失败任务，取消运行中任务会终止其进程树",
-      "zh-TW": "佇列預設不自動重試失敗任務，取消執行中任務會終止其行程樹",
-      "en": "Queue no longer auto-retries failed tasks by default; cancelling stops the worker tree",
-      "ja": "キューは失敗タスクを既定で自動再試行せず、実行中の取消でプロセスツリーを終了"
+      "zh": "修复添加 Claude 账号时没有走系统代理",
+      "zh-TW": "修復新增 Claude 帳號時沒有走系統代理",
+      "en": "Fixed adding a Claude account without using the system proxy",
+      "ja": "Claude アカウントの追加時にシステムプロキシが使われない問題を修正"
     },
     {
       "type": "fix",
-      "zh": "已完成任务不再长期显示历史唤醒失败",
-      "zh-TW": "已完成任務不再長期顯示歷史喚醒失敗",
-      "en": "Finished tasks no longer keep showing an old wake delivery failure",
-      "ja": "完了したタスクに過去のウェイク失敗が残り続けないように"
+      "zh": "修复 Codex 使用路由或聚合后，生图工具消失",
+      "zh-TW": "修復 Codex 使用路由或聚合後，生圖工具消失",
+      "en": "Fixed Codex's image tool disappearing with Routing or Aggregation",
+      "ja": "Codex でルーティングや集約を使うと画像生成ツールが消える問題を修正"
     },
     {
       "type": "fix",
-      "zh": "修复窗口拖拽或拉伸时露出白色区域",
-      "zh-TW": "修復視窗拖曳或拉伸時露出白色區域",
-      "en": "Fixes white gaps while resizing or dragging the main window",
-      "ja": "ウィンドウのドラッグやリサイズ時に白い領域が見える問題を修正"
+      "zh": "修复 llama.cpp 上的 Qwen 模型在 Claude Code 里报错",
+      "zh-TW": "修復 llama.cpp 上的 Qwen 模型在 Claude Code 裡報錯",
+      "en": "Fixed errors from Qwen models on llama.cpp in Claude Code",
+      "ja": "llama.cpp 上の Qwen モデルが Claude Code でエラーになる問題を修正"
     },
     {
       "type": "fix",
-      "zh": "旧会话不再被 Magpie 回环网关接管，Pi 历史清除测试残留",
-      "zh-TW": "舊會話不再被 Magpie 迴環閘道接管，Pi 歷史清除測試殘留",
-      "en": "Legacy sessions no longer stick to Magpie loopback; Pi history drops test leftovers",
-      "ja": "旧セッションが Magpie ループバックに残らず、Pi 履歴のテスト残骸も除去"
+      "zh": "修复火山方舟的部分模型没有计算费用",
+      "zh-TW": "修復火山方舟的部分模型沒有計算費用",
+      "en": "Fixed missing costs for some Volcengine Ark models",
+      "ja": "Volcengine Ark の一部モデルで費用が計算されない問題を修正"
     },
     {
-      "type": "improve",
-      "zh": "协作页面支持队列空态提示与自动刷新，统一为 single/queue 模式",
-      "zh-TW": "協作頁面支援佇列空狀態提示與自動刷新，統一為 single/queue 模式",
-      "en": "Collab page adds queue empty hints and auto-refresh, with single/queue modes",
-      "ja": "協業ページにキュー空表示と自動更新を追加し、single/queue モードに統一"
+      "type": "new",
+      "zh": "Antigravity 的第三方供应商可以关闭上游流式",
+      "zh-TW": "Antigravity 的第三方供應商可以關閉上游串流",
+      "en": "Upstream streaming can be turned off for third-party Antigravity providers",
+      "ja": "Antigravity のサードパーティプロバイダーで上流のストリーミングをオフに可能"
     }
   ]
 }

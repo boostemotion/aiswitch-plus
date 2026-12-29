@@ -21,6 +21,7 @@ export type ToolVersions = Awaited<
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
+  getGrokBuildDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
   getOpencodeDesktopStatus: vi.fn(),
   getInstallManagerAvailability: vi.fn().mockResolvedValue({}),
@@ -61,6 +62,12 @@ const mocks = vi.hoisted(() => ({
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
   agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  grokBuildDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -323,6 +330,12 @@ beforeEach(() => {
     version: null,
     installPath: null,
   };
+  mocks.grokBuildDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+  };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",
@@ -331,6 +344,9 @@ beforeEach(() => {
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);
+  mocks.getGrokBuildDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.grokBuildDesktopStatus);
   mocks.getDshDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.dshDesktopStatus);
