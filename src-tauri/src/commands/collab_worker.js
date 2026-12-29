@@ -31,7 +31,7 @@ const READ_ONLY_TOOLS = "read,grep,find,ls";
 const READ_ONLY_SHELL_TOOLS = "read,grep,find,ls,bash,powershell";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.9.0";
+const BRIDGE_VERSION = "1.10.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -1142,7 +1142,9 @@ function mailboxEntryFromJob(jobLike, queueEntry) {
     summary: jobLike.summary || "",
     error: jobLike.error || "",
     logPath: jobLike.logPath || queueEntry?.logPath || "",
+    reportPath: jobLike.reportPath || queueEntry?.reportPath || "",
     finishedAt: jobLike.finishedAt || new Date().toISOString(),
+    notifyOnDone: Boolean(queueEntry?.notifyOnDone ?? jobLike.notifyOnDone),
     cancelRequested: Boolean(queueEntry?.cancelRequested),
     mainAgent: jobLike.mainAgent || queueEntry?.mainAgent || "",
     mainSessionId: jobLike.mainSessionId || queueEntry?.mainSessionId || "",
@@ -1168,6 +1170,7 @@ function applyQueueFailure(project, entry, jobLike, message) {
   entry.error = message;
   entry.summary = message;
   entry.logPath = jobLike.logPath || entry.logPath || "";
+  if (jobLike.reportPath) entry.reportPath = jobLike.reportPath;
   entry.updatedAt = now;
   if (entry.cancelRequested) {
     entry.status = "cancelled";
@@ -1206,6 +1209,7 @@ function applyQueueTerminal(project, entry, finishedJob, message = "") {
   entry.summary = finishedJob.summary || entry.summary || "";
   entry.error = finishedJob.error || message || "";
   entry.logPath = finishedJob.logPath || entry.logPath || "";
+  if (finishedJob.reportPath) entry.reportPath = finishedJob.reportPath;
   entry.updatedAt = now;
   if (finishedJob.id) entry.jobId = finishedJob.id;
   if (entry.cancelRequested || finishedJob.cancelRequested) {
@@ -1415,6 +1419,160 @@ function reconcileQueue(project) {
   return pruned;
 }
 
+function buildImmediateDonePrompt(project, entry) {
+  const job = entry.jobId ? readJob(entry.jobId) : null;
+  const reportPathRaw = entry.reportPath || job?.reportPath || "";
+  const reportPath = reportPathRaw
+    ? path.isAbsolute(reportPathRaw)
+      ? reportPathRaw
+      : path.resolve(project, reportPathRaw)
+    : "";
+  const summary = truncateText(entry.summary || entry.error || "", 500);
+  const lines = [
+    "[aiswitch-collab] Queue task immediate completion notification (notify-on-done) — this is not a new user task.",
+    `Queue task ${entry.id} (${entry.role}) finished with status ${entry.status}.`,
+    `queueId: ${entry.id}`,
+    `jobId: ${entry.jobId || ""}`,
+    `role: ${entry.role || "coder"}`,
+    `status: ${entry.status}`,
+    `summary: ${summary}`,
+  ];
+  if (reportPath) lines.push(`reportPath: ${reportPath}`);
+  lines.push(`logPath: ${entry.logPath || job?.logPath || ""}`);
+  lines.push(
+    "The queue keeps running automatically; do not stop or clear pending tasks. Report this result to the user; if reportPath is present, read that report before reporting. Only report the result and summary; do not treat this as a new user request.",
+  );
+  return lines.join("\n");
+}
+
+function notifyImmediateQueueEntry(project, queueId) {
+  let lockFile = null;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    lockFile = acquireBatchWakeLock(project);
+    if (lockFile) break;
+    sleepSync(50);
+  }
+  if (!lockFile) return false;
+  try {
+    const entries = readQueueEntries(project);
+    const entry = entries.find((item) => item.id === queueId);
+    if (
+      !entry ||
+      !entry.notifyOnDone ||
+      !["done", "failed", "cancelled"].includes(entry.status) ||
+      entry.immediateNotifiedAt
+    ) {
+      return false;
+    }
+    const job = entry.jobId ? readJob(entry.jobId) : null;
+    const mainAgent = entry.mainAgent || job?.mainAgent || "";
+    const mainSessionId = entry.mainSessionId || job?.mainSessionId || "";
+    const noWake = Boolean(entry.noWake ?? job?.noWake);
+    const finishedAt = new Date().toISOString();
+    let wakeStatus = "skipped";
+    let wakeError = "";
+    if (!noWake) {
+      if (!mainAgent || !mainSessionId) {
+        wakeStatus = "unavailable";
+        wakeError =
+          "Main agent session not detected for immediate notification.";
+      } else {
+        let wake;
+        try {
+          wake = runWakeWithPrompt(
+            {
+              agent: mainAgent,
+              sessionId: mainSessionId,
+              prompt: buildImmediateDonePrompt(project, entry),
+              cwd: project,
+            },
+            process.env,
+          );
+        } catch (error) {
+          wake = {
+            ok: false,
+            error: error?.message || String(error),
+            stdout: "",
+            stderr: "",
+          };
+        }
+        wakeStatus = wake.ok ? "success" : "failed";
+        wakeError = wake.ok
+          ? ""
+          : truncateText(wake.error || "Wake command failed", 1000);
+        if (entry.logPath || job?.logPath) {
+          const logPath = entry.logPath || job?.logPath;
+          try {
+            if (wake.stdout)
+              fs.appendFileSync(logPath, `\n[wake stdout]\n${wake.stdout}\n`);
+            if (wake.stderr)
+              fs.appendFileSync(logPath, `\n[wake stderr]\n${wake.stderr}\n`);
+          } catch {}
+        }
+      }
+    }
+    entry.immediateNotifiedAt = finishedAt;
+    entry.immediateNotifyStatus = wakeStatus;
+    entry.immediateNotifyError = wakeError;
+    entry.immediateWakeAgent = mainAgent;
+    entry.updatedAt = finishedAt;
+    writeQueueEntries(project, entries);
+    if (job) {
+      writeJob({
+        ...job,
+        wakeStatus,
+        wakeAgent: mainAgent,
+        wakeError,
+        wakeFinishedAt: finishedAt,
+      });
+    }
+    const role = roleOrDefault(entry.role);
+    if (readState(project, role)) {
+      updateState(project, role, {
+        wakeStatus,
+        wakeAgent: mainAgent,
+        wakeError,
+        wakeFinishedAt: finishedAt,
+      });
+    }
+    const mailbox = readMailboxEntries(project);
+    let mailboxChanged = false;
+    const nextMailbox = mailbox.map((item) => {
+      if (item.id === entry.id || (entry.jobId && item.jobId === entry.jobId)) {
+        mailboxChanged = true;
+        return {
+          ...item,
+          notifiedImmediately: true,
+          immediateNotifyStatus: wakeStatus,
+          immediateNotifiedAt: finishedAt,
+          wakeStatus,
+          wakeAgent: mainAgent,
+          wakeError,
+          wakeFinishedAt: finishedAt,
+        };
+      }
+      return item;
+    });
+    if (mailboxChanged) writeMailboxEntries(project, nextMailbox);
+    return true;
+  } finally {
+    releaseBatchWakeLock(lockFile);
+  }
+}
+
+function flushImmediateNotifications(project) {
+  const entries = readQueueEntries(project);
+  for (const entry of entries) {
+    if (
+      entry.notifyOnDone &&
+      !entry.immediateNotifiedAt &&
+      ["done", "failed", "cancelled"].includes(entry.status)
+    ) {
+      notifyImmediateQueueEntry(project, entry.id);
+    }
+  }
+}
+
 function buildBatchWakePrompt(project, entries) {
   const lines = entries.map((entry) => {
     const detail = truncateText(entry.summary || entry.error || "", 300);
@@ -1502,7 +1660,10 @@ function releaseBatchWakeLock(file) {
 }
 
 async function evaluateBatchWake(project, completedJob) {
-  const mailbox = readMailboxEntries(project);
+  // 已通过 notify-on-done 立即通知的任务不再进入批量唤醒，避免重复。
+  const mailbox = readMailboxEntries(project).filter(
+    (entry) => !entry.notifiedImmediately,
+  );
   if (!mailbox.length) return { woken: false };
   const entries = readQueueEntries(project);
   const pending = entries.filter((entry) => entry.status === "pending");
@@ -1525,7 +1686,9 @@ async function evaluateBatchWake(project, completedJob) {
   const lockFile = acquireBatchWakeLock(project);
   if (!lockFile) return { woken: false };
   try {
-    const currentMailbox = readMailboxEntries(project);
+    const currentMailbox = readMailboxEntries(project).filter(
+      (entry) => !entry.notifiedImmediately,
+    );
     if (!currentMailbox.length) return { woken: false };
     const finishedAt = new Date().toISOString();
     const target = currentMailbox.find(
@@ -1643,6 +1806,7 @@ async function dispatchQueue(project) {
       roleDefinition: entry.roleDefinition,
       roleSource: entry.roleSource,
       noWake: Boolean(entry.noWake),
+      notifyOnDone: Boolean(entry.notifyOnDone),
       queueId: entry.id,
       attempts: nextAttempts,
       mainAgent: entry.mainAgent || "",
@@ -1699,6 +1863,7 @@ async function dispatchQueue(project) {
 async function handleQueueJobFinished(project, finishedJob) {
   reconcileQueue(project);
   await dispatchQueue(project);
+  flushImmediateNotifications(project);
   await evaluateBatchWake(project, finishedJob);
 }
 
@@ -2804,6 +2969,7 @@ async function launchDispatchedJob(project, params) {
       summary: "",
       error: "",
       logPath,
+      notifyOnDone: Boolean(params.notifyOnDone),
       noWake,
       mainAgent,
       mainSessionId: main?.sessionId || params.mainSessionId || "",
@@ -2982,6 +3148,7 @@ async function send(project, options) {
     piCli,
     config,
     noWake: Boolean(options.noWake),
+    notifyOnDone: Boolean(options.notifyOnDone),
   });
   if (!launched.ok) {
     if (launched.code === "PROJECT_BUSY") {
@@ -2995,6 +3162,7 @@ async function send(project, options) {
         roleResolution,
         roleDefinition,
         noWake: Boolean(options.noWake),
+        notifyOnDone: Boolean(options.notifyOnDone),
       });
       const queuedEntry = recorded.entry;
       printJson({
@@ -3096,6 +3264,7 @@ function recordQueuedTask(project, params) {
     roleDefinition: params.roleDefinition,
     rolePrompt: params.roleDefinition.prompt,
     roleDescription: params.roleDefinition.description,
+    notifyOnDone: Boolean(params.notifyOnDone),
     noWake: Boolean(params.noWake),
     mainAgent: main?.agent || "",
     mainSessionId: main?.sessionId || "",
@@ -3194,6 +3363,7 @@ async function enqueueTask(project, options) {
     roleResolution,
     roleDefinition,
     noWake: Boolean(options.noWake),
+    notifyOnDone: Boolean(options.notifyOnDone),
   });
   if (recorded.deduped) {
     const existing = recorded.entry;
@@ -3288,6 +3458,11 @@ async function queueCommand(project, action, options = {}) {
     entry.finishedAt = null;
     entry.cancelledAt = null;
     entry.cancelRequested = false;
+    entry.immediateNotifiedAt = null;
+    entry.immediateNotifyStatus = "";
+    entry.immediateNotifyError = "";
+    entry.immediateWakeAgent = "";
+    entry.reportPath = "";
     entry.jobId = "";
     entry.startedAt = null;
     entry.updatedAt = now;
@@ -3503,6 +3678,8 @@ async function queueCommand(project, action, options = {}) {
       await dispatchQueue(project);
       entries = readQueueEntries(project);
     }
+    flushImmediateNotifications(project);
+    entries = readQueueEntries(project);
     const counts = { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
     for (const entry of entries) {
       if (counts[entry.status] !== undefined) counts[entry.status] += 1;
@@ -3548,6 +3725,7 @@ async function status(project, role = DEFAULT_ROLE) {
         before.get(entry.id) === "running" && entry.status === "pending",
     );
     if (needsRetryDispatch) await dispatchQueue(project);
+    flushImmediateNotifications(project);
   } catch {}
   const projectState = readProjectState(project);
   const state = readState(project, role);
@@ -3710,10 +3888,10 @@ function usage() {
     "Usage: node aiswitch-collab.mjs <send|append|enqueue|queue|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
   );
   console.log(
-    "  send --project <dir> [--role <role>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
+    "  send --project <dir> [--role <role>] [--write|--read-only] [--notify-on-done] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
   );
   console.log(
-    "  enqueue --project <dir> [--role <role>] [--priority <int>] [--depends-on <id[,id]>] [--write|--read-only] (--task-file <file> | --prompt <text>) [--no-wake]",
+    "  enqueue --project <dir> [--role <role>] [--priority <int>] [--depends-on <id[,id]>] [--write|--read-only] [--notify-on-done] (--task-file <file> | --prompt <text>) [--no-wake]",
   );
   console.log(
     "  append --project <dir> --job <job-id> (--task-file <file> | --prompt <text>)",
@@ -3850,6 +4028,7 @@ async function main() {
       taskFile: pickArg(argv, "--task-file"),
       prompt: pickArg(argv, "--prompt"),
       noWake: hasFlag(argv, "--no-wake"),
+      notifyOnDone: hasFlag(argv, "--notify-on-done"),
       write: hasFlag(argv, "--write"),
       readOnly: hasFlag(argv, "--read-only"),
     });
@@ -3889,6 +4068,7 @@ async function main() {
       taskFile: pickArg(argv, "--task-file"),
       prompt: pickArg(argv, "--prompt"),
       noWake: hasFlag(argv, "--no-wake"),
+      notifyOnDone: hasFlag(argv, "--notify-on-done"),
       wait: hasFlag(argv, "--wait"),
       write: hasFlag(argv, "--write"),
       readOnly: hasFlag(argv, "--read-only"),

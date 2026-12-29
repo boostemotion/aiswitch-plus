@@ -21,6 +21,8 @@ if (argsLog) fs.appendFileSync(argsLog, JSON.stringify({ args }) + '\\n');
 const task = args[args.length - 1] || '';
 const sleepMs = Number(process.env.MOCK_PI_SLEEP_MS || 0);
 if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
+const slowMs = Number(process.env.MOCK_PI_SLOW_MS || 0);
+if (slowMs > 0 && task.includes('TASK_SLOW')) await new Promise((resolve) => setTimeout(resolve, slowMs));
 if (task.includes('TASK_FAIL_TWICE')) {
   const failFile = process.env.MOCK_PI_FAIL_TWICE_FILE;
   let failures = 0;
@@ -114,6 +116,7 @@ function makeWorkspace() {
     "MOCK_PI_ARGS_LOG",
     "MOCK_PI_PID_FILE",
     "MOCK_PI_FAIL_ONCE_FILE",
+    "MOCK_PI_SLOW_MS",
     "PI_CODING_AGENT_DIR",
     "PI_CODING_AGENT_SESSION_DIR",
     "PI_SESSION_FILE",
@@ -1441,12 +1444,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.9.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.10.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.9.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.10.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1460,7 +1463,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.9.0");
+    expect(status.json.bridgeVersion).toBe("1.10.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -3464,6 +3467,327 @@ describe("aiswitch-collab worker bridge v2", () => {
     const coderDone = await waitForTerminal(root, project, coder.json.jobId);
     expect(coderDone.job.capabilities).toContain("write-source");
     expect(coderDone.job.tools).toContain("edit");
+  });
+
+  it("sends an immediate wake for notify-on-done tasks and excludes them from the later batch wake", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "notify-done-wake.log");
+    env.MOCK_PI_SLEEP_MS = "0";
+    env.MOCK_PI_SLOW_MS = "1800";
+    const wakeEnv = {
+      CODEX_SESSION_ID: "codex-notify-done",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    };
+
+    const coder = enqueue(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_SLOW TASK_OK coder-blocker"],
+      env,
+      wakeEnv,
+    );
+    expect(coder.json.ok).toBe(true);
+    expect(coder.json.status).toBe("running");
+
+    const notify = enqueue(
+      root,
+      project,
+      [
+        "--role",
+        "explore",
+        "--notify-on-done",
+        "--prompt",
+        "TASK_REPORT explore-report",
+      ],
+      env,
+      wakeEnv,
+    );
+    expect(notify.json.ok).toBe(true);
+    expect(notify.json.entry.notifyOnDone).toBe(true);
+    const notifyQueueId = notify.json.id as string;
+
+    const waitWake = async (expected: number) => {
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        if (fs.existsSync(wakeLog) && readWakeLog(wakeLog).length >= expected)
+          return readWakeLog(wakeLog);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return fs.existsSync(wakeLog) ? readWakeLog(wakeLog) : [];
+    };
+    const firstWakes = await waitWake(1);
+    expect(firstWakes.length).toBeGreaterThanOrEqual(1);
+    const firstPrompt = wakePrompt(firstWakes[0]);
+    expect(firstPrompt).toContain(notifyQueueId);
+    expect(firstPrompt).toContain("explore");
+    expect(firstPrompt).toContain("reportPath:");
+    expect(firstPrompt).toMatch(/docs[\\/]research[\\/]/);
+    expect(firstPrompt).toContain("logPath:");
+    const notifyJobId = readQueueEntries(root, project).find(
+      (entry: any) => entry.id === notifyQueueId,
+    )?.jobId as string;
+    const reportFile = path.join(
+      project,
+      "docs",
+      "research",
+      `${notifyJobId}.md`,
+    );
+    expect(fs.existsSync(reportFile)).toBe(true);
+
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.length === 2 && items.every((item) => item.status === "done"),
+      15000,
+    );
+    const notifyEntry = entries.find((entry) => entry.id === notifyQueueId);
+    expect(notifyEntry.immediateNotifiedAt).toBeTruthy();
+    expect(notifyEntry.immediateNotifyStatus).toBe("success");
+    expect(notifyEntry.notifyOnDone).toBe(true);
+
+    // 队列排空后的批量唤醒不得重复已立即通知的任务。
+    const allWakes = await waitWake(2);
+    const prompts = allWakes.map(wakePrompt);
+    expect(prompts.filter((text) => text.includes(notifyQueueId))).toHaveLength(
+      1,
+    );
+    expect(prompts.some((text) => text.includes(coder.json.id))).toBe(true);
+  });
+
+  it("keeps notify-on-done=false tasks waiting for the drained batch wake", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "notify-done-default-wake.log");
+    env.MOCK_PI_SLEEP_MS = "0";
+    env.MOCK_PI_SLOW_MS = "1500";
+    const wakeEnv = {
+      CODEX_SESSION_ID: "codex-notify-default",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    };
+    const coder = enqueue(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_SLOW TASK_OK coder-blocker"],
+      env,
+      wakeEnv,
+    );
+    expect(coder.json.ok).toBe(true);
+    const plain = enqueue(
+      root,
+      project,
+      ["--role", "explore", "--prompt", "TASK_REPORT explore-plain"],
+      env,
+      wakeEnv,
+    );
+    expect(plain.json.ok).toBe(true);
+    expect(plain.json.entry.notifyOnDone).toBe(false);
+
+    const waitEntryStatus = async (id: string, status: string) => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const entry = readQueueEntries(root, project).find(
+          (item: any) => item.id === id,
+        );
+        if (entry?.status === status) return entry;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      throw new Error(`Timed out waiting for queue entry ${id} ${status}`);
+    };
+    await waitEntryStatus(plain.json.id, "done");
+    // explore 已先完成，但 coder 还在跑，不应唤醒（未标记 notify-on-done）。
+    expect(readJob(root, coder.json.jobId).status).toBe("running");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(fs.existsSync(wakeLog)).toBe(false);
+
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.length === 2 && items.every((item) => item.status === "done"),
+      15000,
+    );
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(wakeLog) && readWakeLog(wakeLog).length >= 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const wakes = readWakeLog(wakeLog);
+    expect(wakes).toHaveLength(1);
+    const prompt = wakePrompt(wakes[0]);
+    expect(prompt).toContain(plain.json.id);
+    expect(prompt).toContain(coder.json.id);
+  });
+
+  it("preserves notify-on-done on busy send enqueue and on queue retry", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLEEP_MS = "900";
+    const busy = enqueue(
+      root,
+      project,
+      ["--role", "coder", "--prompt", "TASK_OK busy-holder"],
+      env,
+      {},
+    );
+    expect(busy.json.ok).toBe(true);
+    const queued = send(
+      root,
+      project,
+      [
+        "--role",
+        "builder",
+        "--notify-on-done",
+        "--prompt",
+        "TASK_OK busy-queued-notify",
+      ],
+      env,
+      {},
+    );
+    expect(queued.json.enqueued).toBe(true);
+    expect(queued.json.entry.notifyOnDone).toBe(true);
+
+    // 旧条目缺少 notifyOnDone 字段时按 false 兼容，不触发立即通知。
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    await waitForQueue(root, project, (items) =>
+      items.every((item) => item.status === "done"),
+    );
+    const entries = JSON.parse(fs.readFileSync(queueFile, "utf8"));
+    const target = entries.find((entry: any) => entry.id === queued.json.id);
+    delete target.notifyOnDone;
+    target.status = "failed";
+    target.error = "old failed";
+    fs.writeFileSync(queueFile, JSON.stringify(entries), "utf8");
+    const retried = runBridge(
+      root,
+      ["queue", "retry", "--project", project, "--id", queued.json.id],
+      env,
+    );
+    expect(retried.result.status).toBe(0);
+    expect(retried.json.entry.notifyOnDone ?? false).toBe(false);
+  });
+
+  it("retains notify-on-done across manual retry and notifies the retried attempt", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "notify-retry-wake.log");
+    env.MOCK_PI_SLEEP_MS = "0";
+    const onceFile = path.join(root, "fail-once-notify.txt");
+    env.MOCK_PI_FAIL_ONCE_FILE = onceFile;
+    const wakeEnv = {
+      CODEX_SESSION_ID: "codex-notify-retry",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    };
+    const enqueued = enqueue(
+      root,
+      project,
+      [
+        "--role",
+        "coder",
+        "--notify-on-done",
+        "--prompt",
+        "TASK_FAIL_ONCE notify-retry",
+      ],
+      env,
+      wakeEnv,
+    );
+    expect(enqueued.json.entry.notifyOnDone).toBe(true);
+    const failed = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items[0]?.status === "failed" && Boolean(items[0]?.immediateNotifiedAt),
+    );
+    expect(failed[0].immediateNotifiedAt).toBeTruthy();
+    expect(failed[0].immediateNotifyStatus).toBe("success");
+
+    const retried = runBridge(
+      root,
+      ["queue", "retry", "--project", project, "--id", enqueued.json.id],
+      env,
+      wakeEnv,
+    );
+    expect(retried.json.entry.notifyOnDone).toBe(true);
+    const done = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items[0]?.status === "done" && Boolean(items[0]?.immediateNotifiedAt),
+    );
+    expect(done[0].immediateNotifiedAt).toBeTruthy();
+    // 失败与成功各通知一次；队列排空后不再重复。
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(wakeLog) && readWakeLog(wakeLog).length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(readWakeLog(wakeLog)).toHaveLength(2);
+  });
+
+  it("notifies each of multiple notify-on-done tasks once without dropping notifications", async () => {
+    const { root, project, mockWake, env } = makeWorkspace();
+    const wakeLog = path.join(root, "notify-multi-wake.log");
+    env.MOCK_PI_SLEEP_MS = "0";
+    const wakeEnv = {
+      CODEX_SESSION_ID: "codex-notify-multi",
+      CODEX_CLI_PATH: mockWake,
+      MOCK_WAKE_LOG: wakeLog,
+    };
+    const first = enqueue(
+      root,
+      project,
+      [
+        "--role",
+        "explore",
+        "--notify-on-done",
+        "--prompt",
+        "TASK_REPORT multi-one",
+      ],
+      env,
+      wakeEnv,
+    );
+    const second = enqueue(
+      root,
+      project,
+      [
+        "--role",
+        "explore",
+        "--notify-on-done",
+        "--prompt",
+        "TASK_REPORT multi-two",
+      ],
+      env,
+      wakeEnv,
+    );
+    expect(first.json.id).not.toBe(second.json.id);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.length === 2 && items.every((item) => item.status === "done"),
+      15000,
+    );
+    const deadline = Date.now() + 8000;
+    const ids = [first.json.id, second.json.id];
+    while (Date.now() < deadline) {
+      if (!fs.existsSync(wakeLog)) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        continue;
+      }
+      const prompts = readWakeLog(wakeLog).map(wakePrompt);
+      if (ids.every((id) => prompts.some((text) => text.includes(id)))) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const prompts = readWakeLog(wakeLog).map(wakePrompt);
+    for (const id of ids) {
+      expect(prompts.filter((text) => text.includes(id))).toHaveLength(1);
+    }
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {
