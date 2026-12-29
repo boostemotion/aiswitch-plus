@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -294,6 +296,162 @@ export function SessionSourcesDialog({
               {t("common.close", { defaultValue: "关闭" })}
             </Button>
           </div>
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
+const MAX_CUSTOM_TITLE_LENGTH = 200;
+
+interface SessionRenameDialogProps {
+  session: SessionMeta | null;
+  pending: boolean;
+  error?: string | null;
+  onSave: (title: string) => void;
+  onClear: () => void;
+  onCancel: () => void;
+}
+
+/** 重命名会话：只写 AIswitch+ 的本地标题覆盖，不动原始会话文件。 */
+export function SessionRenameDialog({
+  session,
+  pending,
+  error,
+  onSave,
+  onClear,
+  onCancel,
+}: SessionRenameDialogProps) {
+  const { t } = useTranslation();
+  const [title, setTitle] = useState("");
+  const sessionKey = session
+    ? `${session.providerId}:${session.sessionId}`
+    : "";
+
+  useEffect(() => {
+    if (!session) return;
+    setTitle(session.customTitle?.trim() || formatSessionTitle(session));
+    // 只在切换到另一个会话或自定义标题变化时重置输入。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey, session?.customTitle]);
+
+  const trimmed = title.trim();
+  const charCount = Array.from(trimmed).length;
+  const hasControlChars = /[\u0000-\u001f\u007f]/.test(trimmed);
+  const empty = trimmed.length === 0;
+  const tooLong = charCount > MAX_CUSTOM_TITLE_LENGTH;
+  const invalid = empty || tooLong || hasControlChars;
+  const validationMessage = empty
+    ? t("sessionManager.renameEmptyError", { defaultValue: "标题不能为空" })
+    : hasControlChars
+      ? t("sessionManager.renameInvalidCharsError", {
+          defaultValue: "标题不能包含控制字符",
+        })
+      : tooLong
+        ? t("sessionManager.renameTooLongError", {
+            defaultValue: "标题不能超过 {{max}} 个字符",
+            max: MAX_CUSTOM_TITLE_LENGTH,
+          })
+        : null;
+
+  return (
+    <Dialog
+      open={Boolean(session)}
+      onOpenChange={(open) => {
+        if (!open && !pending) onCancel();
+      }}
+    >
+      {session && (
+        <DialogContent zIndex="alert" className={dialogClass}>
+          <form
+            className="flex min-h-0 flex-1 flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!pending && !invalid) onSave(trimmed);
+            }}
+          >
+            <div className="flex shrink-0 flex-col gap-1.5">
+              <DialogTitle className="text-title text-fg-1">
+                {t("sessionManager.renameDialogTitle", {
+                  defaultValue: "重命名会话",
+                })}
+              </DialogTitle>
+              <DialogDescription className="text-body text-fg-2">
+                {t("sessionManager.renameDialogDescription", {
+                  defaultValue:
+                    "只在 AIswitch+ 中保存自定义标题，不会修改原始会话文件。",
+                })}
+              </DialogDescription>
+            </div>
+            <div className="flex shrink-0 flex-col gap-1.5">
+              <label
+                htmlFor="session-rename-input"
+                className="text-caption text-fg-2"
+              >
+                {t("sessionManager.renameLabel", { defaultValue: "会话标题" })}
+              </label>
+              <Input
+                id="session-rename-input"
+                autoFocus
+                value={title}
+                maxLength={MAX_CUSTOM_TITLE_LENGTH}
+                disabled={pending}
+                placeholder={t("sessionManager.renamePlaceholder", {
+                  defaultValue: "输入新的会话标题",
+                })}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+              {validationMessage && (
+                <p role="alert" className="m-0 text-caption text-warning-text">
+                  {validationMessage}
+                </p>
+              )}
+              {error && (
+                <p role="alert" className="m-0 text-caption text-danger-text">
+                  {error}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap justify-end gap-2">
+              {session.customTitle && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="regular"
+                  disabled={pending}
+                  onClick={onClear}
+                  className="me-auto text-fg-2 hover:text-fg-1"
+                >
+                  {t("sessionManager.restoreOriginalTitle", {
+                    defaultValue: "恢复原始标题",
+                  })}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="neutral"
+                size="regular"
+                disabled={pending}
+                onClick={onCancel}
+              >
+                {t("common.cancel", { defaultValue: "取消" })}
+              </Button>
+              <Button
+                type="submit"
+                variant="solid"
+                size="regular"
+                disabled={pending || invalid}
+              >
+                {pending
+                  ? t("sessionManager.renameSaving", {
+                      defaultValue: "保存中...",
+                    })
+                  : t("sessionManager.renameSave", {
+                      defaultValue: "保存标题",
+                    })}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       )}
     </Dialog>

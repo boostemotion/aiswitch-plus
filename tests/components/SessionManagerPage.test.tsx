@@ -270,6 +270,116 @@ describe("SessionManagerPage", () => {
     vi.useRealTimers();
   });
 
+  it("hides subagent, child and collab worker sessions from the list, counts and search while keeping top-level sessions", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "codex-main",
+          title: "Codex Main Conversation",
+          projectDir: "/mock/codex",
+          createdAt: now - 4 * HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "/mock/codex/main.jsonl",
+          resumeCommand: "codex resume codex-main",
+        },
+        {
+          providerId: "claude",
+          sessionId: "claude-main",
+          title: "Claude Main Conversation",
+          projectDir: "/mock/claude",
+          createdAt: now - 3 * HOUR,
+          lastActiveAt: now - 2 * HOUR,
+          sourcePath: "/mock/claude/main.jsonl",
+          resumeCommand: "claude --resume claude-main",
+        },
+        {
+          providerId: "opencode",
+          sessionId: "ses_child",
+          parentId: "ses_root",
+          title: "OpenCode Child Subagent",
+          projectDir: "/mock/opencode",
+          createdAt: now - HOUR,
+          lastActiveAt: now - 10 * 60 * 1000,
+          sourcePath: "sqlite:/mock/opencode.db:ses_child",
+        },
+        {
+          providerId: "codex",
+          sessionId: "codex-subagent",
+          isSubagent: true,
+          title: "Codex Spawned Subagent",
+          projectDir: "/mock/codex",
+          createdAt: now - HOUR,
+          lastActiveAt: now - 20 * 60 * 1000,
+          sourcePath: "/mock/codex/subagent.jsonl",
+        },
+        {
+          providerId: "claude",
+          sessionId: "claude-sidechain",
+          origin: "subagent",
+          title: "Claude Sidechain Subagent",
+          projectDir: "/mock/claude",
+          createdAt: now - HOUR,
+          lastActiveAt: now - 15 * 60 * 1000,
+          sourcePath: "/mock/claude/subagents/agent-1.jsonl",
+        },
+        {
+          providerId: "pi",
+          sessionId: "pi-worker-session",
+          collabWorker: true,
+          title: "Pi Collab Worker Job",
+          projectDir: "/mock/pi",
+          createdAt: now - HOUR,
+          lastActiveAt: now - 5 * 60 * 1000,
+          sourcePath: "/mock/pi/worker.jsonl",
+        },
+        {
+          providerId: "kimi",
+          sessionId: "kimi-child",
+          sessionKind: "child",
+          title: "Kimi Child Session",
+          createdAt: now - HOUR,
+          lastActiveAt: now - 25 * 60 * 1000,
+          sourcePath: "/mock/kimi/child/wire.jsonl",
+        },
+      ],
+      {},
+    );
+    renderPage("all");
+    expect(
+      await screen.findByRole("button", { name: "Codex Main Conversation" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Claude Main Conversation" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^应用：/ })).toHaveTextContent(
+      "全部应用2",
+    );
+    for (const hiddenTitle of [
+      "OpenCode Child Subagent",
+      "Codex Spawned Subagent",
+      "Claude Sidechain Subagent",
+      "Pi Collab Worker Job",
+      "Kimi Child Session",
+    ]) {
+      expect(screen.queryByText(hiddenTitle)).not.toBeInTheDocument();
+    }
+    // 从列表中移除后，分组计数和搜索也看不到这些子会话。
+    expect(
+      screen.queryByText("OpenCode Child Subagent"),
+    ).not.toBeInTheDocument();
+    const search = screen.getByRole("textbox", { name: "搜索会话" });
+    fireEvent.change(search, { target: { value: "subagent" } });
+    expect(
+      await screen.findByText(/没有会话的标题、目录或消息正文包含/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+    expect(
+      await screen.findByRole("button", { name: "Codex Main Conversation" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows Oh My Pi sessions from its app and in the all-apps filter", async () => {
     setSessionFixtures(
       [
@@ -1356,5 +1466,192 @@ describe("SessionManagerPage", () => {
       "旧版文件会话会移入废纸篓；SQLite 会话会被永久删除。",
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  });
+
+  it("renames a session from the list menu and searches the custom title", async () => {
+    const setSpy = vi
+      .spyOn(sessionsApi, "setCustomTitle")
+      .mockImplementation(async (providerId, sessionId, title) => ({
+        providerId,
+        sessionId,
+        customTitle: title.trim(),
+      }));
+    renderPage("codex");
+    await screen.findByRole("button", { name: "Alpha Session" });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Alpha Session 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重命名…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByLabelText("会话标题");
+    expect(input).toHaveValue("Alpha Session");
+    fireEvent.change(input, {
+      target: { value: "  我的 Alpha 会话 🚀  " },
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "保存标题" }),
+    );
+
+    await waitFor(() =>
+      expect(setSpy).toHaveBeenCalledWith(
+        "codex",
+        "codex-session-1",
+        "我的 Alpha 会话 🚀",
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "我的 Alpha 会话 🚀" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Alpha Session" }),
+    ).not.toBeInTheDocument();
+    expect(toastSuccessMock).toHaveBeenCalledWith("会话已重命名");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // 自定义标题可被搜索命中。
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "我的 Alpha" },
+    });
+    expect(
+      await screen.findByRole("button", { name: "我的 Alpha 会话 🚀" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Beta Session" }),
+    ).not.toBeInTheDocument();
+    setSpy.mockRestore();
+  });
+
+  it("clears a custom title and restores the original automatic title", async () => {
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "codex-session-1",
+          title: "Original automatic title",
+          customTitle: "我的自定义标题",
+          projectDir: "/mock/codex",
+          createdAt: now - HOUR,
+          lastActiveAt: now - HOUR,
+          sourcePath: "/mock/codex/session-1.jsonl",
+          resumeCommand: "codex resume codex-session-1",
+        },
+      ],
+      {},
+    );
+    const clearSpy = vi
+      .spyOn(sessionsApi, "clearCustomTitle")
+      .mockImplementation(async (providerId, sessionId) => ({
+        providerId,
+        sessionId,
+      }));
+    renderPage("codex");
+    await screen.findByRole("button", { name: "我的自定义标题" });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "我的自定义标题 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重命名…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("会话标题")).toHaveValue(
+      "我的自定义标题",
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "恢复原始标题" }),
+    );
+    await waitFor(() =>
+      expect(clearSpy).toHaveBeenCalledWith("codex", "codex-session-1"),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Original automatic title" }),
+    ).toBeInTheDocument();
+    expect(toastSuccessMock).toHaveBeenCalledWith("已恢复原始标题");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    clearSpy.mockRestore();
+  });
+
+  it("rejects an empty title, keeps the original on cancel, and surfaces save errors", async () => {
+    const setSpy = vi
+      .spyOn(sessionsApi, "setCustomTitle")
+      .mockRejectedValueOnce(new Error("database locked"));
+    renderPage("codex");
+    await screen.findByRole("button", { name: "Beta Session" });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Beta Session 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重命名…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByLabelText("会话标题");
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(
+      within(dialog).getByRole("button", { name: "保存标题" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("标题不能为空");
+    expect(setSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "临时标题" } });
+    expect(
+      within(dialog).getByRole("button", { name: "保存标题" }),
+    ).toBeEnabled();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "保存标题" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "database locked",
+    );
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Beta Session" }),
+    ).toBeInTheDocument();
+    setSpy.mockRestore();
+  });
+
+  it("renames a session from the reader header and updates the detail title", async () => {
+    const setSpy = vi
+      .spyOn(sessionsApi, "setCustomTitle")
+      .mockImplementation(async (providerId, sessionId, title) => ({
+        providerId,
+        sessionId,
+        customTitle: title.trim(),
+      }));
+    renderPage("codex");
+    await screen.findByRole("button", { name: "Alpha Session" });
+    openRow("Alpha Session");
+    await screen.findByRole("heading", { level: 1, name: "Alpha Session" });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Alpha Session 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重命名…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("会话标题"), {
+      target: { value: "详情页新标题" },
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "保存标题" }),
+    );
+    await waitFor(() =>
+      expect(setSpy).toHaveBeenCalledWith(
+        "codex",
+        "codex-session-1",
+        "详情页新标题",
+      ),
+    );
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "详情页新标题" }),
+    ).toBeInTheDocument();
+    setSpy.mockRestore();
   });
 });

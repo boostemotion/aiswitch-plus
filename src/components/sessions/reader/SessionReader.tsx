@@ -76,8 +76,9 @@ const readExpandAll = () => {
 
 const EMPTY_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
-/** 会话标题：会话自带标题 → 第一条提问 → 项目目录名 → 会话 ID 前 8 位 */
+/** 会话标题：本地自定义标题 → 会话自带标题 → 第一条提问 → 项目目录名 → 会话 ID 前 8 位 */
 export const readerTitle = (session: SessionMeta, turns: TurnIndex[]) =>
+  session.customTitle?.trim() ||
   session.title?.trim() ||
   turns[0]?.questionPreview ||
   getBaseName(session.projectDir) ||
@@ -158,6 +159,7 @@ export interface SessionReaderProps {
   onCopy: (text: string, message: string) => void;
   onOpenTerminalSettings: () => void;
   onReload: () => void;
+  onRename?: () => void;
   onDelete: () => void;
 }
 
@@ -182,6 +184,7 @@ export function SessionReader({
   onCopy,
   onOpenTerminalSettings,
   onReload,
+  onRename,
   onDelete,
 }: SessionReaderProps) {
   const { t } = useTranslation();
@@ -814,6 +817,7 @@ export function SessionReader({
           onExportMarkdown={exportMarkdownFile}
           onOpenTerminalSettings={onOpenTerminalSettings}
           onReload={onReload}
+          onRename={onRename}
           onDelete={onDelete}
         />
         <SessionReaderToolbar

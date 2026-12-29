@@ -697,6 +697,18 @@ export interface SessionMeta {
   providerId: string;
   sessionId: string;
   title?: string;
+  /** AIswitch+ 本地自定义显示标题（不改原始会话文件；清除后回退 title） */
+  customTitle?: string;
+  /**
+   * 子代理/子会话标记。后端会话历史扫描已过滤，前端再按这些可选字段兜底，
+   * 避免旧缓存或其它来源把子会话混进列表/计数/搜索。
+   */
+  isSubagent?: boolean;
+  parentId?: string | null;
+  origin?: string;
+  sessionKind?: string;
+  agentRole?: string | null;
+  collabWorker?: boolean;
   summary?: string;
   projectDir?: string | null;
   createdAt?: number;

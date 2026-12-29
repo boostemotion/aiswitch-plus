@@ -128,6 +128,22 @@ export interface SessionTimeGroup {
   sessions: SessionMeta[];
 }
 
+/** 是否是子代理 / 子会话 / 协作 Worker 会话（仅用于列表展示兜底过滤）。 */
+export const isSubagentSession = (session: SessionMeta) => {
+  if (session.isSubagent || session.collabWorker) return true;
+  if (session.parentId?.trim()) return true;
+  if (session.origin?.trim().toLowerCase() === "subagent") return true;
+  if (session.agentRole?.trim()) return true;
+  const kind = session.sessionKind?.trim().toLowerCase();
+  if (kind === "subagent" || kind === "child" || kind === "subagent_child") {
+    return true;
+  }
+  return false;
+};
+
+export const filterVisibleSessionHistory = (sessions: SessionMeta[]) =>
+  sessions.filter((session) => !isSubagentSession(session));
+
 export const getSessionKey = (session: SessionMeta) =>
   `${session.providerId}:${session.sessionId}:${session.sourcePath ?? ""}`;
 
@@ -215,6 +231,7 @@ export const formatRelativeTime = (
 
 export const formatSessionTitle = (session: SessionMeta) => {
   return (
+    session.customTitle?.trim() ||
     session.title ||
     getBaseName(session.projectDir) ||
     session.sessionId.slice(0, 8)

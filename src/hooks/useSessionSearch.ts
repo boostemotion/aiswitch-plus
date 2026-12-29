@@ -27,6 +27,7 @@ export function useSessionSearch({
         text: [
           session.sessionId,
           session.title,
+          session.customTitle,
           session.summary,
           session.projectDir,
           session.sourcePath,

@@ -13,12 +13,182 @@ use crate::session_manager::model::{ContentRef, ImageRef, TranscriptChunk};
 #[path = "session_manager_tests.rs"]
 mod tests;
 
+const MAX_SESSION_CUSTOM_TITLE_CHARS: usize = 200;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTitleOverride {
+    pub provider_id: String,
+    pub session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
+}
+
+fn normalize_session_title_key(
+    provider_id: &str,
+    session_id: &str,
+) -> Result<(String, String), String> {
+    let provider_id = provider_id.trim();
+    let session_id = session_id.trim();
+    if provider_id.is_empty() || session_id.is_empty() {
+        return Err("会话来源和会话 ID 不能为空".to_string());
+    }
+    Ok((provider_id.to_string(), session_id.to_string()))
+}
+
+pub(crate) fn normalize_session_custom_title(title: &str) -> Result<String, String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("会话标题不能为空".to_string());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("会话标题不能包含控制字符".to_string());
+    }
+    let chars = trimmed.chars().count();
+    if chars > MAX_SESSION_CUSTOM_TITLE_CHARS {
+        return Err(format!(
+            "会话标题不能超过 {MAX_SESSION_CUSTOM_TITLE_CHARS} 个字符（当前 {chars} 个）"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 给扫描结果挂上本地自定义标题。数据库读取失败时只记警告，保持原始列表可用。
+pub(crate) fn apply_session_title_overrides(
+    sessions: &mut [session_manager::SessionMeta],
+    db: &crate::database::Database,
+) {
+    let overrides = match db.list_session_title_overrides() {
+        Ok(overrides) => overrides,
+        Err(error) => {
+            log::warn!("读取会话自定义标题失败，继续使用原始标题: {error}");
+            return;
+        }
+    };
+    if overrides.is_empty() {
+        return;
+    }
+    for session in sessions {
+        if let Some(title) =
+            overrides.get(&(session.provider_id.clone(), session.session_id.clone()))
+        {
+            session.custom_title = Some(title.clone());
+        }
+    }
+}
+
+pub(crate) fn list_sessions_inner(
+    db: &crate::database::Database,
+) -> Vec<session_manager::SessionMeta> {
+    let mut sessions = session_manager::scan_sessions();
+    apply_session_title_overrides(&mut sessions, db);
+    sessions
+}
+
+pub(crate) fn set_session_custom_title_inner(
+    db: &crate::database::Database,
+    provider_id: &str,
+    session_id: &str,
+    title: &str,
+) -> Result<SessionTitleOverride, String> {
+    let (provider_id, session_id) = normalize_session_title_key(provider_id, session_id)?;
+    let custom_title = normalize_session_custom_title(title)?;
+    db.set_session_title_override(&provider_id, &session_id, &custom_title)
+        .map_err(|error| format!("保存会话自定义标题失败: {error}"))?;
+    Ok(SessionTitleOverride {
+        provider_id,
+        session_id,
+        custom_title: Some(custom_title),
+    })
+}
+
+pub(crate) fn clear_session_custom_title_inner(
+    db: &crate::database::Database,
+    provider_id: &str,
+    session_id: &str,
+) -> Result<SessionTitleOverride, String> {
+    let (provider_id, session_id) = normalize_session_title_key(provider_id, session_id)?;
+    db.clear_session_title_override(&provider_id, &session_id)
+        .map_err(|error| format!("清除会话自定义标题失败: {error}"))?;
+    Ok(SessionTitleOverride {
+        provider_id,
+        session_id,
+        custom_title: None,
+    })
+}
+
+fn list_session_title_overrides_inner(
+    db: &crate::database::Database,
+) -> Result<Vec<SessionTitleOverride>, String> {
+    let overrides = db
+        .list_session_title_overrides()
+        .map_err(|error| format!("读取会话自定义标题失败: {error}"))?;
+    let mut entries: Vec<SessionTitleOverride> = overrides
+        .into_iter()
+        .map(
+            |((provider_id, session_id), custom_title)| SessionTitleOverride {
+                provider_id,
+                session_id,
+                custom_title: Some(custom_title),
+            },
+        )
+        .collect();
+    entries.sort_by(|left, right| {
+        left.provider_id
+            .cmp(&right.provider_id)
+            .then_with(|| left.session_id.cmp(&right.session_id))
+    });
+    Ok(entries)
+}
+
 #[tauri::command]
-pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
-    let sessions = tauri::async_runtime::spawn_blocking(session_manager::scan_sessions)
+pub async fn list_sessions(
+    state: tauri::State<'_, crate::store::AppState>,
+) -> Result<Vec<session_manager::SessionMeta>, String> {
+    let db = state.db.clone();
+    let sessions = tauri::async_runtime::spawn_blocking(move || list_sessions_inner(&db))
         .await
         .map_err(|e| format!("Failed to scan sessions: {e}"))?;
     Ok(sessions)
+}
+
+#[tauri::command]
+pub async fn list_session_title_overrides(
+    state: tauri::State<'_, crate::store::AppState>,
+) -> Result<Vec<SessionTitleOverride>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || list_session_title_overrides_inner(&db))
+        .await
+        .map_err(|e| format!("Failed to list session title overrides: {e}"))?
+}
+
+#[tauri::command]
+pub async fn set_session_custom_title(
+    state: tauri::State<'_, crate::store::AppState>,
+    providerId: String,
+    sessionId: String,
+    title: String,
+) -> Result<SessionTitleOverride, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        set_session_custom_title_inner(&db, &providerId, &sessionId, &title)
+    })
+    .await
+    .map_err(|e| format!("Failed to save session custom title: {e}"))?
+}
+
+#[tauri::command]
+pub async fn clear_session_custom_title(
+    state: tauri::State<'_, crate::store::AppState>,
+    providerId: String,
+    sessionId: String,
+) -> Result<SessionTitleOverride, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        clear_session_custom_title_inner(&db, &providerId, &sessionId)
+    })
+    .await
+    .map_err(|e| format!("Failed to clear session custom title: {e}"))?
 }
 
 /// 在后台把会话正文索引同步到当前会话列表；进度通过 `session-index-status` 事件推送。

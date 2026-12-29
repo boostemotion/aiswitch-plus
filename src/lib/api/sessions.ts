@@ -10,6 +10,12 @@ import type {
   TranscriptChunk,
 } from "@/types";
 
+export interface SessionTitleOverride {
+  providerId: string;
+  sessionId: string;
+  customTitle?: string;
+}
+
 export interface DeleteSessionOptions {
   providerId: string;
   sessionId: string;
@@ -140,6 +146,35 @@ export const sessionsApi = {
     content: string,
   ): Promise<string | null> {
     return await invoke("export_session_markdown", { defaultName, content });
+  },
+
+  /** 读取全部会话自定义标题覆盖 */
+  async listTitleOverrides(): Promise<SessionTitleOverride[]> {
+    return await invoke("list_session_title_overrides");
+  },
+
+  /** 设置/更新某个会话在 AIswitch+ 中的自定义标题（不改原始会话文件） */
+  async setCustomTitle(
+    providerId: string,
+    sessionId: string,
+    title: string,
+  ): Promise<SessionTitleOverride> {
+    return await invoke("set_session_custom_title", {
+      providerId,
+      sessionId,
+      title,
+    });
+  },
+
+  /** 清除自定义标题，恢复原始自动标题 */
+  async clearCustomTitle(
+    providerId: string,
+    sessionId: string,
+  ): Promise<SessionTitleOverride> {
+    return await invoke("clear_session_custom_title", {
+      providerId,
+      sessionId,
+    });
   },
 
   async delete(options: DeleteSessionOptions): Promise<boolean> {

@@ -434,6 +434,19 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // 20. 会话自定义标题覆盖表（只存 AIswitch+ 内展示标题，不改原始会话文件）
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS session_title_overrides (
+                provider_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                custom_title TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, session_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 修复跑过未发布开发版的库：current 标记曾是全局 key，现按应用分组
         // （随 v12 定稿为 current_profile_id_<scope>，不单独 bump 版本）
         if conn
@@ -825,6 +838,11 @@ impl Database {
                         Self::migrate_v32_to_v33(conn)?;
                         Self::set_user_version(conn, 33)?;
                     }
+                    33 => {
+                        log::info!("迁移数据库从 v33 到 v34（会话自定义标题覆盖表）");
+                        Self::migrate_v33_to_v34(conn)?;
+                        Self::set_user_version(conn, 34)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -872,6 +890,23 @@ impl Database {
         if Self::table_exists(conn, "proxy_request_logs")? {
             Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         }
+        Ok(())
+    }
+
+    /// v33 -> v34 迁移：会话自定义标题覆盖表。只保存 AIswitch+ 的显示标题，
+    /// 不改各应用原始会话文件。表用 CREATE TABLE IF NOT EXISTS，重复启动幂等。
+    fn migrate_v33_to_v34(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS session_title_overrides (
+                provider_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                custom_title TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (provider_id, session_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
@@ -5133,7 +5168,6 @@ mod tests {
         }
 
         Database::apply_schema_migrations_on_conn(&conn)?;
-        assert_eq!(Database::get_user_version(&conn)?, 33);
         assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
         for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
             assert!(Database::has_column(&conn, table, "enabled_stepcode")?);
@@ -5159,12 +5193,56 @@ mod tests {
         )?;
         assert_eq!((mcp_count, skill_count), (1, 1));
 
-        // 已处于 v33 的库重复启动不重复加列。
+        // 已处于最新版本的库重复启动不重复加列。
         Database::apply_schema_migrations_on_conn(&conn)?;
-        assert_eq!(Database::get_user_version(&conn)?, 33);
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&conn, table, "enabled_stepcode")?);
         }
+        Ok(())
+    }
+
+    /// v33 库升级到 v34 创建会话自定义标题覆盖表；已有数据保留、重复启动幂等、全新库同样有表。
+    #[test]
+    fn v33_database_upgrades_to_v34_with_session_title_overrides_table() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute("DROP TABLE session_title_overrides", [])?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('existing_key', 'existing_value')",
+            [],
+        )?;
+        Database::set_user_version(&conn, 33)?;
+        assert!(!Database::table_exists(&conn, "session_title_overrides")?);
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 34);
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&conn, "session_title_overrides")?);
+        conn.execute(
+            "INSERT INTO session_title_overrides
+             (provider_id, session_id, custom_title, updated_at)
+             VALUES ('codex', 's1', '旧会话', 1)",
+            [],
+        )?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let (title, setting): (String, String) = conn.query_row(
+            "SELECT
+                (SELECT custom_title FROM session_title_overrides WHERE provider_id = 'codex' AND session_id = 's1'),
+                (SELECT value FROM settings WHERE key = 'existing_key')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(title, "旧会话");
+        assert_eq!(setting, "existing_value");
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        assert_eq!(Database::get_user_version(&fresh)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&fresh, "session_title_overrides")?);
         Ok(())
     }
 

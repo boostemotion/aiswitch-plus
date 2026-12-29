@@ -84,6 +84,7 @@ export interface SessionReaderHeaderProps {
   onExportMarkdown: () => void;
   onOpenTerminalSettings: () => void;
   onReload: () => void;
+  onRename?: () => void;
   onDelete: () => void;
 }
 
@@ -107,6 +108,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   onExportMarkdown,
   onOpenTerminalSettings,
   onReload,
+  onRename,
   onDelete,
 }: SessionReaderHeaderProps) {
   const { t } = useTranslation();
@@ -271,6 +273,14 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
         align="end"
         className="w-[230px] rounded-panel p-1 shadow-v7-md"
       >
+        {onRename && (
+          <DropdownMenuItem
+            className={sessionMenuItemClass}
+            onSelect={onRename}
+          >
+            {t("sessionManager.renameEllipsis", { defaultValue: "重命名…" })}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           className={sessionMenuItemClass}
           disabled={!canCopyMarkdown}

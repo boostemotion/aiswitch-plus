@@ -71,10 +71,15 @@ import {
 } from "./SessionItem";
 import { SessionReader } from "./reader/SessionReader";
 import { sessionKeys, useSessionTranscript } from "@/lib/query/sessions";
-import { SessionDeleteDialog, SessionSourcesDialog } from "./SessionDialogs";
+import {
+  SessionDeleteDialog,
+  SessionRenameDialog,
+  SessionSourcesDialog,
+} from "./SessionDialogs";
 import {
   canDeleteSession,
   buildSessionResumeCommand,
+  filterVisibleSessionHistory,
   formatRelativeTime,
   getSessionKey,
   groupSessionsByProject,
@@ -191,7 +196,10 @@ export function SessionManagerPage({
   const queryClient = useQueryClient();
   const { data, dataUpdatedAt, isSuccess, isLoading, refetch } =
     useSessionsQuery();
-  const sessions = useMemo(() => data ?? [], [data]);
+  const sessions = useMemo(
+    () => filterVisibleSessionHistory(data ?? []),
+    [data],
+  );
   const { data: settings } = useSettingsQuery();
   const { updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
@@ -238,6 +246,9 @@ export function SessionManagerPage({
   const deleteSourceRef = useRef<DeleteSource>("row");
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [whereOpen, setWhereOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<SessionMeta | null>(null);
+  const [renamePending, setRenamePending] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -594,6 +605,88 @@ export function SessionManagerPage({
     }
   };
 
+  const openRename = (session: SessionMeta) => {
+    setRenameError(null);
+    setRenameTarget(session);
+  };
+
+  const closeRename = () => {
+    if (renamePending) return;
+    setRenameTarget(null);
+    setRenameError(null);
+  };
+
+  const applyCustomTitleToCache = (
+    providerId: string,
+    sessionId: string,
+    customTitle: string | undefined,
+  ) => {
+    queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
+      (current ?? []).map((session) =>
+        session.providerId === providerId && session.sessionId === sessionId
+          ? { ...session, customTitle }
+          : session,
+      ),
+    );
+  };
+
+  const handleRenameSave = async (title: string) => {
+    if (!renameTarget || renamePending) return;
+    setRenamePending(true);
+    setRenameError(null);
+    try {
+      const result = await sessionsApi.setCustomTitle(
+        renameTarget.providerId,
+        renameTarget.sessionId,
+        title,
+      );
+      applyCustomTitleToCache(
+        result.providerId,
+        result.sessionId,
+        result.customTitle,
+      );
+      setRenameTarget(null);
+      toast.success(
+        t("sessionManager.renameSaved", { defaultValue: "会话已重命名" }),
+      );
+    } catch (error) {
+      setRenameError(
+        extractErrorMessage(error) ||
+          t("sessionManager.renameFailed", {
+            defaultValue: "重命名会话失败，请稍后重试",
+          }),
+      );
+    } finally {
+      setRenamePending(false);
+    }
+  };
+
+  const handleRenameClear = async () => {
+    if (!renameTarget || renamePending) return;
+    setRenamePending(true);
+    setRenameError(null);
+    try {
+      const result = await sessionsApi.clearCustomTitle(
+        renameTarget.providerId,
+        renameTarget.sessionId,
+      );
+      applyCustomTitleToCache(result.providerId, result.sessionId, undefined);
+      setRenameTarget(null);
+      toast.success(
+        t("sessionManager.renameCleared", { defaultValue: "已恢复原始标题" }),
+      );
+    } catch (error) {
+      setRenameError(
+        extractErrorMessage(error) ||
+          t("sessionManager.renameFailed", {
+            defaultValue: "重命名会话失败，请稍后重试",
+          }),
+      );
+    } finally {
+      setRenamePending(false);
+    }
+  };
+
   const openReader = (session: SessionMeta, messageIndex?: number) => {
     const key = getSessionKey(session);
     setReaderJump(messageIndex === undefined ? null : { key, messageIndex });
@@ -914,6 +1007,7 @@ export function SessionManagerPage({
             }),
           )
         }
+        onRename={() => openRename(session)}
         onDelete={() => openDelete([session], "row")}
       />
     );
@@ -1378,6 +1472,7 @@ export function SessionManagerPage({
             onCopy={handleCopy}
             onOpenTerminalSettings={onOpenTerminalSettings ?? (() => undefined)}
             onReload={() => void reloadMessages()}
+            onRename={() => openRename(readerSession)}
             onDelete={() => openDelete([readerSession], "reader")}
           />
         )}
@@ -1829,6 +1924,14 @@ export function SessionManagerPage({
         pending={isDeleting}
         onConfirm={() => void handleDeleteConfirm()}
         onCancel={cancelDelete}
+      />
+      <SessionRenameDialog
+        session={renameTarget}
+        pending={renamePending}
+        error={renameError}
+        onSave={(title) => void handleRenameSave(title)}
+        onClear={() => void handleRenameClear()}
+        onCancel={closeRename}
       />
       <SessionSourcesDialog
         open={whereOpen}

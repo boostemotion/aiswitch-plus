@@ -1858,6 +1858,9 @@ pub fn run() {
             commands::stream_check_provider,
             // Session manager
             commands::list_sessions,
+            commands::list_session_title_overrides,
+            commands::set_session_custom_title,
+            commands::clear_session_custom_title,
             commands::sync_session_index,
             commands::search_session_content,
             commands::cancel_session_content_search,

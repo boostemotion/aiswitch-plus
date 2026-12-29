@@ -80,6 +80,7 @@ interface SessionItemProps {
   onCopyResume: () => void;
   onCopyId: () => void;
   onCopySource: () => void;
+  onRename: () => void;
   onDelete: () => void;
 }
 
@@ -102,6 +103,7 @@ export function SessionItem({
   onCopyResume,
   onCopyId,
   onCopySource,
+  onRename,
   onDelete,
 }: SessionItemProps) {
   const { t } = useTranslation();
@@ -366,6 +368,15 @@ export function SessionItem({
                 align="end"
                 className="w-[210px] rounded-panel p-1 shadow-v7-md"
               >
+                <DropdownMenuItem
+                  className={sessionMenuItemClass}
+                  onSelect={onRename}
+                >
+                  {t("sessionManager.renameEllipsis", {
+                    defaultValue: "重命名…",
+                  })}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
                   onSelect={onCopyId}

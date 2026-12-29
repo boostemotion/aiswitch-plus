@@ -30,6 +30,9 @@ pub struct SessionMeta {
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// 用户在 AIswitch+ 里设置的自定义显示标题（仅本地覆盖，不改源文件）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
