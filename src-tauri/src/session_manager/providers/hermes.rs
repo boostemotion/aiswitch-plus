@@ -309,6 +309,7 @@ fn sqlite_row_to_session_meta(row: &Value, db_source: &str) -> Option<SessionMet
     let source_path = format!("{}#{}", db_source, session_id);
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id,
         title,
@@ -819,6 +820,7 @@ fn parse_jsonl_session_with_status(path: &Path, status: &mut ScanStatus) -> Opti
     let source_path = path.to_string_lossy().to_string();
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id,
         title: title.or_else(|| first_user_msg.clone()),

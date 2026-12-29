@@ -230,6 +230,7 @@ fn parse_summary_with_status(path: &Path, status: &mut ScanStatus) -> Option<Ses
         .and_then(parse_timestamp_to_ms);
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: "grokbuild".to_string(),
         session_id: session_id.clone(),
         title,

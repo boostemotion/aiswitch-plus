@@ -53,6 +53,7 @@ fn scan(home: &Path) -> Vec<SessionMeta> {
             let id = entry.file_name().to_string_lossy().into_owned();
             let command = resume_command(home, &id);
             sessions.push(SessionMeta {
+                custom_title: None,
                 provider_id: "kimi".into(),
                 session_id: id,
                 title: state

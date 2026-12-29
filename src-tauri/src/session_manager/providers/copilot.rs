@@ -124,6 +124,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
         .or(first_prompt)
         .map(|text| utils::truncate_summary(&text, 200));
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.into(),
         resume_command: valid_session_id(&session_id)
             .then(|| crate::copilot_config::resume_command(&session_id)),

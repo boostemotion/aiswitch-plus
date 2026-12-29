@@ -52,6 +52,7 @@ fn scan(conn: &Connection) -> rusqlite::Result<Vec<SessionMeta>> {
     let rows = query.query_map([], |row| {
         let id: String = row.get(0)?;
         Ok(SessionMeta {
+            custom_title: None,
             provider_id: "zcode".into(),
             source_path: Some(format!("zcode:{id}")),
             resume_command: None,

@@ -136,6 +136,64 @@ fn provider_enabled(provider: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// 协作桥接器派发过的 Pi Worker 固定会话 ID。只读取本地协作状态和 job 元数据，
+/// 不修改任何文件；扫描失败/不存在时按空集合处理。
+fn collab_worker_session_ids() -> HashSet<String> {
+    use std::collections::HashSet;
+    let root = crate::config::get_home_dir().join(".aiswitch-collab");
+    let mut ids = HashSet::new();
+    let mut collect = |dir: std::path::PathBuf, skip_project_files: bool, max_files: usize| {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+            .filter(|path| {
+                if !skip_project_files {
+                    return true;
+                }
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                    return false;
+                };
+                !name.starts_with("archive-")
+                    && !name.ends_with(".project.json")
+                    && !name.ends_with(".queue.json")
+                    && !name.ends_with(".mailbox.json")
+                    && !name.ends_with(".roles.json")
+            })
+            .collect();
+        paths.sort();
+        if paths.len() > max_files {
+            paths.drain(..paths.len() - max_files);
+        }
+        for path in paths {
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            if let Some(session_id) = value
+                .get("sessionId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                ids.insert(session_id.to_string());
+            }
+        }
+    };
+    collect(root.join("projects"), true, 10_000);
+    collect(root.join("jobs"), false, 5_000);
+    ids
+}
+
+fn is_hidden_history_session(session: &SessionMeta, collab_worker_ids: &HashSet<String>) -> bool {
+    session.provider_id == "pi" && collab_worker_ids.contains(&session.session_id)
+}
+
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     let mut scan = SessionScan {
@@ -168,6 +226,11 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
             }
         }
     });
+    let collab_ids = collab_worker_session_ids();
+    if !collab_ids.is_empty() {
+        scan.sessions
+            .retain(|meta| !is_hidden_history_session(meta, &collab_ids));
+    }
     scan.sessions.sort_by(|a, b| {
         let a_ts = a.last_active_at.or(a.created_at).unwrap_or(0);
         let b_ts = b.last_active_at.or(b.created_at).unwrap_or(0);
@@ -648,5 +711,73 @@ mod tests {
             outcomes[2].error.as_deref(),
             Some("Session was not deleted")
         );
+    }
+    #[test]
+    #[serial_test::serial]
+    fn collab_worker_sessions_are_hidden_from_history_but_other_pi_sessions_remain() {
+        let _home = crate::test_support::TestHome::new();
+        let root = crate::config::get_home_dir().join(".aiswitch-collab");
+        let projects = root.join("projects");
+        let jobs = root.join("jobs");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::create_dir_all(&jobs).unwrap();
+        std::fs::write(
+            projects.join("abc.json"),
+            r#"{"project":"/work","role":"coder","sessionId":"worker-current"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            projects.join("abc.project.json"),
+            r#"{"project":"/work","sessionId":"not-a-worker"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            projects.join("abc.queue.json"),
+            r#"{"entries":[{"sessionId":"not-a-worker-either"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            jobs.join("job-old.json"),
+            r#"{"id":"job-old","sessionId":"worker-old"}"#,
+        )
+        .unwrap();
+
+        let ids = collab_worker_session_ids();
+        assert!(ids.contains("worker-current"));
+        assert!(ids.contains("worker-old"));
+        assert!(!ids.contains("not-a-worker"));
+        assert!(!ids.contains("not-a-worker-either"));
+
+        let meta = |provider: &str, id: &str| SessionMeta {
+            provider_id: provider.to_string(),
+            session_id: id.to_string(),
+            title: None,
+            custom_title: None,
+            summary: None,
+            project_dir: None,
+            created_at: None,
+            last_active_at: None,
+            source_path: None,
+            resume_command: None,
+        };
+        let mut sessions = vec![
+            meta("pi", "worker-current"),
+            meta("pi", "worker-old"),
+            meta("pi", "normal-pi"),
+            meta("opencode", "worker-current"),
+        ];
+        sessions.retain(|session| !is_hidden_history_session(session, &ids));
+        let visible: Vec<(&str, &str)> = sessions
+            .iter()
+            .map(|session| (session.provider_id.as_str(), session.session_id.as_str()))
+            .collect();
+        assert_eq!(
+            visible,
+            vec![("pi", "normal-pi"), ("opencode", "worker-current")]
+        );
+        // 重新扫描（再次读取磁盘）仍保持过滤。
+        let rescanned = collab_worker_session_ids();
+        assert!(rescanned.contains("worker-current"));
+        assert!(rescanned.contains("worker-old"));
     }
 }

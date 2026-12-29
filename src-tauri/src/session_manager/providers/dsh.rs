@@ -131,6 +131,7 @@ fn scan(root: &Path) -> Vec<SessionMeta> {
                 .find(|message| message.role == "user" && !message.injected)
                 .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS));
             Some(SessionMeta {
+                custom_title: None,
                 provider_id: "dsh".into(),
                 session_id: id,
                 title,

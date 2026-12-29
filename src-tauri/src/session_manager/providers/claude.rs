@@ -312,6 +312,7 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
     Ok(Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -325,10 +326,20 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
 }
 
 fn is_agent_session(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| name.starts_with("agent-") || name == "journal.jsonl")
-        .unwrap_or(false)
+    // Claude Code 的子代理转录位于 `<session>/subagents/agent-*.jsonl`（journal.jsonl
+    // 等辅助日志也在这里）；按目录名兜底，不只依赖文件名前缀。
+    let in_subagents_dir = path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Normal(name) if name == "subagents"
+        )
+    });
+    in_subagents_dir
+        || path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.starts_with("agent-") || name == "journal.jsonl")
+            .unwrap_or(false)
 }
 
 fn infer_session_id_from_filename(path: &Path) -> Option<String> {
@@ -2195,6 +2206,14 @@ mod tests {
 
             assert_eq!(is_agent_session(&path), excluded, "{case}");
         }
+
+        let temp = tempdir().expect("tempdir");
+        let nested = temp
+            .path()
+            .join("project/session-id/subagents/helper.jsonl");
+        std::fs::create_dir_all(nested.parent().unwrap()).expect("create subagents dir");
+        std::fs::write(&nested, "{\"type\":\"user\"}\n").expect("write");
+        assert!(is_agent_session(&nested));
     }
 }
 

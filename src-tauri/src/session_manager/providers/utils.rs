@@ -446,6 +446,7 @@ mod tests {
             return None;
         }
         Some(SessionMeta {
+            custom_title: None,
             provider_id: "test".to_string(),
             session_id: text.trim().to_string(),
             title: None,

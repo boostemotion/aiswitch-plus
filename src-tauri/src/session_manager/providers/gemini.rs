@@ -48,6 +48,7 @@ pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionM
             }
             if let Some(meta) = parse_session_with_status(&path, status) {
                 sessions.push(SessionMeta {
+                    custom_title: None,
                     project_dir: project_dir.clone(),
                     ..meta
                 });
@@ -535,6 +536,7 @@ fn parse_session_with_status(path: &Path, status: &mut ScanStatus) -> Option<Ses
     let source_path = path.to_string_lossy().to_string();
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title: title.clone(),

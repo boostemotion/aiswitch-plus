@@ -163,6 +163,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
         .find_map(|record| record.get("timestamp").and_then(parse_timestamp_to_ms))
         .or(created_at);
     Some(SessionMeta {
+        custom_title: None,
         provider_id: "codebuddy".into(),
         resume_command: resume_command(&session_id),
         session_id,

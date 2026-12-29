@@ -60,7 +60,24 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let roots = session_roots();
-    scan_sessions_in_roots_with_titles_and_status(&roots, &load_thread_titles(), status)
+    let config_dir = get_codex_config_dir();
+    let config_text = read_codex_config_text().unwrap_or_default();
+    let db_paths: Vec<PathBuf> = codex_state_db_paths(&config_dir, &config_text)
+        .into_iter()
+        .filter(|path| codex_state_db_is_lockable(path))
+        .collect();
+    let thread_titles =
+        load_thread_titles_from_paths(&config_dir.join(CODEX_SESSION_INDEX_FILENAME), &db_paths);
+    let mut sessions =
+        scan_sessions_in_roots_with_titles_and_status(&roots, &thread_titles, status);
+    // 子代理线程：逐 rollout 的 session_meta.source.subagent 已在解析时跳过；
+    // 这里再用 Codex 状态库的 thread_spawn_edges / threads.source / agent_role 兜底，
+    // 覆盖较早 rollout 未写入 source 标记但仍由主线程派生的子线程。
+    let subagent_ids = load_subagent_thread_ids_from_paths(&db_paths);
+    if !subagent_ids.is_empty() {
+        sessions.retain(|meta| !subagent_ids.contains(&meta.session_id));
+    }
+    sessions
 }
 
 pub fn session_roots() -> Vec<PathBuf> {
@@ -240,6 +257,105 @@ fn load_thread_titles_from_db(db_path: &Path) -> HashMap<String, String> {
             }
         })
         .collect()
+}
+
+fn codex_table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    let found = rows.filter_map(Result::ok).any(|name| name == column);
+    found
+}
+
+fn codex_source_marks_subagent(source: &str) -> bool {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(object) = value.as_object() {
+            return object.contains_key("subagent") || object.contains_key("subagent_review");
+        }
+        return value
+            .as_str()
+            .is_some_and(|text| text.eq_ignore_ascii_case("subagent"));
+    }
+    trimmed.to_ascii_lowercase().contains("subagent")
+}
+
+fn load_subagent_thread_ids_from_paths(paths: &[PathBuf]) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for db_path in paths {
+        if !db_path.exists() {
+            continue;
+        }
+        let Ok(conn) = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            continue;
+        };
+        let _ = conn.busy_timeout(Duration::from_secs(2));
+
+        if let Ok(mut stmt) = conn.prepare("SELECT child_thread_id FROM thread_spawn_edges") {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                for id in rows.flatten() {
+                    let id = id.trim();
+                    if !id.is_empty() {
+                        ids.insert(id.to_string());
+                    }
+                }
+            }
+        }
+
+        if codex_table_has_column(&conn, "threads", "id") {
+            let source_expr = if codex_table_has_column(&conn, "threads", "source") {
+                "source"
+            } else {
+                "''"
+            };
+            let role_expr = if codex_table_has_column(&conn, "threads", "agent_role") {
+                "agent_role"
+            } else {
+                "''"
+            };
+            let thread_source_expr = if codex_table_has_column(&conn, "threads", "thread_source") {
+                "thread_source"
+            } else {
+                "''"
+            };
+            let sql = format!(
+                "SELECT id, COALESCE({source_expr}, ''), COALESCE({role_expr}, ''),                  COALESCE({thread_source_expr}, '') FROM threads"
+            );
+            if let Ok(mut stmt) = conn.prepare(&sql) {
+                if let Ok(rows) = stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                }) {
+                    for (id, source, agent_role, thread_source) in rows.flatten() {
+                        let id = id.trim();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        if codex_source_marks_subagent(&source)
+                            || !agent_role.trim().is_empty()
+                            || thread_source.to_ascii_lowercase().contains("subagent")
+                        {
+                            ids.insert(id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ids
 }
 
 // ─── 会话内容解析（设计 §4.2）────────────────────────────────────────────
@@ -2137,6 +2253,7 @@ fn parse_session_lines(
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -2150,10 +2267,20 @@ fn parse_session_lines(
 }
 
 fn is_subagent_source(source: Option<&Value>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    if let Some(object) = source.as_object() {
+        return object.contains_key("subagent")
+            || object.contains_key("subagent_review")
+            || object
+                .get("agent_role")
+                .and_then(Value::as_str)
+                .is_some_and(|role| !role.trim().is_empty());
+    }
     source
-        .and_then(|value| value.as_object())
-        .map(|source| source.contains_key("subagent"))
-        .unwrap_or(false)
+        .as_str()
+        .is_some_and(|text| text.eq_ignore_ascii_case("subagent"))
 }
 
 fn title_candidate_from_user_message(text: &str) -> Option<String> {
@@ -3754,5 +3881,63 @@ mod tests {
             .unwrap()
             .contains("line 40"));
         assert_eq!(msgs[3].content, "ok");
+    }
+    #[test]
+    fn source_text_marks_subagent_threads() {
+        assert!(codex_source_marks_subagent(
+            r#"{"subagent":{"thread_spawn":{"depth":1}}}"#
+        ));
+        assert!(codex_source_marks_subagent(r#"{"subagent_review":{}}"#));
+        assert!(codex_source_marks_subagent("subagent"));
+        assert!(!codex_source_marks_subagent("cli"));
+        assert!(!codex_source_marks_subagent(""));
+        assert!(is_subagent_source(Some(
+            &serde_json::json!({"subagent": {"thread_spawn": {}}})
+        )));
+        assert!(is_subagent_source(Some(
+            &serde_json::json!({"agent_role": "explorer"})
+        )));
+        assert!(is_subagent_source(Some(&serde_json::json!("subagent"))));
+        assert!(!is_subagent_source(Some(&serde_json::json!("cli"))));
+        assert!(!is_subagent_source(None));
+    }
+
+    #[test]
+    fn state_db_subagent_ids_cover_spawn_edges_source_and_agent_role() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let temp = tempdir().expect("tempdir");
+        let db_path = temp.path().join("state_5.sqlite");
+        let conn = Connection::open(&db_path).expect("open sqlite db");
+        conn.execute_batch(
+            "CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                agent_role TEXT
+             );
+             CREATE TABLE thread_spawn_edges (
+                parent_thread_id TEXT NOT NULL,
+                child_thread_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL
+             );
+             INSERT INTO threads (id, source, agent_role) VALUES
+                ('main', 'cli', NULL),
+                ('source-sub', '{\"subagent\":{\"thread_spawn\":{\"depth\":1}}}', NULL),
+                ('role-sub', 'cli', 'explorer');
+             INSERT INTO thread_spawn_edges VALUES ('main', 'edge-sub', 'open');",
+        )
+        .expect("create state db fixture");
+        drop(conn);
+
+        let ids = load_subagent_thread_ids_from_paths(&[db_path]);
+        assert!(ids.contains("edge-sub"));
+        assert!(ids.contains("source-sub"));
+        assert!(ids.contains("role-sub"));
+        assert!(!ids.contains("main"));
+        // 缺失的数据库路径安全忽略。
+        assert!(
+            load_subagent_thread_ids_from_paths(&[temp.path().join("missing.sqlite")]).is_empty()
+        );
     }
 }

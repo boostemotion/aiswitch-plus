@@ -71,6 +71,17 @@ fn sqlite_table_exists_with_status(
         .unwrap_or(false)
 }
 
+fn sqlite_table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return false;
+    };
+    let found = rows.filter_map(Result::ok).any(|name| name == column);
+    found
+}
+
 /// Read the V1→V2 migration cutoff timestamp (`migration.v1-v2`) from the `kv` table.
 ///
 /// If migration completed (`phase == "completed"`), returns the marker timestamp
@@ -226,6 +237,7 @@ fn parse_sqlite_session_row(
         Some(title)
     };
     Ok(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title: display_title.clone(),
@@ -247,10 +259,18 @@ fn scan_sessions_sqlite_v1(
     db_display: &str,
     status: &mut ScanStatus,
 ) -> Vec<SessionMeta> {
-    let sql = "SELECT id, COALESCE(title, ''), directory, time_created, time_updated \
-               FROM session ORDER BY time_updated DESC";
+    // OpenCode 子会话（task/subagent 产生）的 parent_id 非空，只列顶层会话。
+    let top_level_filter = if sqlite_table_has_column(conn, "session", "parent_id") {
+        "WHERE (parent_id IS NULL OR TRIM(parent_id) = '') "
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT id, COALESCE(title, ''), directory, time_created, time_updated \
+         FROM session {top_level_filter}ORDER BY time_updated DESC"
+    );
 
-    let mut stmt = match conn.prepare(sql) {
+    let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
         Err(error) => {
             status.record::<(), _>(Err(error));
@@ -274,17 +294,24 @@ fn scan_sessions_sqlite_v2(
     db_display: &str,
     status: &mut ScanStatus,
 ) -> Vec<SessionMeta> {
-    let sql = "SELECT s.id, \
-                      COALESCE(s.title, ''), \
-                      s.directory, \
-                      s.time_created, \
-                      MAX(s.time_updated, COALESCE(MAX(m.time_updated), s.time_updated)) AS last_active_at \
-               FROM session_v2 s \
-               LEFT JOIN session_message m ON m.session_id = s.id \
-               GROUP BY s.id \
-               ORDER BY last_active_at DESC";
+    let top_level_filter = if sqlite_table_has_column(conn, "session_v2", "parent_id") {
+        "WHERE (s.parent_id IS NULL OR TRIM(s.parent_id) = '') "
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT s.id, \
+                COALESCE(s.title, ''), \
+                s.directory, \
+                s.time_created, \
+                MAX(s.time_updated, COALESCE(MAX(m.time_updated), s.time_updated)) AS last_active_at \
+         FROM session_v2 s \
+         LEFT JOIN session_message m ON m.session_id = s.id \
+         {top_level_filter}GROUP BY s.id \
+         ORDER BY last_active_at DESC"
+    );
 
-    let mut stmt = match conn.prepare(sql) {
+    let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
         Err(error) => {
             status.record::<(), _>(Err(error));
@@ -306,11 +333,18 @@ fn scan_sessions_sqlite_v2(
     // or migration was interrupted).
     if sqlite_table_exists_with_status(conn, "session", status) {
         let cutoff_ts = get_v2_migration_cutoff_ts_with_status(conn, status);
-        let v1_sql = "SELECT id, COALESCE(title, ''), directory, time_created, time_updated \
-                      FROM session \
-                      WHERE time_updated > ?1 \
-                      ORDER BY time_updated DESC";
-        if let Some(mut v1_stmt) = status.record(conn.prepare(v1_sql)) {
+        let v1_filter = if sqlite_table_has_column(conn, "session", "parent_id") {
+            "AND (parent_id IS NULL OR TRIM(parent_id) = '') "
+        } else {
+            ""
+        };
+        let v1_sql = format!(
+            "SELECT id, COALESCE(title, ''), directory, time_created, time_updated \
+             FROM session \
+             WHERE time_updated > ?1 {v1_filter}\
+             ORDER BY time_updated DESC"
+        );
+        if let Some(mut v1_stmt) = status.record(conn.prepare(&v1_sql)) {
             if let Some(rows) = status.record(
                 v1_stmt.query_map([cutoff_ts], |row| parse_sqlite_session_row(row, db_display)),
             ) {
@@ -1017,6 +1051,16 @@ fn parse_session_with_status(
     let data = status.record(std::fs::read_to_string(path))?;
     let value: Value = serde_json::from_str(&data).ok()?;
 
+    // 旧版 JSON 存储里的子会话同样带 parentID / parent_id，直接不列。
+    let has_parent = ["parentID", "parent_id", "parentId"].iter().any(|key| {
+        value
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|parent| !parent.trim().is_empty())
+    });
+    if has_parent {
+        return None;
+    }
     let session_id = value.get("id").and_then(Value::as_str)?.to_string();
     let title = value
         .get("title")
@@ -1058,6 +1102,7 @@ fn parse_session_with_status(
     };
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title: display_title,
@@ -1827,6 +1872,83 @@ mod tests {
             ",
         )
         .expect("create v2 sqlite schema");
+    }
+
+    #[test]
+    fn scan_sessions_hides_child_sessions_in_sqlite_v1_v2_and_json() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _guard = opencode_env_lock().lock().expect("lock");
+        let temp = tempdir().expect("tempdir");
+        let original_xdg = std::env::var_os("XDG_DATA_HOME");
+        std::env::set_var("XDG_DATA_HOME", temp.path());
+
+        let base_dir = temp.path().join("opencode");
+        std::fs::create_dir_all(&base_dir).expect("create base dir");
+        let db_path = base_dir.join("opencode.db");
+        let conn = Connection::open(&db_path).expect("open sqlite db");
+        create_sqlite_schema(&conn);
+        create_sqlite_schema_v2(&conn);
+        // 测试的 V2 表未带 parent_id，补上列模拟真实 schema。
+        conn.execute_batch(
+            "ALTER TABLE session_v2 ADD COLUMN parent_id TEXT;
+             ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT;",
+        )
+        .expect("add v2 parent columns");
+        conn.execute(
+            "INSERT INTO session (id, parent_id, title, directory, time_created, time_updated) VALUES ('ses_v1_root', NULL, 'V1 root', '/tmp/p', 1000, 3000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session (id, parent_id, title, directory, time_created, time_updated) VALUES ('ses_v1_child', 'ses_v1_root', 'V1 child', '/tmp/p', 1100, 3100)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_v2 (id, parent_id, title, directory, time_created, time_updated) VALUES ('ses_v2_root', NULL, 'V2 root', '/tmp/p2', 2000, 4000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_v2 (id, parent_id, title, directory, time_created, time_updated) VALUES ('ses_v2_child', 'ses_v2_root', 'V2 subagent child', '/tmp/p2', 2100, 4100)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        // 旧版 JSON 存储里的子会话（parentID 非空）同样隐藏。
+        let json_root = base_dir.join("storage/session/project");
+        std::fs::create_dir_all(&json_root).unwrap();
+        std::fs::write(
+            json_root.join("ses_json_root.json"),
+            r#"{"id":"ses_json_root","title":"JSON root","directory":"/tmp/p3","time":{"created":1000,"updated":2000}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            json_root.join("ses_json_child.json"),
+            r#"{"id":"ses_json_child","parentID":"ses_json_root","title":"JSON child","directory":"/tmp/p3","time":{"created":1000,"updated":2100}}"#,
+        )
+        .unwrap();
+
+        let sessions = scan_sessions_sqlite();
+        let ids: Vec<&str> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        assert!(ids.contains(&"ses_v1_root"));
+        assert!(ids.contains(&"ses_v2_root"));
+        assert!(!ids.contains(&"ses_v1_child"));
+        assert!(!ids.contains(&"ses_v2_child"));
+
+        let files = scan_sessions_json(&mut ScanStatus::default());
+        let file_ids: Vec<&str> = files.iter().map(|s| s.session_id.as_str()).collect();
+        assert!(file_ids.contains(&"ses_json_root"));
+        assert!(!file_ids.contains(&"ses_json_child"));
+
+        if let Some(value) = original_xdg {
+            std::env::set_var("XDG_DATA_HOME", value);
+        } else {
+            std::env::remove_var("XDG_DATA_HOME");
+        }
     }
 
     #[test]

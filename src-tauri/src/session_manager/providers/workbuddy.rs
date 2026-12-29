@@ -221,6 +221,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
     })?;
     let title = title.unwrap_or_else(|| prompt.lines().next().unwrap_or_default().to_string());
     Some(SessionMeta {
+        custom_title: None,
         provider_id: "workbuddy".into(),
         session_id,
         title: Some(truncate_summary(&title, TITLE_MAX_CHARS)),

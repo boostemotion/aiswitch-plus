@@ -470,6 +470,7 @@ fn scan_root(root: &Path, resume: &ResumeMode) -> Vec<SessionMeta> {
         }
         let has_summary = summary.is_some();
         let mut meta = summary.unwrap_or_else(|| SessionMeta {
+            custom_title: None,
             provider_id: "agy".into(),
             session_id: id.clone(),
             title: None,
@@ -848,6 +849,7 @@ fn read_summaries(
         index.sessions.insert(
             id.clone(),
             SessionMeta {
+                custom_title: None,
                 provider_id: "agy".into(),
                 session_id: id.clone(),
                 title,

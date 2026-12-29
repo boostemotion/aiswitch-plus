@@ -540,6 +540,7 @@ fn parse_session_with_status(
         .map(|message| truncate_summary(message, 160))
         .filter(|message| !message.is_empty());
     Ok(SessionMeta {
+        custom_title: None,
         provider_id: d.provider_id.to_string(),
         session_id: header.id,
         title,

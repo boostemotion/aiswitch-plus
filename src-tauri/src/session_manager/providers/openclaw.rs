@@ -157,6 +157,7 @@ fn scan_sqlite(conn: &Connection, db_path: &Path) -> rusqlite::Result<Vec<Sessio
         let name = node_name.or(window_name);
         let source_path = format!("{SQLITE_SOURCE_PREFIX}{}:{session_id}", db_path.display());
         sessions.push(SessionMeta {
+            custom_title: None,
             provider_id: PROVIDER_ID.to_string(),
             title: head.title(name.as_deref()),
             summary: head.summary(),
@@ -492,6 +493,7 @@ fn parse_session_with_status(
         .map(String::as_str);
 
     Some(SessionMeta {
+        custom_title: None,
         provider_id: PROVIDER_ID.to_string(),
         title: head.title(display_name),
         summary: head.summary(),
