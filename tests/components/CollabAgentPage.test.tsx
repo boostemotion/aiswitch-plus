@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabAgentPage } from "@/components/collab/CollabAgentPage";
@@ -1935,6 +1936,70 @@ describe("CollabAgentPage", () => {
     expect(await screen.findByText("explore-session")).toBeInTheDocument();
     expect(screen.getByText("只读研究")).toBeInTheDocument();
     expect(screen.queryByText("独占可写/执行")).not.toBeInTheDocument();
+  });
+
+  it("places the main agent launch and copy buttons in the project group header immediately before the session summary", async () => {
+    mockApi({
+      workerCount: 3,
+      workers: [
+        baseStatus.workers[0],
+        {
+          ...baseStatus.workers[0],
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "session-2",
+          lastStatus: "done",
+        },
+        {
+          ...baseStatus.workers[0],
+          role: "builder",
+          accessMode: "read-only",
+          sessionId: "session-3",
+          lastStatus: "done",
+        },
+      ],
+    });
+    renderPage({ onOpenSession: vi.fn() });
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
+
+    const summary = await screen.findByText(/3 个会话/);
+    const header = summary.parentElement!;
+    const launch = within(header).getByRole("button", {
+      name: "一键启动主代理会话",
+    });
+    const copy = within(header).getByRole("button", {
+      name: "复制主代理恢复命令",
+    });
+    const actions = launch.parentElement!;
+    // 复制/启动按钮组紧邻摘要左侧，且都在摘要之前渲染。
+    expect(actions.nextElementSibling).toBe(summary);
+    expect(
+      launch.compareDocumentPosition(summary) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      copy.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "一键启动主代理会话" }),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: "复制主代理恢复命令" }),
+    ).toHaveLength(1);
+
+    const rows = screen.getAllByRole("link", {
+      name: /查看 .* 的会话历史/,
+    });
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(
+        within(row).queryByRole("button", { name: "一键启动主代理会话" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(row).queryByRole("button", { name: "复制主代理恢复命令" }),
+      ).not.toBeInTheDocument();
+    }
   });
 
   it("copies the main agent resume command from a fixed session row instead of the worker session", async () => {

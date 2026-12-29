@@ -1877,6 +1877,24 @@ export function CollabAgentPage({
                           projectGroup.key,
                         );
                         const projectContentId = `collab-project-${encodeURIComponent(projectGroup.key)}`;
+                        // 主代理启动/复制动作属于项目分组：同一项目优先取带有效主代理会话的 Worker。
+                        const headerWorker =
+                          projectGroup.workers.find((worker) =>
+                            Boolean(mainSessionCommandOf(worker)),
+                          ) ?? projectGroup.workers[0];
+                        const headerMainSessionCommand = headerWorker
+                          ? mainSessionCommandOf(headerWorker)
+                          : null;
+                        const headerMainSessionMissingReason =
+                          headerWorker?.mainSessionId
+                            ? t("collab.resumeUnknownMainAgent", {
+                                defaultValue:
+                                  "主代理类型未知，无法生成恢复命令",
+                              })
+                            : t("collab.resumeMissingMainSession", {
+                                defaultValue:
+                                  "缺少主代理会话 ID，无法恢复主代理会话",
+                              });
                         return (
                           <div key={projectGroup.key}>
                             <div className="flex h-9 items-center gap-3 bg-subtle pe-3 ps-2.5">
@@ -1913,8 +1931,71 @@ export function CollabAgentPage({
                                   )}
                                 </button>
                               </h3>
+                              <div className="flex shrink-0 items-center gap-0.5">
+                                <Button
+                                  variant="ghost"
+                                  size="compact"
+                                  className="px-2"
+                                  aria-label={t(
+                                    "collab.copyMainSessionCommand",
+                                    {
+                                      defaultValue: "复制主代理恢复命令",
+                                    },
+                                  )}
+                                  title={
+                                    headerMainSessionCommand
+                                      ? portableMainSessionCommandOf(
+                                          headerWorker,
+                                        ) || headerMainSessionCommand
+                                      : headerMainSessionMissingReason
+                                  }
+                                  disabled={!headerMainSessionCommand}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (headerWorker) {
+                                      void copyMainSessionCommand(headerWorker);
+                                    }
+                                  }}
+                                >
+                                  <Copy className="size-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="compact"
+                                  className="px-2"
+                                  aria-label={t("collab.launchMainSession", {
+                                    defaultValue: "一键启动主代理会话",
+                                  })}
+                                  title={
+                                    headerMainSessionCommand
+                                      ? terminalName
+                                        ? t("collab.launchMainSessionHint", {
+                                            defaultValue:
+                                              "在 {{terminal}} 中启动主代理会话",
+                                            terminal: terminalName,
+                                          })
+                                        : t(
+                                            "collab.launchMainSessionNoTerminal",
+                                            {
+                                              defaultValue:
+                                                "当前平台未配置可用终端，点击复制恢复命令",
+                                            },
+                                          )
+                                      : headerMainSessionMissingReason
+                                  }
+                                  disabled={!headerMainSessionCommand}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (headerWorker) {
+                                      void launchMainSession(headerWorker);
+                                    }
+                                  }}
+                                >
+                                  <Play className="size-4" />
+                                </Button>
+                              </div>
                               <span
-                                className="min-w-0 max-w-[55%] truncate whitespace-nowrap text-caption tabular-nums text-fg-2"
+                                className="min-w-0 max-w-[45%] shrink truncate whitespace-nowrap text-caption tabular-nums text-fg-2"
                                 title={
                                   projectGroup.key === UNKNOWN_PROJECT_KEY
                                     ? undefined
@@ -1952,18 +2033,6 @@ export function CollabAgentPage({
                                   const lastActiveMs = worker.lastUsedAt
                                     ? Date.parse(worker.lastUsedAt)
                                     : NaN;
-                                  const mainSessionCommand =
-                                    mainSessionCommandOf(worker);
-                                  const mainSessionMissingReason =
-                                    worker.mainSessionId
-                                      ? t("collab.resumeUnknownMainAgent", {
-                                          defaultValue:
-                                            "主代理类型未知，无法生成恢复命令",
-                                        })
-                                      : t("collab.resumeMissingMainSession", {
-                                          defaultValue:
-                                            "缺少主代理会话 ID，无法恢复主代理会话",
-                                        });
                                   const openWorkerSession = onOpenSession
                                     ? () =>
                                         onOpenSession({
@@ -2138,69 +2207,6 @@ export function CollabAgentPage({
                                           </div>
                                         )}
                                       </div>
-                                      <Button
-                                        variant="ghost"
-                                        size="compact"
-                                        className="px-2"
-                                        aria-label={t(
-                                          "collab.launchMainSession",
-                                          {
-                                            defaultValue: "一键启动主代理会话",
-                                          },
-                                        )}
-                                        title={
-                                          mainSessionCommand
-                                            ? terminalName
-                                              ? t(
-                                                  "collab.launchMainSessionHint",
-                                                  {
-                                                    defaultValue:
-                                                      "在 {{terminal}} 中启动主代理会话",
-                                                    terminal: terminalName,
-                                                  },
-                                                )
-                                              : t(
-                                                  "collab.launchMainSessionNoTerminal",
-                                                  {
-                                                    defaultValue:
-                                                      "当前平台未配置可用终端，点击复制恢复命令",
-                                                  },
-                                                )
-                                            : mainSessionMissingReason
-                                        }
-                                        disabled={!mainSessionCommand}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          void launchMainSession(worker);
-                                        }}
-                                      >
-                                        <Play className="size-4" />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="compact"
-                                        className="px-2"
-                                        aria-label={t(
-                                          "collab.copyMainSessionCommand",
-                                          {
-                                            defaultValue: "复制主代理恢复命令",
-                                          },
-                                        )}
-                                        title={
-                                          mainSessionCommand
-                                            ? portableMainSessionCommandOf(
-                                                worker,
-                                              ) || mainSessionCommand
-                                            : mainSessionMissingReason
-                                        }
-                                        disabled={!mainSessionCommand}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          void copyMainSessionCommand(worker);
-                                        }}
-                                      >
-                                        <Copy className="size-4" />
-                                      </Button>
                                       <Button
                                         variant="ghost"
                                         size="compact"
