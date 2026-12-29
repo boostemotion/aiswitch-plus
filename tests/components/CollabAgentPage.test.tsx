@@ -41,8 +41,8 @@ const toggleFixedProject = async (name: RegExp) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.11.0",
-  installedBridgeVersion: "1.11.0",
+  bridgeVersion: "1.12.0",
+  installedBridgeVersion: "1.12.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -97,8 +97,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.11.0",
-      installedSkillVersion: "1.11.0",
+      skillVersion: "1.12.0",
+      installedSkillVersion: "1.12.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -106,8 +106,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.11.0",
-      installedSkillVersion: "1.11.0",
+      skillVersion: "1.12.0",
+      installedSkillVersion: "1.12.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -115,8 +115,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.11.0",
-      installedSkillVersion: "1.11.0",
+      skillVersion: "1.12.0",
+      installedSkillVersion: "1.12.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -400,8 +400,8 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.11.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.11.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.12.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.12.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -607,10 +607,10 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText("桥接器版本 unknown -> 1.11.0"),
+      screen.getByText("桥接器版本 unknown -> 1.12.0"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Skill 版本 unknown -> 1.11.0"),
+      screen.getByText("Skill 版本 unknown -> 1.12.0"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
@@ -633,24 +633,24 @@ describe("CollabAgentPage", () => {
   it("treats a newer locally installed bridge and skills as ready instead of downgrading", async () => {
     mockApi({
       bridgeVersion: "1.10.0",
-      installedBridgeVersion: "1.11.0",
+      installedBridgeVersion: "1.12.0",
       bridgeOutdated: false,
       apps: baseStatus.apps.map((app) => ({
         ...app,
         skillVersion: "1.10.0",
-        installedSkillVersion: "1.11.0",
+        installedSkillVersion: "1.12.0",
         outdated: false,
       })),
     });
     renderPage();
     expect(await screen.findAllByText("本地较新")).toHaveLength(4);
     expect(screen.queryByText("需更新")).not.toBeInTheDocument();
-    expect(screen.queryByText(/1\.11\.0 -> 1\.10\.0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/1\.12\.0 -> 1\.10\.0/)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/桥接器版本 1\.11\.0（本地较新，高于内置 1\.10\.0）/),
+      screen.getByText(/桥接器版本 1\.12\.0（本地较新，高于内置 1\.10\.0）/),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByText(/Skill 版本 1\.11\.0（本地较新，高于内置 1\.10\.0）/),
+      screen.getAllByText(/Skill 版本 1\.12\.0（本地较新，高于内置 1\.10\.0）/),
     ).toHaveLength(3);
     expect(screen.getByRole("button", { name: "已是最新" })).toBeDisabled();
     expect(
@@ -677,8 +677,8 @@ describe("CollabAgentPage", () => {
     expect(
       (await screen.findAllByText("需更新")).length,
     ).toBeGreaterThanOrEqual(4);
-    expect(screen.getByText("桥接器版本 1.10.0 -> 1.11.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.10.0 -> 1.11.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.10.0 -> 1.12.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.10.0 -> 1.12.0")).toHaveLength(3);
     expect(
       screen.getByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
@@ -699,7 +699,7 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     expect(
-      await screen.findByText("桥接器版本 abc -> 1.11.0"),
+      await screen.findByText("桥接器版本 abc -> 1.12.0"),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(1);
   });
@@ -1142,6 +1142,9 @@ describe("CollabAgentPage", () => {
     );
     fireEvent.click(screen.getByRole("combobox", { name: "思考档位" }));
     fireEvent.click(await screen.findByRole("option", { name: "max" }));
+    expect(
+      screen.getByRole("combobox", { name: "备用模型思考档位" }),
+    ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
@@ -1150,6 +1153,7 @@ describe("CollabAgentPage", () => {
         thinking: "max",
         fallbackProvider: "",
         fallbackModel: "",
+        fallbackThinking: "",
         fallbackAfterConsecutiveFailures: 5,
       }),
     );
@@ -1175,6 +1179,7 @@ describe("CollabAgentPage", () => {
         thinking: "high",
         fallbackProvider: "",
         fallbackModel: "",
+        fallbackThinking: "",
         fallbackAfterConsecutiveFailures: 5,
       }),
     );
@@ -1195,6 +1200,12 @@ describe("CollabAgentPage", () => {
     });
     expect(threshold).toHaveValue(5);
     fireEvent.change(threshold, { target: { value: "3" } });
+    const fallbackThinkingSelect = screen.getByRole("combobox", {
+      name: "备用模型思考档位",
+    });
+    expect(fallbackThinkingSelect).toHaveTextContent("high");
+    fireEvent.click(fallbackThinkingSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "medium" }));
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() =>
       expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
@@ -1203,6 +1214,7 @@ describe("CollabAgentPage", () => {
         thinking: "high",
         fallbackProvider: "anthropic",
         fallbackModel: "claude-sonnet",
+        fallbackThinking: "medium",
         fallbackAfterConsecutiveFailures: 3,
       }),
     );

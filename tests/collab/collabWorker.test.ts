@@ -1467,12 +1467,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.11.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.12.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.11.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.12.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1486,7 +1486,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.11.0");
+    expect(status.json.bridgeVersion).toBe("1.12.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -1953,6 +1953,38 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(badThreshold.result.status).not.toBe(0);
     expect(badThreshold.json.code).toBe("INVALID_QUEUE_CONFIG");
+
+    // 备用思考档位独立设置：互不串改，且非法值被拒绝。
+    const fbThinking = runBridge(
+      root,
+      ["config", "--fallback-thinking", "low"],
+      env,
+    );
+    expect(fbThinking.result.status).toBe(0);
+    expect(fbThinking.json.fallbackThinking).toBe("low");
+    expect(fbThinking.json.thinking).toBe("xhigh");
+    const primaryThinking = runBridge(
+      root,
+      ["config", "--thinking", "medium"],
+      env,
+    );
+    expect(primaryThinking.result.status).toBe(0);
+    expect(primaryThinking.json.thinking).toBe("medium");
+    expect(primaryThinking.json.fallbackThinking).toBe("low");
+    const badFbThinking = runBridge(
+      root,
+      ["config", "--fallback-thinking", "turbo"],
+      env,
+    );
+    expect(badFbThinking.result.status).not.toBe(0);
+    expect(badFbThinking.json.code).toBe("INVALID_QUEUE_CONFIG");
+    const queueList = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(queueList.json.fallbackThinking).toBe("low");
+    expect(queueList.json.fallbackModel).toBe("openai/gpt-5.4");
   });
 
   it("manual queue retry succeeds on a failed task when queueAutoRetry is disabled", async () => {
@@ -3844,6 +3876,7 @@ describe("aiswitch-collab worker bridge v2", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line).args as string[]);
   const modelOf = (args: string[]) => args[args.indexOf("--model") + 1];
+  const thinkingOf = (args: string[]) => args[args.indexOf("--thinking") + 1];
 
   it("does not call the fallback model while the primary succeeds", async () => {
     const { root, project, env } = makeWorkspace();
@@ -3925,8 +3958,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(job.status).toBe("done");
     expect(job.fallbackUsed).toBe(true);
     expect(job.primaryFailureCount).toBe(5);
-    expect(job.modelUsed).toEqual({ provider: "openai", model: "gpt-5.4" });
+    // 旧配置无 fallbackThinking 时备用沿用主模型思考档位 high。
+    expect(job.modelUsed).toEqual({
+      provider: "openai",
+      model: "gpt-5.4",
+      thinking: "high",
+    });
     expect(job.summary).toContain("降级备用模型 openai/gpt-5.4");
+    expect(job.summary).toContain("思考档位 high");
     const calls = readPiCalls(argsLog);
     expect(calls.map(modelOf)).toEqual([
       "deepseek/deepseek-v4.1-flash",
@@ -3936,6 +3975,58 @@ describe("aiswitch-collab worker bridge v2", () => {
       "deepseek/deepseek-v4.1-flash",
       "gpt-5.4",
     ]);
+    expect(calls.map(thinkingOf)).toEqual([
+      "high",
+      "high",
+      "high",
+      "high",
+      "high",
+      "high",
+    ]);
+  });
+
+  it("uses the fallback thinking level only after switching to the fallback model", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-thinking.log");
+    const failFile = path.join(root, "primary-fail-count.txt");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_MODEL_FILE = failFile;
+    env.MOCK_PI_FAIL_MODEL_LIMIT = "99";
+    env.MOCK_PI_FALLBACK_MODEL = "gpt-5.4";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      thinking: "high",
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+      fallbackThinking: "low",
+      fallbackAfterConsecutiveFailures: 2,
+    });
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_MODEL separate-thinking"],
+      env,
+    );
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    expect(job.fallbackUsed).toBe(true);
+    expect(job.modelUsed).toEqual({
+      provider: "openai",
+      model: "gpt-5.4",
+      thinking: "low",
+    });
+    expect(job.summary).toContain("思考档位 low");
+    const calls = readPiCalls(argsLog);
+    expect(calls.map(modelOf)).toEqual([
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "gpt-5.4",
+    ]);
+    expect(calls.map(thinkingOf)).toEqual(["high", "high", "low"]);
+    const logText = fs.readFileSync(job.logPath, "utf8");
+    expect(logText).toContain(
+      "switching to fallback openai/gpt-5.4 (thinking low)",
+    );
   });
 
   it("honours a configured fallback threshold of two", async () => {

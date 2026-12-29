@@ -31,7 +31,7 @@ const READ_ONLY_TOOLS = "read,grep,find,ls";
 const READ_ONLY_SHELL_TOOLS = "read,grep,find,ls,bash,powershell";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.11.0";
+const BRIDGE_VERSION = "1.12.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -90,6 +90,7 @@ const defaultConfig = {
   queueAutoRetry: false,
   fallbackProvider: "",
   fallbackModel: "",
+  fallbackThinking: "",
   fallbackAfterConsecutiveFailures: 5,
 };
 
@@ -1073,6 +1074,29 @@ function queueSettings(config = loadConfig()) {
 }
 
 const DEFAULT_FALLBACK_AFTER_CONSECUTIVE_FAILURES = 5;
+const FALLBACK_THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+function resolveThinkingLevel(value, fallbackValue) {
+  const candidate =
+    typeof value === "string" && FALLBACK_THINKING_LEVELS.includes(value.trim())
+      ? value.trim()
+      : null;
+  if (candidate) return candidate;
+  const fallback =
+    typeof fallbackValue === "string" &&
+    FALLBACK_THINKING_LEVELS.includes(fallbackValue.trim())
+      ? fallbackValue.trim()
+      : "high";
+  return fallback;
+}
 
 function fallbackSettings(config = loadConfig()) {
   const provider =
@@ -1095,9 +1119,15 @@ function fallbackSettings(config = loadConfig()) {
   const configured = Boolean(provider && model);
   const sameAsPrimary =
     configured && provider === primaryProvider && model === primaryModel;
+  // 备用思考档位独立配置；旧配置缺该字段时回落到主模型思考档位。
+  const thinking = resolveThinkingLevel(
+    config?.fallbackThinking,
+    config?.thinking,
+  );
   return {
     provider: configured && !sameAsPrimary ? provider : "",
     model: configured && !sameAsPrimary ? model : "",
+    thinking,
     threshold,
     configured: configured && !sameAsPrimary,
     sameAsPrimary,
@@ -2438,6 +2468,7 @@ async function executePiJob(job, logStream) {
   const threshold = fallback.threshold;
   let provider = job.provider;
   let model = job.model;
+  let thinking = job.thinking;
   let primaryFailures = 0;
   let fallbackFailures = 0;
   let usingFallback = false;
@@ -2445,12 +2476,12 @@ async function executePiJob(job, logStream) {
   const maxAttempts = hasFallback ? threshold * 2 : 1;
   const limit = hasFallback ? maxAttempts : 1;
   for (let attempt = 1; attempt <= limit; attempt += 1) {
-    const attemptJob = { ...job, provider, model };
+    const attemptJob = { ...job, provider, model, thinking };
     lastResult = await executePiJobOnce(attemptJob, logStream);
     if (!lastResult.error && lastResult.code === 0) {
       return {
         ...lastResult,
-        modelUsed: { provider, model },
+        modelUsed: { provider, model, thinking },
         fallbackUsed: usingFallback,
         primaryFailureCount: primaryFailures,
       };
@@ -2459,7 +2490,7 @@ async function executePiJob(job, logStream) {
       // 启动本身失败（例如找不到可执行文件）重试没有意义。
       return {
         ...lastResult,
-        modelUsed: { provider, model },
+        modelUsed: { provider, model, thinking },
         fallbackUsed: usingFallback,
         primaryFailureCount: primaryFailures,
       };
@@ -2467,7 +2498,7 @@ async function executePiJob(job, logStream) {
     if (!hasFallback) {
       return {
         ...lastResult,
-        modelUsed: { provider, model },
+        modelUsed: { provider, model, thinking },
         fallbackUsed: false,
         primaryFailureCount: primaryFailures + 1,
       };
@@ -2478,15 +2509,16 @@ async function executePiJob(job, logStream) {
         usingFallback = true;
         provider = fallback.provider;
         model = fallback.model;
+        thinking = fallback.thinking;
         writeLog(
           logStream,
-          `\n[model-fallback] primary ${job.provider}/${job.model} failed ${primaryFailures} consecutive time(s); switching to fallback ${provider}/${model}\n`,
+          `\n[model-fallback] primary ${job.provider}/${job.model} (thinking ${job.thinking}) failed ${primaryFailures} consecutive time(s); switching to fallback ${provider}/${model} (thinking ${thinking})\n`,
         );
         continue;
       }
       writeLog(
         logStream,
-        `\n[model-fallback] primary ${provider}/${model} failure ${primaryFailures}/${threshold}; retrying primary\n`,
+        `\n[model-fallback] primary ${provider}/${model} (thinking ${thinking}) failure ${primaryFailures}/${threshold}; retrying primary\n`,
       );
       const delay = fallbackRetryDelayMs(primaryFailures);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -2495,7 +2527,7 @@ async function executePiJob(job, logStream) {
     fallbackFailures += 1;
     writeLog(
       logStream,
-      `\n[model-fallback] fallback ${provider}/${model} failure ${fallbackFailures}/${threshold}\n`,
+      `\n[model-fallback] fallback ${provider}/${model} (thinking ${thinking}) failure ${fallbackFailures}/${threshold}\n`,
     );
     if (fallbackFailures >= threshold) break;
     const delay = fallbackRetryDelayMs(fallbackFailures);
@@ -2509,7 +2541,7 @@ async function executePiJob(job, logStream) {
       stdout: "",
       stderr: "",
     }),
-    modelUsed: { provider, model },
+    modelUsed: { provider, model, thinking },
     fallbackUsed: usingFallback,
     primaryFailureCount: primaryFailures,
     fallbackFailureCount: fallbackFailures,
@@ -2524,7 +2556,7 @@ async function finalizeJob(job, result, logStream) {
     ? job.appendsDelivered
     : 0;
   const fallbackNote = result.fallbackUsed
-    ? `（主模型连续失败 ${Number(result.primaryFailureCount) || 0} 次后已降级备用模型 ${result.modelUsed?.provider || ""}/${result.modelUsed?.model || ""}）`
+    ? `（主模型连续失败 ${Number(result.primaryFailureCount) || 0} 次后已降级备用模型 ${result.modelUsed?.provider || ""}/${result.modelUsed?.model || ""}（思考档位 ${result.modelUsed?.thinking || ""}））`
     : "";
   const summary = truncateText(
     `${baseSummary}${deliveredAppends > 0 ? `（含 ${deliveredAppends} 条运行中追加指令）` : ""}${fallbackNote}`,
@@ -3839,6 +3871,7 @@ async function queueCommand(project, action, options = {}) {
       fallbackModel: fallbackSettings().configured
         ? `${fallbackSettings().provider}/${fallbackSettings().model}`
         : "",
+      fallbackThinking: fallbackSettings().thinking,
       fallbackAfterConsecutiveFailures: fallbackSettings().threshold,
       entries,
       queue: entries,
@@ -3891,6 +3924,7 @@ async function status(project, role = DEFAULT_ROLE) {
       fallbackModel: fallbackSettings().configured
         ? `${fallbackSettings().provider}/${fallbackSettings().model}`
         : "",
+      fallbackThinking: fallbackSettings().thinking,
       fallbackAfterConsecutiveFailures: fallbackSettings().threshold,
       projectActivated: projectState.activated,
       projectActivatedAt: projectState.activatedAt,
@@ -3907,6 +3941,11 @@ async function status(project, role = DEFAULT_ROLE) {
     queueMaxReadOnlyParallel: queueSettings().maxReadOnlyParallel,
     queueRunningTimeoutMs: queueSettings().runningTimeoutMs,
     queueAutoRetry: queueSettings().autoRetry,
+    fallbackModel: fallbackSettings().configured
+      ? `${fallbackSettings().provider}/${fallbackSettings().model}`
+      : "",
+    fallbackThinking: fallbackSettings().thinking,
+    fallbackAfterConsecutiveFailures: fallbackSettings().threshold,
     projectActivated: projectState.activated,
     projectActivatedAt: projectState.activatedAt,
   });
@@ -4145,6 +4184,19 @@ async function main() {
       }
       config.fallbackProvider = String(fallbackModelArg).slice(0, slash);
       config.fallbackModel = String(fallbackModelArg).slice(slash + 1);
+    }
+    const fallbackThinkingArg = pickArg(argv, "--fallback-thinking");
+    if (fallbackThinkingArg !== "") {
+      const normalizedThinking = String(fallbackThinkingArg).trim();
+      if (!FALLBACK_THINKING_LEVELS.includes(normalizedThinking)) {
+        printJson({
+          ok: false,
+          code: "INVALID_QUEUE_CONFIG",
+          error: `fallbackThinking must be one of: ${FALLBACK_THINKING_LEVELS.join(", ")}.`,
+        });
+        return 2;
+      }
+      config.fallbackThinking = normalizedThinking;
     }
     const thresholdArg = pickArg(argv, "--fallback-after-failures");
     if (thresholdArg !== "") {

@@ -116,6 +116,7 @@ type CollabStatus = {
   thinking: string;
   fallbackProvider?: string;
   fallbackModel?: string;
+  fallbackThinking?: string;
   fallbackAfterConsecutiveFailures?: number;
   workerCount: number;
   workers: CollabWorkerSummary[];
@@ -250,6 +251,8 @@ export function CollabAgentPage({
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("high");
+  const [selectedFallbackThinking, setSelectedFallbackThinking] =
+    useState("high");
   const [selectedFallbackProvider, setSelectedFallbackProvider] = useState("");
   const [selectedFallbackModel, setSelectedFallbackModel] = useState("");
   const [fallbackThreshold, setFallbackThreshold] = useState("5");
@@ -267,6 +270,9 @@ export function CollabAgentPage({
     setSelectedProvider(data.provider);
     setSelectedModel(data.model);
     setSelectedThinking(data.thinking || "high");
+    setSelectedFallbackThinking(
+      data.fallbackThinking || data.thinking || "high",
+    );
     setSelectedFallbackProvider(data.fallbackProvider || "");
     setSelectedFallbackModel(data.fallbackModel || "");
     setFallbackThreshold(String(data.fallbackAfterConsecutiveFailures ?? 5));
@@ -276,6 +282,7 @@ export function CollabAgentPage({
     data?.thinking,
     data?.fallbackProvider,
     data?.fallbackModel,
+    data?.fallbackThinking,
     data?.fallbackAfterConsecutiveFailures,
   ]);
   const bridge = useMutation({
@@ -356,6 +363,10 @@ export function CollabAgentPage({
         thinking: selectedThinking,
         fallbackProvider: sameAsPrimary ? "" : selectedFallbackProvider,
         fallbackModel: sameAsPrimary ? "" : selectedFallbackModel,
+        fallbackThinking:
+          sameAsPrimary || !selectedFallbackModel
+            ? ""
+            : selectedFallbackThinking,
         fallbackAfterConsecutiveFailures: threshold,
       });
     },
@@ -1240,6 +1251,36 @@ export function CollabAgentPage({
                       <SelectTrigger
                         aria-label={t("collab.thinking", {
                           defaultValue: "思考档位",
+                        })}
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PI_THINKING_LEVELS.map((level) => (
+                          <SelectItem key={level} value={level}>
+                            {t(`pi.form.thinkingLevels.${level}`, {
+                              defaultValue: level,
+                            })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="text-xs text-fg-3">
+                      {t("collab.fallbackThinking", {
+                        defaultValue: "备用模型思考档位",
+                      })}
+                    </div>
+                    <Select
+                      value={selectedFallbackThinking}
+                      onValueChange={setSelectedFallbackThinking}
+                      disabled={!selectedFallbackModel}
+                    >
+                      <SelectTrigger
+                        aria-label={t("collab.fallbackThinking", {
+                          defaultValue: "备用模型思考档位",
                         })}
                         className="w-full"
                       >
