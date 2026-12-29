@@ -1,6 +1,6 @@
 # 协作代理队列模式（已实施）
 
-> 状态：三阶段（队列最小闭环、排序与可靠性、页面）均已实施，运行中追加指令亦已实施，桥接器与内置 Skill 均为独立版本 1.9.0。本文保留设计决策与已知边界，不再维护待办。
+> 状态：三阶段（队列最小闭环、排序与可靠性、页面）均已实施，运行中追加指令亦已实施，桥接器与内置 Skill 均为独立版本 1.10.0。本文保留设计决策与已知边界，不再维护待办。
 
 ## 背景与问题
 
@@ -23,7 +23,7 @@
 
 - 队列与信箱分别保存在桥接器既有的项目状态目录下对应项目键的 `<projectKey>.queue.json` 与 `<projectKey>.mailbox.json`，不新建服务、不引入数据库；已结束条目只在对账时按最近 100 条保留修剪，活跃条目不修剪。
 - 每条任务包含：`id`、`role`、`brief`（简报文件或内联文本引用）、`accessMode`、`status`（pending / running / done / failed / cancelled）、关联的 `jobId`、创建时间。
-- 新增桥接器命令：`enqueue`、`queue list`、`queue cancel`。沿用现有 `send` 的参数风格（`--project`、`--role`、`--write` / `--read-only`、`--task-file`）。
+- 新增桥接器命令：`enqueue`、`queue list`、`queue cancel`；`send`/`enqueue` 支持 `--notify-on-done` 按任务 opt-in 立即完成通知。沿用现有 `send` 的参数风格（`--project`、`--role`、`--write` / `--read-only`、`--task-file`）。
 
 ### 自动派发
 
@@ -34,7 +34,7 @@
 
 ### 信箱与批量唤醒
 
-- 子代理完成事件先写入信箱，不逐条发给主代理。
+- 子代理完成事件先写入信箱，不逐条发给主代理；显式带 `--notify-on-done` 的任务例外：终态时立即单独唤醒一次（内容含 queueId/jobId/role/status/summary/reportPath/logPath），并标记已立即通知，后续批量唤醒不再重复该任务。普通任务维持默认批量合并。
 - 主代理只在以下情况被唤醒：队列已排空需要汇总、任务失败或阻塞需要用户决策、队列里出现无法自动派发的状态。
 - 批量唤醒把这一批的完成项合并成一条消息，包含每个任务的编号、角色、结果摘要和日志路径。
 - 子代理不直接联系主代理或用户，只通过桥接器回写结果，从结构上避免互相打断。
@@ -57,7 +57,7 @@
 - 第二阶段排序与可靠性：`--priority` 与 `--depends-on`（依赖未完成不派发、依赖 failed/cancelled 标记 blocked）、只读并行上限 `queueMaxReadOnlyParallel`（缺省 3）、运行超时对账 `queueRunningTimeoutMs`（缺省 0 表示禁用）落地；异常退出与超时默认终态为 failed，`queueAutoRetry`（缺省 false）显式开启时才自动重试一次。
 - 第三阶段页面：协作代理页面增加模式切换与队列视图。最终形态为顶部四分类页签（概览、队列任务、固定会话、角色定义，复用 Skills 页 PageTabs 的左对齐风格）：队列页签不再提供项目下拉或模式切换，按项目分组展示全部活跃队列（组头可折叠，运行中项目默认展开并高亮），组内只显示 pending/running 活跃条目且不显示失败计数，已完成/失败/已取消不显示但保留在桥接器中可查，页面不提供失败重试按钮（`queue retry` 供主代理调用）；各页签面板保持挂载隐藏，切页签不丢失未保存输入与展开状态。固定会话与队列页项目组默认展开规则一致：无运行任务时全部收起，有运行任务时展开全部运行中项目（仅 pending 的项目不自动展开），手动展开/收起优先。
 - 直接 `send` 撞到忙碌独占槽位时桥接器自动入队兜底（返回 queue id 并在空位时自动派发）；唤醒后主代理先查 `queue list` 对账再汇报。
-- 版本：桥接器与 Skill 独立 semver，当前 1.9.0，仅用于显示与诊断；过期判断仍以文件内容字节比对为准。1.5.0 落地运行中追加指令（回合间投递，不中断当前回合）；1.6.0 落地队列资源安全行为（queueAutoRetry 默认 false、cancelRequested 终态 cancelled、running 取消终止进程树）；1.8.0 明确 `wakeStatus`/`wakeError` 仅为单 job 唤醒投递结果（新任务重置、成功清空旧错误，页面在任务结束后不持续显示历史唤醒失败）；1.9.0 `explore`/`reviewer` 获得只读 shell 搜索能力（bash/powershell，不含 edit/write），`explore` 报告由桥接器按受控路径 `docs/research/<jobId>.md` 保存，未知角色派发返回 `UNKNOWN_ROLE`；能力层与并发层分离（builder/verifier 无源码写工具）。
+- 版本：桥接器与 Skill 独立 semver，当前 1.10.0，仅用于显示与诊断；过期判断仍以文件内容字节比对为准。1.5.0 落地运行中追加指令（回合间投递，不中断当前回合）；1.6.0 落地队列资源安全行为（queueAutoRetry 默认 false、cancelRequested 终态 cancelled、running 取消终止进程树）；1.8.0 明确 `wakeStatus`/`wakeError` 仅为单 job 唤醒投递结果（新任务重置、成功清空旧错误，页面在任务结束后不持续显示历史唤醒失败）；1.9.0 `explore`/`reviewer` 获得只读 shell 搜索能力（bash/powershell，不含 edit/write），`explore` 报告由桥接器按受控路径 `docs/research/<jobId>.md` 保存，未知角色派发返回 `UNKNOWN_ROLE`；能力层与并发层分离（builder/verifier 无源码写工具）。1.10.0 新增按任务 opt-in 的 `--notify-on-done`：仅显式标记的队列任务终态立即通知主代理一次（含 reportPath 绝对路径与 logPath），条目记录立即通知且后续批量唤醒不重复通知；未标记任务、忙碌自动入队保留标记、手动重试保留标记，旧条目缺字段按 false 兼容。
 
 ## 验收标准（实施口径）
 
