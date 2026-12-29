@@ -208,7 +208,8 @@ pub fn get_providers_with_format(
         .into_iter()
         .map(|(id, value)| (id, (value, OpenCodeConfigFormat::V1)))
         .collect();
-    for (id, value) in native {
+    for (id, mut value) in native {
+        sanitize_native_set_cache_key(&mut value);
         match native_provider_problem(&value) {
             None => {
                 providers.insert(id, (value, OpenCodeConfigFormat::V2));
@@ -466,6 +467,36 @@ const NATIVE_ONLY_KEYS: [&str; 5] = ["package", "settings", "headers", "body", "
 
 /// Infer the format of a declaration whose source is unknown. Unlike validation,
 /// V1-only keys decide here: a native declaration would not normally carry them.
+
+/// V2 `settings` 不认识 V1 的 `setCacheKey`：它会被当作上游请求参数原样
+/// 发送并被以 400 拒绝。V2 的等价写法是 provider 级
+/// `compatibility.supportsPromptCacheKey`，因此写入/读取 V2 时把
+/// `settings.setCacheKey` 摘出来转换成该字段。
+fn sanitize_native_set_cache_key(config: &mut Value) {
+    let Some(settings) = config.get_mut("settings") else {
+        return;
+    };
+    let Some(settings_obj) = settings.as_object_mut() else {
+        return;
+    };
+    let Some(cache_key) = settings_obj.remove("setCacheKey") else {
+        return;
+    };
+    if !cache_key.is_boolean() {
+        return;
+    }
+    let compatibility = config
+        .as_object_mut()
+        .expect("provider config should be an object")
+        .entry("compatibility".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(compat_obj) = compatibility.as_object_mut() {
+        compat_obj
+            .entry("supportsPromptCacheKey")
+            .or_insert(cache_key);
+    }
+}
+
 pub fn provider_format(
     value: &Value,
     source: Option<OpenCodeConfigFormat>,
@@ -576,6 +607,7 @@ pub fn set_provider_with_format(
                 "provider"
             }
             OpenCodeConfigFormat::V2 => {
+                sanitize_native_set_cache_key(&mut config);
                 validate_native_provider(id, &config)?;
                 "providers"
             }
@@ -1445,6 +1477,81 @@ mod tests {
             read_opencode_config().unwrap()["providers"]["shared"],
             native
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn writing_native_provider_moves_set_cache_key_to_compatibility() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{"provider":{"keep":{"npm":"@ai-sdk/openai"}},"mcp":{"keep":{"type":"local","command":["x"]}}}"#,
+        );
+        set_provider_with_format(
+            "gpt",
+            json!({
+                "package": "@ai-sdk/openai",
+                "settings": {"baseURL": "https://example.com/v1", "setCacheKey": true},
+                "models": {"m": {"name": "Model"}}
+            }),
+            OpenCodeConfigFormat::V2,
+        )
+        .unwrap();
+
+        let written = read_opencode_config().unwrap();
+        let provider = &written["providers"]["gpt"];
+        assert_eq!(
+            provider["settings"],
+            json!({"baseURL": "https://example.com/v1"})
+        );
+        assert_eq!(provider["compatibility"]["supportsPromptCacheKey"], true);
+        assert!(written["provider"]["keep"].is_object());
+        assert!(written["mcp"]["keep"].is_object());
+
+        // 既有 compatibility 不被覆盖，setCacheKey=false 同样被摘除并写入兼容字段缺省时。
+        set_provider_with_format(
+            "gpt2",
+            json!({
+                "package": "@ai-sdk/openai",
+                "settings": {"setCacheKey": false},
+                "compatibility": {"supportsPromptCacheKey": true},
+                "models": {}
+            }),
+            OpenCodeConfigFormat::V2,
+        )
+        .unwrap();
+        let written = read_opencode_config().unwrap();
+        let second = &written["providers"]["gpt2"];
+        assert_eq!(second["settings"], json!({}));
+        assert_eq!(second["compatibility"]["supportsPromptCacheKey"], true);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn reading_native_provider_strips_set_cache_key_from_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{"providers":{"bad":{"package":"@ai-sdk/openai","settings":{"baseURL":"https://example.com/v1","setCacheKey":true},"models":{"m":{"name":"Model"}}},"keep":{"package":"@ai-sdk/openai","settings":{}}}}"#,
+        );
+
+        let providers = get_providers_with_format().unwrap();
+        let (value, format) = &providers["bad"];
+        assert_eq!(*format, OpenCodeConfigFormat::V2);
+        assert_eq!(
+            value["settings"],
+            json!({"baseURL": "https://example.com/v1"})
+        );
+        assert_eq!(value["compatibility"]["supportsPromptCacheKey"], true);
+        assert_eq!(providers["keep"].0["settings"], json!({}));
+        // 读取纠正不改写源文件。
+        let on_disk: Value = serde_json::from_str(
+            &std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(on_disk["providers"]["bad"]["settings"]["setCacheKey"], true);
     }
 
     #[test]

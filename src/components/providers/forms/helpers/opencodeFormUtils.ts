@@ -134,7 +134,20 @@ export function upgradeOpencodeFragmentToNative(
   };
   delete native.npm;
   delete native.options;
+  // V1 options.setCacheKey 在 V2 settings 里会被上游按请求参数拒绝（400）；
+  // 转换为 provider 级 compatibility.supportsPromptCacheKey。
+  const setCacheKey = options.setCacheKey;
+  delete options.setCacheKey;
   if (Object.keys(options).length > 0) native.settings = options;
+  if (typeof setCacheKey === "boolean") {
+    const existing = isPlainObject(native.compatibility)
+      ? { ...native.compatibility }
+      : {};
+    if (!("supportsPromptCacheKey" in existing)) {
+      existing.supportsPromptCacheKey = setCacheKey;
+    }
+    native.compatibility = existing;
+  }
   if (headers && Object.keys(headers).length > 0) native.headers = headers;
   return native;
 }

@@ -42,13 +42,41 @@ describe("OpenCode native structured editor support", () => {
       settings: {
         baseURL: "https://api.example/v1",
         apiKey: "key",
-        setCacheKey: true,
       },
+      compatibility: { supportsPromptCacheKey: true },
       headers: { "X-Tenant": "example" },
       models: { m: { name: "Model" } },
     });
     expect(upgraded).not.toHaveProperty("npm");
     expect(upgraded).not.toHaveProperty("options");
+    expect(upgraded.settings).not.toHaveProperty("setCacheKey");
+  });
+
+  it("keeps an existing supportsPromptCacheKey and still strips setCacheKey from settings", () => {
+    const upgraded = upgradeOpencodeFragmentToNative({
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL: "https://api.example/v1", setCacheKey: true },
+      compatibility: { supportsPromptCacheKey: false },
+      models: { m: { name: "Model" } },
+    });
+    expect(upgraded.settings).toEqual({
+      baseURL: "https://api.example/v1",
+    });
+    expect(upgraded.compatibility).toEqual({
+      supportsPromptCacheKey: false,
+    });
+  });
+
+  it("maps a false setCacheKey to supportsPromptCacheKey false", () => {
+    const upgraded = upgradeOpencodeFragmentToNative({
+      npm: "@ai-sdk/openai-compatible",
+      options: { setCacheKey: false },
+      models: {},
+    });
+    expect(upgraded.settings).toBeUndefined();
+    expect(upgraded.compatibility).toEqual({
+      supportsPromptCacheKey: false,
+    });
   });
 
   it("maps a native fragment back into the structured editor fields", () => {
