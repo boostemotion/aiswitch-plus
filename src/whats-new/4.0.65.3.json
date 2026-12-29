@@ -2,6 +2,13 @@
   "version": "4.0.65.3",
   "items": [
     {
+      "type": "new",
+      "zh": "可配置备用模型，主模型连续失败达阈值后自动降级",
+      "zh-TW": "可配置備用模型，主模型連續失敗達閾值後自動降級",
+      "en": "Optional fallback model kicks in after repeated primary failures",
+      "ja": "予備モデルを設定可能、主モデルの連続失敗後に自動で切替"
+    },
+    {
       "type": "fix",
       "zh": "队列任务可加 --notify-on-done 完成立即通知且不重复唤醒",
       "zh-TW": "佇列任務可加 --notify-on-done 完成立即通知且不重複喚醒",
@@ -21,6 +28,20 @@
       "zh-TW": "固定會話保留主代理一鍵啟動、複製恢復命令和更換會話",
       "en": "Fixed-session rows keep main-agent launch, resume copy, and replace actions",
       "ja": "固定セッション行でメインエージェント起動・復元コピー・差し替えを維持"
+    },
+    {
+      "type": "fix",
+      "zh": "桥接器和 Skill 不再被旧版本覆盖降级",
+      "zh-TW": "橋接器和 Skill 不再被舊版本覆蓋降級",
+      "en": "Bridge and Skill installs no longer downgrade newer versions",
+      "ja": "ブリッジとSkillが古い版で上書きされなくなります"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 OpenCode 缓存标记被上游拒绝的问题",
+      "zh-TW": "修復 OpenCode 快取標記被上游拒絕的問題",
+      "en": "Fixes OpenCode cache key being rejected by the upstream API",
+      "ja": "OpenCodeのキャッシュキーが上流APIで拒否される問題を修正"
     }
   ]
 }
