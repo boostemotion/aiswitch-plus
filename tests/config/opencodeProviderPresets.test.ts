@@ -258,3 +258,96 @@ describe("SiliconFlow OpenCode provider presets", () => {
     });
   });
 });
+
+describe("OpenDesign OpenCode provider presets", () => {
+  const intl = opencodeProviderPresets.find(
+    (preset) => preset.name === "OpenDesign",
+  )!;
+  const cn = opencodeProviderPresets.find(
+    (preset) => preset.name === "OpenDesign 国内站",
+  )!;
+
+  it("splits international and domestic sites with the right endpoints and keys", () => {
+    expect(intl).toBeDefined();
+    expect(cn).toBeDefined();
+    expect(intl.family).toBe("opendesign");
+    expect(cn.family).toBe("opendesign");
+    expect(intl.regionKey).toBe("intl");
+    expect(cn.regionKey).toBe("cn");
+    expect(intl.settingsConfig.options?.baseURL).toBe(
+      "https://amr-link.open-design.ai/v1",
+    );
+    expect(intl.apiKeyUrl).toBe("https://open-design.ai/cloud/api-keys");
+    expect(cn.settingsConfig.options?.baseURL).toBe(
+      "https://api.opendesign.cn/v1",
+    );
+    expect(cn.apiKeyUrl).toBe("https://go.opendesign.cn/cloud/api-keys");
+    expect(intl.settingsConfig.options?.apiKey).toBe("");
+    expect(cn.settingsConfig.options?.apiKey).toBe("");
+    expect(intl.settingsConfig.npm).toBe("@ai-sdk/openai-compatible");
+    expect(cn.settingsConfig.npm).toBe("@ai-sdk/openai-compatible");
+
+    for (const preset of [intl, cn]) {
+      expect(preset.note).toContain("insufficient_balance");
+      expect(preset.note).toContain("隔离");
+    }
+    expect(cn.note).toContain("国内站");
+    expect(cn.note).toContain("国际站");
+    expect(cn.note).toContain("API 钱包");
+  });
+
+  it("lists international models including Kimi K3.2 Flash and Eco", () => {
+    const models = intl.settingsConfig.models;
+    for (const id of [
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "minimax-m4",
+      "kimi-k3.2-flash",
+      "kimi-k3.2-flash-eco",
+    ]) {
+      expect(models[id], id).toBeDefined();
+    }
+    expect(models["kimi-k3.2-flash"]).toMatchObject({
+      name: "Kimi K3.2 Flash",
+      reasoning: true,
+    });
+    expect(models["kimi-k3.2-flash-eco"]).toMatchObject({
+      name: "Kimi K3.2 Flash Eco",
+      reasoning: true,
+    });
+  });
+
+  it("lists domestic models without the international-only Kimi Eco variant", () => {
+    const models = cn.settingsConfig.models;
+    for (const id of [
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-eco",
+      "kimi-k2.7-code",
+      "kimi-k3.2-flash",
+    ]) {
+      expect(models[id], id).toBeDefined();
+      expect(models[id].reasoning, id).toBe(true);
+    }
+    expect(models["kimi-k3.2-flash-eco"]).toBeUndefined();
+  });
+
+  it("groups both OpenDesign sites into one preset row with a region selector", () => {
+    const entries = opencodeProviderPresets.map((preset, index) => ({
+      id: `opencode-${index}`,
+      preset,
+    }));
+    const rows = groupPresetRows(entries).filter((row) =>
+      row.versions.some(({ preset }) => preset.family === "opendesign"),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].family).toBe("opendesign");
+    expect(rows[0].versions.map(({ preset }) => preset.regionKey)).toEqual([
+      "cn",
+      "intl",
+    ]);
+    expect(presetVersionLayout(rows[0].versions)).toEqual({
+      kind: "single",
+      dimension: "region",
+    });
+  });
+});

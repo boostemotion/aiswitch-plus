@@ -1236,4 +1236,12 @@ describe("OpenCodeFormFields", () => {
     expandFirstModel();
     expect(screen.queryByText("pi.form.compatibility")).not.toBeInTheDocument();
   });
+  it("renders a preset note when provided", () => {
+    renderOpenCodeForm({
+      presetNote: "国内站与国际站 Key 不通用，余额不足请检查套餐。",
+    });
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "国内站与国际站 Key 不通用，余额不足请检查套餐。",
+    );
+  });
 });

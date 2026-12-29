@@ -373,6 +373,8 @@ interface OpenCodeFormFieldsProps {
   websiteUrl: string;
   isPartner?: boolean;
   partnerPromotionKey?: string;
+  /** 预设附加说明（如站点/套餐隔离提示），通用显示在表单内 */
+  presetNote?: string;
 
   // Base URL
   baseUrl: string;
@@ -424,6 +426,7 @@ export function OpenCodeFormFields({
   websiteUrl,
   isPartner,
   partnerPromotionKey,
+  presetNote,
   baseUrl,
   onBaseUrlChange,
   headers,
@@ -986,6 +989,15 @@ export function OpenCodeFormFields({
         />
         <FieldError field={OPENCODE_FIELD_IDS.baseUrl} message={baseUrlError} />
       </div>
+
+      {presetNote && (
+        <p
+          role="note"
+          className="m-0 rounded-control border border-border bg-subtle/60 px-3 py-2 text-caption leading-5 text-fg-2"
+        >
+          {presetNote}
+        </p>
+      )}
 
       <RequestHeadersEditor
         headers={headers}

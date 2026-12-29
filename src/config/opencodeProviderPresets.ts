@@ -7,6 +7,8 @@ export interface OpenCodeProviderPreset extends PresetFamilyFields {
   nameKey?: string; // i18n key for localized display name
   websiteUrl: string;
   apiKeyUrl?: string;
+  /** 预设附加说明（显示在对应应用表单内；用于站点隔离、套餐限制等通用提示） */
+  note?: string;
   settingsConfig: OpenCodeProviderConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
@@ -3828,10 +3830,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "OpenDesign",
+    family: "opendesign",
+    regionKey: "intl",
     websiteUrl: "https://open-design.ai",
     apiKeyUrl: "https://open-design.ai/cloud/api-keys",
-    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
-    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    note: "OpenDesign 国际站与国内站的账号、API Key、余额完全隔离，互不通用。如果出现 insufficient_balance，请确认使用的是对应站点的 Key，并检查所调用的模型是否包含在当前套餐内；不在套餐内的模型会改用 API 钱包，需要先充值。",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。窗口与最大输出取自型号页
+    // （2026-12-18，未经 Key 实测）；Kimi K3.2 Flash / Eco 的国际站模型 ID 来自国际站目录页。
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "OpenDesign",
@@ -3852,6 +3857,125 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
             high: { reasoningEffort: "high" },
             max: { reasoningEffort: "max" },
           },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          reasoning: true,
+          limit: { context: 1000000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "kimi-k3.2-flash": {
+          name: "Kimi K3.2 Flash",
+          reasoning: true,
+          limit: { context: 1048000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            xhigh: { reasoningEffort: "xhigh" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "kimi-k3.2-flash-eco": {
+          name: "Kimi K3.2 Flash Eco",
+          reasoning: true,
+          limit: { context: 1048000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            xhigh: { reasoningEffort: "xhigh" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "OpenDesign 国内站",
+    family: "opendesign",
+    regionKey: "cn",
+    websiteUrl: "https://go.opendesign.cn",
+    apiKeyUrl: "https://go.opendesign.cn/cloud/api-keys",
+    note: "OpenDesign 国内站与国际站的账号、API Key、余额完全隔离，互不通用。如果出现 insufficient_balance，请确认使用的是国内站 Key，并检查所调用的模型是否包含在当前国内站套餐内（Go 套餐不含 kimi-k3.2-flash）；不在套餐内的模型会改用 API 钱包，需要先充值。kimi-k3.2-flash-eco 仅国际站提供，国内站未上架。",
+    // 国内站 https://api.opendesign.cn/v1/models 的文本对话模型（实测 35 个 ID 中的文本模型）；
+    // 不包含国际站独有的 kimi-k3.2-flash-eco。
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenDesign 国内站",
+      options: {
+        baseURL: "https://api.opendesign.cn/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash 1214",
+          reasoning: true,
+          limit: { context: 1048000, output: 32000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "deepseek-v4.1-flash-eco": {
+          name: "DeepSeek V4.1 Flash Eco",
+          reasoning: true,
+          limit: { context: 1048000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "deepseek-v4-pro": {
+          name: "DeepSeek V4 Pro",
+          reasoning: true,
+        },
+        "kimi-k2.7-code": {
+          name: "Kimi K2.7 Code",
+          reasoning: true,
+        },
+        "kimi-k3.2-flash": {
+          name: "Kimi K3.2 Flash",
+          reasoning: true,
+          limit: { context: 1048000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            xhigh: { reasoningEffort: "xhigh" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "glm-5.4": {
+          name: "GLM-5.4",
+          reasoning: true,
+          limit: { context: 1048576, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
         },
         "glm-5.3-flash": {
           name: "GLM-5.3 Flash",

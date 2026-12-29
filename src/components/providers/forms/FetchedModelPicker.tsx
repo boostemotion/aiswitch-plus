@@ -46,6 +46,14 @@ interface FetchedModelPickerProps {
   metadataSource?: ModelMetadataSourceProps;
 }
 
+/** 模型搜索归一化：大小写不敏感，并把 `.`、`_`、`-` 与连续空白视为同一个空格分词。 */
+export function normalizeModelSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[._\-\s]+/g, " ")
+    .trim();
+}
+
 /** 窗口按 2 的幂整除时用 1024 进位（262144 → 256K），否则按 1000（200000 → 200K）。 */
 function formatContextWindow(tokens: number): string {
   const base = tokens % 1024 === 0 ? 1024 : 1000;
@@ -155,11 +163,24 @@ function FetchedModelPickerBody({
   const fetchedIds = new Set(models.map((model) => model.id));
   const extraIds = configured.filter((id) => !fetchedIds.has(id));
   const normalized = query.trim().toLowerCase();
-  const matches = (id: string, ownedBy?: string | null) =>
-    (!onlySelected || draft.has(id)) &&
-    (!normalized ||
+  const normalizedQuery = normalizeModelSearchText(query);
+  const matches = (id: string, ownedBy?: string | null) => {
+    if (onlySelected && !draft.has(id)) return false;
+    if (!normalized) return true;
+    const ownerLower = ownedBy?.toLowerCase() ?? "";
+    if (
       id.toLowerCase().includes(normalized) ||
-      !!ownedBy?.toLowerCase().includes(normalized));
+      ownerLower.includes(normalized)
+    ) {
+      return true;
+    }
+    // 兼容显示名式输入：例如 "Kimi K3.2 Flash" 匹配 kimi-k3.2-flash。
+    if (!normalizedQuery) return false;
+    return (
+      normalizeModelSearchText(id).includes(normalizedQuery) ||
+      normalizeModelSearchText(ownedBy ?? "").includes(normalizedQuery)
+    );
+  };
   const visibleExtra = extraIds.filter((id) => matches(id));
   const visibleFetched = models.filter((model) =>
     matches(model.id, model.ownedBy),

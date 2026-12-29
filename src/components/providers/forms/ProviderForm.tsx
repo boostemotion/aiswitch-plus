@@ -3201,6 +3201,15 @@ function ProviderFormFull({
                 websiteUrl={opencodeWebsiteUrl}
                 isPartner={isOpencodePartner}
                 partnerPromotionKey={opencodePartnerPromotionKey}
+                presetNote={
+                  appId === "opencode" && selectedPresetEntry?.preset
+                    ? (
+                        selectedPresetEntry.preset as {
+                          note?: string;
+                        }
+                      ).note
+                    : undefined
+                }
                 baseUrl={opencodeForm.opencodeBaseUrl}
                 onBaseUrlChange={opencodeForm.handleOpencodeBaseUrlChange}
                 headers={opencodeForm.opencodeHeaders}

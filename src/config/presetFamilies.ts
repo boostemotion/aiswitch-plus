@@ -33,6 +33,7 @@ export const PRESET_FAMILIES = {
     name: "OpenCode",
     planOrder: ["coding", "payg"],
   },
+  opendesign: { name: "OpenDesign" },
   qianwen: { name: "千问AI平台" },
   qwencloud: { name: "QwenCloud" },
   siliconflow: { name: "SiliconFlow" },
