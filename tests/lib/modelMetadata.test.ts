@@ -620,6 +620,31 @@ describe("resolveModelMetadata", () => {
       sources: ["builtin"],
     });
 
+    // 带数字/eco 后缀的家族变体回落基础条目档位，而不是落到包默认档位。
+    for (const variantId of [
+      "deepseek-v4.1-flash-1214",
+      "opendesign/deepseek-v4.1-flash-eco",
+    ]) {
+      expect(
+        resolveModelMetadata(variantId, {
+          baseUrl: "https://api.opendesign.cn/v1",
+        }),
+      ).toEqual({
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        reasoning: true,
+        reasoningEfforts: ["low", "high", "max"],
+        inputModalities: ["text", "image"],
+        sources: ["builtin"],
+      });
+    }
+    // 非受控后缀不猜测家族。
+    expect(
+      resolveModelMetadata("deepseek-v4.1-flash-turbo", {
+        baseUrl: "https://relay.example.com/v1",
+      }),
+    ).toBeNull();
+
     expect(
       resolveModelMetadata("codex-auto-review", {
         baseUrl: "https://relay.example.com/v1",

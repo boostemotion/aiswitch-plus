@@ -215,13 +215,37 @@ fn model_reasoning(fields: &Map<String, Value>) -> Option<bool> {
         }
     }
     for key in ["capabilities", "metadata"] {
-        if let Some(value) = fields
+        let Some(reasoning) = fields
             .get(key)
             .and_then(Value::as_object)
             .and_then(|object| object.get("reasoning"))
-            .and_then(Value::as_bool)
-        {
+        else {
+            continue;
+        };
+        if let Some(value) = reasoning.as_bool() {
             return Some(value);
+        }
+        if let Some(object) = reasoning.as_object() {
+            if let Some(supported) = object.get("supported").and_then(Value::as_bool) {
+                return Some(supported);
+            }
+            if effort_list_field(
+                object,
+                &[
+                    "effort",
+                    "efforts",
+                    "levels",
+                    "reasoning_levels",
+                    "reasoningEfforts",
+                ],
+            )
+            .is_some()
+            {
+                return Some(true);
+            }
+        }
+        if effort_list(reasoning).is_some() {
+            return Some(true);
         }
     }
     None
@@ -241,7 +265,7 @@ fn model_input_modalities(fields: &Map<String, Value>) -> Option<Vec<String>> {
 }
 
 fn model_reasoning_efforts(fields: &Map<String, Value>) -> Option<Vec<String>> {
-    let direct = effort_list_field(
+    if let Some(direct) = effort_list_field(
         fields,
         &[
             "reasoning_levels",
@@ -251,8 +275,46 @@ fn model_reasoning_efforts(fields: &Map<String, Value>) -> Option<Vec<String>> {
             "reasoning_efforts",
             "reasoningEfforts",
         ],
-    );
-    direct.or_else(|| models_dev_reasoning_efforts(fields))
+    ) {
+        return Some(direct);
+    }
+    // 嵌套声明：顶层 `reasoning` 或 `capabilities.reasoning` / `metadata.reasoning`
+    // 为对象（`{supported, effort:[...]}`）或数组时按供应商原样取档位。
+    // 显式 `supported:false` 表示该模型不支持思考档位，不再回退其它来源猜测。
+    let nested_sources: Vec<&Value> = ["reasoning"]
+        .into_iter()
+        .filter_map(|key| fields.get(key))
+        .chain(["capabilities", "metadata"].into_iter().filter_map(|key| {
+            fields
+                .get(key)
+                .and_then(Value::as_object)
+                .and_then(|object| object.get("reasoning"))
+        }))
+        .collect();
+    for reasoning in nested_sources {
+        if let Some(object) = reasoning.as_object() {
+            if object.get("supported").and_then(Value::as_bool) == Some(false) {
+                return None;
+            }
+            if let Some(list) = effort_list_field(
+                object,
+                &[
+                    "effort",
+                    "efforts",
+                    "levels",
+                    "reasoning_levels",
+                    "reasoningEfforts",
+                ],
+            ) {
+                return Some(list);
+            }
+            continue;
+        }
+        if let Some(list) = effort_list(reasoning) {
+            return Some(list);
+        }
+    }
+    models_dev_reasoning_efforts(fields)
 }
 
 fn string_list(value: &Value) -> Option<Vec<String>> {
@@ -269,8 +331,32 @@ fn string_list(value: &Value) -> Option<Vec<String>> {
     (!values.is_empty()).then_some(values)
 }
 
+const EFFORT_CANONICAL_ORDER: &[&str] = &[
+    "none", "off", "minimal", "low", "medium", "high", "xhigh", "max",
+];
+
+/// 思考档位是序数（off < minimal < low < ... < max），按规范强度顺序排列，
+/// 未知值保持供应商声明的相对顺序排在已知档位之后；重复值只保留首次出现。
+fn sort_efforts(values: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut deduped: Vec<String> = Vec::new();
+    for value in values {
+        if seen.insert(value.clone()) {
+            deduped.push(value);
+        }
+    }
+    let rank = |value: &str| {
+        EFFORT_CANONICAL_ORDER
+            .iter()
+            .position(|known| *known == value)
+            .unwrap_or(EFFORT_CANONICAL_ORDER.len())
+    };
+    deduped.sort_by(|left, right| rank(left).cmp(&rank(right)));
+    deduped
+}
+
 fn effort_list(value: &Value) -> Option<Vec<String>> {
-    let mut values = value
+    let values = value
         .as_array()?
         .iter()
         .filter_map(|item| {
@@ -284,8 +370,7 @@ fn effort_list(value: &Value) -> Option<Vec<String>> {
         .filter(|value| !value.is_empty())
         .map(str::to_lowercase)
         .collect::<Vec<_>>();
-    values.sort();
-    values.dedup();
+    let values = sort_efforts(values);
     (!values.is_empty()).then_some(values)
 }
 
@@ -321,12 +406,11 @@ fn models_dev_reasoning_efforts(fields: &Map<String, Value>) -> Option<Vec<Strin
         if option.get("type").and_then(Value::as_str) != Some("effort") {
             continue;
         }
-        if let Some(list) = option.get("values").and_then(string_list) {
+        if let Some(list) = option.get("values").and_then(effort_list) {
             values.extend(list);
         }
     }
-    values.sort();
-    values.dedup();
+    let values = sort_efforts(values);
     (!values.is_empty()).then_some(values)
 }
 
@@ -1317,12 +1401,79 @@ mod tests {
         assert_eq!(
             model.reasoning_efforts,
             Some(vec![
-                "high".to_string(),
+                "none".to_string(),
                 "low".to_string(),
-                "max".to_string(),
-                "none".to_string()
+                "high".to_string(),
+                "max".to_string()
             ])
         );
+    }
+
+    #[test]
+    fn model_fetch_parses_nested_capabilities_reasoning_efforts() {
+        // opendesign 式响应：deepseek 变体档位为 low/high/max，且声明顺序保持。
+        let json = r#"{"data":[
+            {"id":"deepseek-v4.1-flash-1214","capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
+            {"id":"deepseek-v4.1-flash-eco","capabilities":{"reasoning":{"supported":true,"efforts":["max","low","high","low"]}}},
+            {"id":"array-shaped","capabilities":{"reasoning":["high","low"]}},
+            {"id":"direct-wins","reasoning_efforts":["medium"],"capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
+            {"id":"unsupported","capabilities":{"reasoning":{"supported":false,"effort":["low"]}}}
+        ]}"#;
+        let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+        let models = data_models(resp.data.unwrap(), false);
+        let by_id = |id: &str| models.iter().find(|model| model.id == id).unwrap();
+        assert_eq!(
+            by_id("deepseek-v4.1-flash-1214").reasoning_efforts,
+            Some(vec![
+                "low".to_string(),
+                "high".to_string(),
+                "max".to_string()
+            ])
+        );
+        assert_eq!(by_id("deepseek-v4.1-flash-1214").reasoning, Some(true));
+        assert_eq!(
+            by_id("deepseek-v4.1-flash-eco").reasoning_efforts,
+            Some(vec![
+                "low".to_string(),
+                "high".to_string(),
+                "max".to_string()
+            ])
+        );
+        assert_eq!(
+            by_id("array-shaped").reasoning_efforts,
+            Some(vec!["low".to_string(), "high".to_string()])
+        );
+        // 直字段优先于嵌套声明。
+        assert_eq!(
+            by_id("direct-wins").reasoning_efforts,
+            Some(vec!["medium".to_string()])
+        );
+        // 显式不支持时不产出档位。
+        assert_eq!(by_id("unsupported").reasoning_efforts, None);
+        assert_eq!(by_id("unsupported").reasoning, Some(false));
+    }
+
+    #[test]
+    fn model_fetch_reasoning_efforts_tolerates_malformed_values() {
+        let json = r#"{"data":[
+            {"id":"string-effort","capabilities":{"reasoning":{"supported":true,"effort":"low"}}},
+            {"id":"mixed-effort","capabilities":{"reasoning":{"effort":[123,"",null," LOW ","low"]}}},
+            {"id":"modelsdev-shaped","reasoning_options":[{"type":"effort","values":["max","low"]},{"type":"budget","values":[1024]}]},
+            {"id":"no-fields"}
+        ]}"#;
+        let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+        let models = data_models(resp.data.unwrap(), false);
+        let by_id = |id: &str| models.iter().find(|model| model.id == id).unwrap();
+        assert_eq!(by_id("string-effort").reasoning_efforts, None);
+        assert_eq!(
+            by_id("mixed-effort").reasoning_efforts,
+            Some(vec!["low".to_string()])
+        );
+        assert_eq!(
+            by_id("modelsdev-shaped").reasoning_efforts,
+            Some(vec!["low".to_string(), "max".to_string()])
+        );
+        assert_eq!(by_id("no-fields").reasoning_efforts, None);
     }
 
     #[test]

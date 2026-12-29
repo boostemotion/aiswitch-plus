@@ -114,7 +114,15 @@ const BUILTIN_MODEL_METADATA = new Map<string, KnownModelMetadata>([
 function findBuiltinModel(modelId: string): KnownModelMetadata | undefined {
   const withoutNamespace =
     modelId.trim().split("/").at(-1)?.toLowerCase() ?? "";
-  return BUILTIN_MODEL_METADATA.get(withoutNamespace);
+  const exact = BUILTIN_MODEL_METADATA.get(withoutNamespace);
+  if (exact) return exact;
+  // 受控家族回退：供应商给基础模型加数字或 eco 后缀（deepseek-v4.1-flash-1214 /
+  // -eco）时按基础条目取已知档位；只剥一层这类后缀，不做任意前缀猜测。
+  const familyBase = withoutNamespace.replace(/-(?:\d+|eco)$/, "");
+  if (familyBase !== withoutNamespace) {
+    return BUILTIN_MODEL_METADATA.get(familyBase);
+  }
+  return undefined;
 }
 
 /** 是不是 OpenAI 的 GPT 模型（`gpt-6-astra`、`openai/gpt-5.6-sol`、`openai-gpt-6-1-sol`）。 */
