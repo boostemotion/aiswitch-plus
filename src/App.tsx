@@ -284,7 +284,13 @@ function App() {
     appId: string;
     sessionId: string;
     projectDir?: string;
+    returnTo?: "collab";
   } | null>(null);
+  const [collabViewState, setCollabViewState] = useState<{
+    category?: "overview" | "queue" | "workers" | "roles";
+    expandedProjects?: string[];
+    expandedQueueProjects?: string[];
+  }>({});
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
   const [authScrollTarget, setAuthScrollTarget] =
@@ -1134,11 +1140,17 @@ function App() {
         appId: "pi",
         sessionId: target.sessionId,
         projectDir: target.project,
+        returnTo: "collab",
       });
       setCurrentView("sessions");
     };
     if (confirmLeave(navigate)) return;
     navigate();
+  };
+  const returnToCollabFromSession = () => {
+    if (sessionTarget?.returnTo !== "collab") return;
+    setSessionTarget(null);
+    setCurrentView("collab");
   };
   useTrayAppPageSeen(currentView === "providers" ? activeApp : null);
 
@@ -2050,7 +2062,31 @@ function App() {
           <UnifiedMcpPanel onInteractionBlockedChange={setMcpManagementBusy} />
         );
       case "collab":
-        return <CollabAgentPage onOpenSession={openSessionHistory} />;
+        return (
+          <CollabAgentPage
+            onOpenSession={openSessionHistory}
+            initialCategory={collabViewState.category}
+            onCategoryChange={(category) =>
+              setCollabViewState((current) => ({ ...current, category }))
+            }
+            initialExpandedProjects={collabViewState.expandedProjects ?? null}
+            onExpandedProjectsChange={(expandedProjects) =>
+              setCollabViewState((current) => ({
+                ...current,
+                expandedProjects,
+              }))
+            }
+            initialExpandedQueueProjects={
+              collabViewState.expandedQueueProjects ?? null
+            }
+            onExpandedQueueProjectsChange={(expandedQueueProjects) =>
+              setCollabViewState((current) => ({
+                ...current,
+                expandedQueueProjects,
+              }))
+            }
+          />
+        );
       case "skills":
       case "skillsDiscovery":
         // 「已安装 / 发现」合成一页；旧的 skillsDiscovery 视图直接打开「发现」段
@@ -2087,6 +2123,7 @@ function App() {
             appId={sessionsAppFilter}
             fromApp={activeApp}
             sessionTarget={sessionTarget}
+            onReturnToSource={returnToCollabFromSession}
             onOpenTerminalSettings={() => openSettings("general")}
           />
         );

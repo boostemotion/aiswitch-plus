@@ -176,6 +176,37 @@ vi.mock("@/components/settings/SettingsPage", () => ({
   SettingsPage: () => <div data-testid="settings-page" />,
 }));
 
+vi.mock("@/components/collab/CollabAgentPage", () => ({
+  CollabAgentPage: ({
+    onOpenSession,
+    initialCategory,
+    onCategoryChange,
+  }: any) => (
+    <div data-testid="collab-page">
+      <span data-testid="collab-category">{initialCategory ?? "overview"}</span>
+      <button onClick={() => onCategoryChange?.("workers")}>set-workers</button>
+      <button
+        onClick={() =>
+          onOpenSession?.({ project: "D:/mock/project", sessionId: "s1" })
+        }
+      >
+        open-fixed-session
+      </button>
+    </div>
+  ),
+}));
+vi.mock("@/components/sessions/SessionManagerPage", () => ({
+  SessionManagerPage: ({ sessionTarget, onReturnToSource }: any) => (
+    <div data-testid="sessions-page">
+      <span data-testid="session-target">
+        {sessionTarget?.sessionId ?? "list"}
+      </span>
+      {sessionTarget ? (
+        <button onClick={() => onReturnToSource?.()}>back-to-source</button>
+      ) : null}
+    </div>
+  ),
+}));
 vi.mock("@/components/skills/UnifiedSkillsPanel", () => ({
   // v7：Skills 的页头（添加 / 检查更新 / 存储与同步）在面板自己里面
   default: ({ initialView }: { initialView?: string }) => {
@@ -1160,6 +1191,35 @@ describe("App integration with MSW", () => {
     );
 
     liveIdsSpy.mockRestore();
+  });
+
+  it("returns from a fixed-worker session to the collaboration page with its tab preserved", async () => {
+    localStorage.setItem("cc-switch-last-view", "collab");
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    expect(await screen.findByTestId("collab-page")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "set-workers" }));
+    expect(screen.getByTestId("collab-category")).toHaveTextContent("workers");
+    fireEvent.click(screen.getByRole("button", { name: "open-fixed-session" }));
+    expect(await screen.findByTestId("sessions-page")).toBeInTheDocument();
+    expect(screen.getByTestId("session-target")).toHaveTextContent("s1");
+
+    fireEvent.click(screen.getByRole("button", { name: "back-to-source" }));
+    expect(await screen.findByTestId("collab-page")).toBeInTheDocument();
+    expect(screen.getByTestId("collab-category")).toHaveTextContent("workers");
+  });
+
+  it("keeps the sessions page without a collab return target when opened directly", async () => {
+    localStorage.setItem("cc-switch-last-view", "sessions");
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    expect(await screen.findByTestId("sessions-page")).toBeInTheDocument();
+    expect(screen.getByTestId("session-target")).toHaveTextContent("list");
+    expect(
+      screen.queryByRole("button", { name: "back-to-source" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders the Skills page with its own header", async () => {

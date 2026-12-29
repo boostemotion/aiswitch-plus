@@ -77,6 +77,7 @@ export interface SessionReaderHeaderProps {
   onPrev: () => void;
   onNext: () => void;
   onBack: () => void;
+  backLabel?: string;
   onLaunch: () => void;
   onCopy: (text: string, message: string) => void;
   onCopyMarkdown: () => void;
@@ -99,6 +100,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   onPrev,
   onNext,
   onBack,
+  backLabel,
   onLaunch,
   onCopy,
   onCopyMarkdown,
@@ -352,13 +354,20 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
       variant="app"
       truncateTitle
       leading={
-        <HoverTip content={t("sessionManager.back", { defaultValue: "返回" })}>
+        <HoverTip
+          content={
+            backLabel ?? t("sessionManager.back", { defaultValue: "返回" })
+          }
+        >
           <button
             type="button"
             id="session-reader-back"
-            aria-label={t("sessionManager.backToList", {
-              defaultValue: "返回会话列表",
-            })}
+            aria-label={
+              backLabel ??
+              t("sessionManager.backToList", {
+                defaultValue: "返回会话列表",
+              })
+            }
             onClick={onBack}
             className={readerIconButton}
           >

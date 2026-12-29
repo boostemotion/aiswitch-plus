@@ -169,7 +169,10 @@ interface SessionManagerPageProps {
     appId: string;
     sessionId: string;
     projectDir?: string;
+    returnTo?: "collab";
   } | null;
+  /** 从协作代理固定会话进入时，会话页返回按钮回到协作代理 */
+  onReturnToSource?: () => void;
   /** 打开设置里的「首选终端」 */
   onOpenTerminalSettings?: () => void;
 }
@@ -181,6 +184,7 @@ export function SessionManagerPage({
   appId,
   fromApp,
   sessionTarget,
+  onReturnToSource,
   onOpenTerminalSettings,
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
@@ -598,6 +602,10 @@ export function SessionManagerPage({
   };
 
   const backToList = () => {
+    if (sessionTarget?.returnTo === "collab" && onReturnToSource) {
+      onReturnToSource();
+      return;
+    }
     const key = readerKey;
     setReaderKey(null);
     // 阅读页里翻过上一个 / 下一个时，原来那行可能已经滚出虚拟列表：先滚回去再把焦点放回去
@@ -1359,6 +1367,13 @@ export function SessionManagerPage({
               setReaderKey(getSessionKey(orderedSessions[readerIndex + 1]))
             }
             onBack={backToList}
+            backLabel={
+              sessionTarget?.returnTo === "collab"
+                ? t("sessionManager.backToCollab", {
+                    defaultValue: "返回协作代理",
+                  })
+                : undefined
+            }
             onLaunch={() => void handleLaunch(readerSession)}
             onCopy={handleCopy}
             onOpenTerminalSettings={onOpenTerminalSettings ?? (() => undefined)}

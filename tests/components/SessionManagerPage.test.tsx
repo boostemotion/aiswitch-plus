@@ -1152,6 +1152,59 @@ describe("SessionManagerPage", () => {
     discovery.mockRestore();
   });
 
+  it("returns to the collaboration page when the reader was opened from a fixed worker", async () => {
+    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
+      status: "available",
+    });
+    const source = "/mock/pi/sessions/project/target-session.jsonl";
+    setSessionFixtures(
+      [
+        {
+          providerId: "pi",
+          sessionId: "target-session",
+          title: "Fixed Pi Session",
+          projectDir: "d:/mock/pi-project",
+          sourcePath: source,
+          lastActiveAt: Date.now(),
+        },
+      ],
+      {
+        [`pi:${source}`]: [
+          {
+            role: "user",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "fixed session question" }],
+          },
+        ],
+      },
+    );
+    const onReturnToSource = vi.fn();
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "pi",
+        sessionId: "target-session",
+        projectDir: "D:\\mock\\pi-project",
+        returnTo: "collab",
+      },
+      onReturnToSource,
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Fixed Pi Session",
+      }),
+    ).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "返回协作代理" });
+    expect(
+      screen.queryByRole("button", { name: "返回会话列表" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(back);
+    expect(onReturnToSource).toHaveBeenCalledTimes(1);
+    discovery.mockRestore();
+  });
+
   it("launches the resume command in the preferred terminal on Windows", async () => {
     platform.windows = true;
     setSettings({ preferredTerminal: "powershell" });

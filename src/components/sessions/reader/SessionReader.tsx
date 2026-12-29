@@ -153,6 +153,7 @@ export interface SessionReaderProps {
   onPrev: () => void;
   onNext: () => void;
   onBack: () => void;
+  backLabel?: string;
   onLaunch: () => void;
   onCopy: (text: string, message: string) => void;
   onOpenTerminalSettings: () => void;
@@ -176,6 +177,7 @@ export function SessionReader({
   onPrev,
   onNext,
   onBack,
+  backLabel,
   onLaunch,
   onCopy,
   onOpenTerminalSettings,
@@ -805,6 +807,7 @@ export function SessionReader({
           onPrev={onPrev}
           onNext={onNext}
           onBack={onBack}
+          backLabel={backLabel}
           onLaunch={onLaunch}
           onCopy={onCopy}
           onCopyMarkdown={copyMarkdown}
