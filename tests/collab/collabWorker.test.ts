@@ -33,6 +33,24 @@ if (task.includes('TASK_FAIL_TWICE')) {
     process.exit(7);
   }
 }
+if (task.includes('TASK_FAIL_MODEL')) {
+  const failFile = process.env.MOCK_PI_FAIL_MODEL_FILE;
+  const limit = Number(process.env.MOCK_PI_FAIL_MODEL_LIMIT || 5);
+  const fallbackModel = process.env.MOCK_PI_FALLBACK_MODEL || '';
+  const modelArg = args[args.indexOf('--model') + 1] || '';
+  const isFallback = Boolean(fallbackModel) && modelArg.includes(fallbackModel);
+  let failures = 0;
+  try { failures = Number(fs.readFileSync(failFile, 'utf8')) || 0; } catch {}
+  if (isFallback && process.env.MOCK_PI_FAIL_FALLBACK === '1') {
+    console.error('MOCK_PI_FAILURE: 429 Too Many Requests');
+    process.exit(7);
+  }
+  if (!isFallback && failures < limit) {
+    try { fs.writeFileSync(failFile, String(failures + 1)); } catch {}
+    console.error('MOCK_PI_FAILURE: 429 Too Many Requests');
+    process.exit(7);
+  }
+}
 if (task.includes('TASK_FAIL_ONCE')) {
   const onceFile = process.env.MOCK_PI_FAIL_ONCE_FILE;
   let failures = 0;
@@ -43,7 +61,7 @@ if (task.includes('TASK_FAIL_ONCE')) {
     process.exit(7);
   }
 }
-if (task.includes('TASK_FAIL') && !task.includes('TASK_FAIL_TWICE') && !task.includes('TASK_FAIL_ONCE')) {
+if (task.includes('TASK_FAIL') && !task.includes('TASK_FAIL_TWICE') && !task.includes('TASK_FAIL_ONCE') && !task.includes('TASK_FAIL_MODEL')) {
   console.error('MOCK_PI_FAILURE: boom');
   process.exit(7);
 }
@@ -116,6 +134,11 @@ function makeWorkspace() {
     "MOCK_PI_ARGS_LOG",
     "MOCK_PI_PID_FILE",
     "MOCK_PI_FAIL_ONCE_FILE",
+    "MOCK_PI_FAIL_MODEL_FILE",
+    "MOCK_PI_FAIL_MODEL_LIMIT",
+    "MOCK_PI_FALLBACK_MODEL",
+    "MOCK_PI_FAIL_FALLBACK",
+    "AISWITCH_COLLAB_FALLBACK_DELAY_MS",
     "MOCK_PI_SLOW_MS",
     "PI_CODING_AGENT_DIR",
     "PI_CODING_AGENT_SESSION_DIR",
@@ -1444,12 +1467,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.10.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.11.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.10.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.11.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1463,7 +1486,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.10.0");
+    expect(status.json.bridgeVersion).toBe("1.11.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -1907,6 +1930,29 @@ describe("aiswitch-collab worker bridge v2", () => {
     const bad = runBridge(root, ["config", "--queue-auto-retry", "yes"], env);
     expect(bad.result.status).not.toBe(0);
     expect(bad.json.code).toBe("INVALID_QUEUE_CONFIG");
+
+    const fb = runBridge(
+      root,
+      [
+        "config",
+        "--fallback-model",
+        "openai/gpt-5.4",
+        "--fallback-after-failures",
+        "3",
+      ],
+      env,
+    );
+    expect(fb.result.status).toBe(0);
+    expect(fb.json.fallbackProvider).toBe("openai");
+    expect(fb.json.fallbackModel).toBe("gpt-5.4");
+    expect(fb.json.fallbackAfterConsecutiveFailures).toBe(3);
+    const badThreshold = runBridge(
+      root,
+      ["config", "--fallback-after-failures", "0"],
+      env,
+    );
+    expect(badThreshold.result.status).not.toBe(0);
+    expect(badThreshold.json.code).toBe("INVALID_QUEUE_CONFIG");
   });
 
   it("manual queue retry succeeds on a failed task when queueAutoRetry is disabled", async () => {
@@ -3788,6 +3834,196 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const id of ids) {
       expect(prompts.filter((text) => text.includes(id))).toHaveLength(1);
     }
+  });
+
+  const readPiCalls = (argsLog: string) =>
+    fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).args as string[]);
+  const modelOf = (args: string[]) => args[args.indexOf("--model") + 1];
+
+  it("does not call the fallback model while the primary succeeds", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-primary-ok.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+      fallbackAfterConsecutiveFailures: 5,
+    });
+    const sent = send(root, project, ["--prompt", "TASK_OK primary-fine"], env);
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    expect(job.fallbackUsed).toBeFalsy();
+    const calls = readPiCalls(argsLog);
+    expect(calls).toHaveLength(1);
+    expect(modelOf(calls[0])).toBe("deepseek/deepseek-v4.1-flash");
+  });
+
+  it("retries the primary below the threshold and clears the failure count on success", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-retry-primary.log");
+    const failFile = path.join(root, "primary-fail-count.txt");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_MODEL_FILE = failFile;
+    env.MOCK_PI_FAIL_MODEL_LIMIT = "2";
+    env.MOCK_PI_FALLBACK_MODEL = "gpt-5.4";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+      fallbackAfterConsecutiveFailures: 5,
+    });
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_MODEL primary-recovers"],
+      env,
+    );
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    expect(job.fallbackUsed).toBe(false);
+    expect(job.primaryFailureCount).toBe(2);
+    const calls = readPiCalls(argsLog);
+    expect(calls).toHaveLength(3);
+    expect(calls.map(modelOf)).toEqual([
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+    ]);
+  });
+
+  it("switches to the fallback model only after the default five consecutive primary failures", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-switch.log");
+    const failFile = path.join(root, "primary-fail-count.txt");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_MODEL_FILE = failFile;
+    env.MOCK_PI_FAIL_MODEL_LIMIT = "99";
+    env.MOCK_PI_FALLBACK_MODEL = "gpt-5.4";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+    });
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_MODEL primary-down"],
+      env,
+    );
+    const { job } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+      20000,
+    );
+    expect(job.status).toBe("done");
+    expect(job.fallbackUsed).toBe(true);
+    expect(job.primaryFailureCount).toBe(5);
+    expect(job.modelUsed).toEqual({ provider: "openai", model: "gpt-5.4" });
+    expect(job.summary).toContain("降级备用模型 openai/gpt-5.4");
+    const calls = readPiCalls(argsLog);
+    expect(calls.map(modelOf)).toEqual([
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "gpt-5.4",
+    ]);
+  });
+
+  it("honours a configured fallback threshold of two", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-threshold2.log");
+    const failFile = path.join(root, "primary-fail-count.txt");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_MODEL_FILE = failFile;
+    env.MOCK_PI_FAIL_MODEL_LIMIT = "99";
+    env.MOCK_PI_FALLBACK_MODEL = "gpt-5.4";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+      fallbackAfterConsecutiveFailures: 2,
+    });
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_MODEL threshold-two"],
+      env,
+    );
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("done");
+    const calls = readPiCalls(argsLog);
+    expect(calls.map(modelOf)).toEqual([
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "gpt-5.4",
+    ]);
+  });
+
+  it("fails clearly when both primary and fallback models keep failing", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "fallback-both-fail.log");
+    const failFile = path.join(root, "primary-fail-count.txt");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_MODEL_FILE = failFile;
+    env.MOCK_PI_FAIL_MODEL_LIMIT = "99";
+    env.MOCK_PI_FALLBACK_MODEL = "gpt-5.4";
+    env.MOCK_PI_FAIL_FALLBACK = "1";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root, {
+      fallbackProvider: "openai",
+      fallbackModel: "gpt-5.4",
+      fallbackAfterConsecutiveFailures: 2,
+    });
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL_MODEL both-down"],
+      env,
+    );
+    const { job } = await waitForTerminal(
+      root,
+      project,
+      sent.json.jobId,
+      20000,
+    );
+    expect(job.status).toBe("failed");
+    expect(job.fallbackUsed).toBe(true);
+    expect(job.primaryFailureCount).toBe(2);
+    expect(job.error).toContain("429");
+    const calls = readPiCalls(argsLog);
+    expect(calls.map(modelOf)).toEqual([
+      "deepseek/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "gpt-5.4",
+      "gpt-5.4",
+    ]);
+  });
+
+  it("keeps original single-attempt behavior when no fallback is configured", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "no-fallback-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    writeBridgeConfig(root);
+    const sent = send(
+      root,
+      project,
+      ["--prompt", "TASK_FAIL no-fallback-configured"],
+      env,
+    );
+    const { job } = await waitForTerminal(root, project, sent.json.jobId);
+    expect(job.status).toBe("failed");
+    const calls = readPiCalls(argsLog);
+    expect(calls).toHaveLength(1);
   });
 
   it("cleans up an obviously stale pid lock before dispatching", async () => {

@@ -41,8 +41,8 @@ const toggleFixedProject = async (name: RegExp) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.10.0",
-  installedBridgeVersion: "1.10.0",
+  bridgeVersion: "1.11.0",
+  installedBridgeVersion: "1.11.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -51,6 +51,9 @@ const baseStatus = {
   provider: "com",
   model: "deepseek/deepseek-v4.1-flash",
   thinking: "high",
+  fallbackProvider: "",
+  fallbackModel: "",
+  fallbackAfterConsecutiveFailures: 5,
   workerCount: 1,
   workers: [
     {
@@ -94,8 +97,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.10.0",
-      installedSkillVersion: "1.10.0",
+      skillVersion: "1.11.0",
+      installedSkillVersion: "1.11.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -103,8 +106,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.10.0",
-      installedSkillVersion: "1.10.0",
+      skillVersion: "1.11.0",
+      installedSkillVersion: "1.11.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -112,8 +115,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.10.0",
-      installedSkillVersion: "1.10.0",
+      skillVersion: "1.11.0",
+      installedSkillVersion: "1.11.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -397,8 +400,8 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.10.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.10.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.11.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.11.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -604,10 +607,10 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText("桥接器版本 unknown -> 1.10.0"),
+      screen.getByText("桥接器版本 unknown -> 1.11.0"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Skill 版本 unknown -> 1.10.0"),
+      screen.getByText("Skill 版本 unknown -> 1.11.0"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
@@ -625,6 +628,80 @@ describe("CollabAgentPage", () => {
     expect(
       await screen.findByRole("button", { name: "已是最新" }),
     ).toBeDisabled();
+  });
+
+  it("treats a newer locally installed bridge and skills as ready instead of downgrading", async () => {
+    mockApi({
+      bridgeVersion: "1.10.0",
+      installedBridgeVersion: "1.11.0",
+      bridgeOutdated: false,
+      apps: baseStatus.apps.map((app) => ({
+        ...app,
+        skillVersion: "1.10.0",
+        installedSkillVersion: "1.11.0",
+        outdated: false,
+      })),
+    });
+    renderPage();
+    expect(await screen.findAllByText("本地较新")).toHaveLength(4);
+    expect(screen.queryByText("需更新")).not.toBeInTheDocument();
+    expect(screen.queryByText(/1\.11\.0 -> 1\.10\.0/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/桥接器版本 1\.11\.0（本地较新，高于内置 1\.10\.0）/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/Skill 版本 1\.11\.0（本地较新，高于内置 1\.10\.0）/),
+    ).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "已是最新" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "安装 / 更新桥接器" }),
+    ).toBeDisabled();
+    for (const button of screen.getAllByRole("button", {
+      name: "重新安装",
+    })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it("shows an older locally installed bridge and skills as needing update toward the embedded version", async () => {
+    mockApi({
+      installedBridgeVersion: "1.10.0",
+      bridgeOutdated: true,
+      apps: baseStatus.apps.map((app) => ({
+        ...app,
+        installedSkillVersion: "1.10.0",
+        outdated: true,
+      })),
+    });
+    renderPage();
+    expect(
+      (await screen.findAllByText("需更新")).length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText("桥接器版本 1.10.0 -> 1.11.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.10.0 -> 1.11.0")).toHaveLength(3);
+    expect(
+      screen.getByRole("button", { name: "更新全部" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "安装 / 更新桥接器" }),
+    ).toBeEnabled();
+    for (const button of screen.getAllByRole("button", {
+      name: "更新 Skill",
+    })) {
+      expect(button).toBeEnabled();
+    }
+  });
+
+  it("falls back to the outdated flag for an unparseable installed version", async () => {
+    mockApi({
+      installedBridgeVersion: "abc",
+      bridgeOutdated: true,
+    });
+    renderPage();
+    expect(
+      await screen.findByText("桥接器版本 abc -> 1.11.0"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(1);
   });
 
   it("uninstalls a single agent skill and refreshes its installed state", async () => {
@@ -1071,6 +1148,9 @@ describe("CollabAgentPage", () => {
         provider: "openai",
         model: "gpt-5.4",
         thinking: "max",
+        fallbackProvider: "",
+        fallbackModel: "",
+        fallbackAfterConsecutiveFailures: 5,
       }),
     );
   });
@@ -1093,8 +1173,55 @@ describe("CollabAgentPage", () => {
         provider: "com",
         model: "deepseek/deepseek-v4.1-flash",
         thinking: "high",
+        fallbackProvider: "",
+        fallbackModel: "",
+        fallbackAfterConsecutiveFailures: 5,
       }),
     );
+  });
+
+  it("lets the user choose a fallback model and threshold and saves them with the config", async () => {
+    renderPage();
+    const fallbackSelect = await screen.findByRole("combobox", {
+      name: "备用模型",
+    });
+    expect(fallbackSelect).toHaveTextContent("不使用备用模型");
+    fireEvent.click(fallbackSelect);
+    fireEvent.click(
+      await screen.findByRole("option", { name: "anthropic / claude-sonnet" }),
+    );
+    const threshold = screen.getByRole("spinbutton", {
+      name: "连续失败切换阈值",
+    });
+    expect(threshold).toHaveValue(5);
+    fireEvent.change(threshold, { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        fallbackProvider: "anthropic",
+        fallbackModel: "claude-sonnet",
+        fallbackAfterConsecutiveFailures: 3,
+      }),
+    );
+  });
+
+  it("warns and ignores a fallback model identical to the primary model", async () => {
+    renderPage();
+    const fallbackSelect = await screen.findByRole("combobox", {
+      name: "备用模型",
+    });
+    fireEvent.click(fallbackSelect);
+    fireEvent.click(
+      await screen.findByRole("option", {
+        name: "com / deepseek/deepseek-v4.1-flash",
+      }),
+    );
+    expect(
+      await screen.findByText("备用模型与主模型相同，将忽略备用模型"),
+    ).toBeInTheDocument();
   });
 
   it("groups active queue tasks by project without mode controls or failed counts", async () => {

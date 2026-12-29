@@ -114,6 +114,9 @@ type CollabStatus = {
   provider: string;
   model: string;
   thinking: string;
+  fallbackProvider?: string;
+  fallbackModel?: string;
+  fallbackAfterConsecutiveFailures?: number;
   workerCount: number;
   workers: CollabWorkerSummary[];
   apps: CollabSkillStatus[];
@@ -247,6 +250,9 @@ export function CollabAgentPage({
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("high");
+  const [selectedFallbackProvider, setSelectedFallbackProvider] = useState("");
+  const [selectedFallbackModel, setSelectedFallbackModel] = useState("");
+  const [fallbackThreshold, setFallbackThreshold] = useState("5");
   const [roleDraft, setRoleDraft] = useState<CollabRoleDraft | null>(null);
   const [category, setCategoryState] = useState<CollabCategory>(
     initialCategory ?? "overview",
@@ -261,7 +267,17 @@ export function CollabAgentPage({
     setSelectedProvider(data.provider);
     setSelectedModel(data.model);
     setSelectedThinking(data.thinking || "high");
-  }, [data?.provider, data?.model, data?.thinking]);
+    setSelectedFallbackProvider(data.fallbackProvider || "");
+    setSelectedFallbackModel(data.fallbackModel || "");
+    setFallbackThreshold(String(data.fallbackAfterConsecutiveFailures ?? 5));
+  }, [
+    data?.provider,
+    data?.model,
+    data?.thinking,
+    data?.fallbackProvider,
+    data?.fallbackModel,
+    data?.fallbackAfterConsecutiveFailures,
+  ]);
   const bridge = useMutation({
     mutationFn: () => invoke<CollabStatus>("install_collab_bridge"),
     onSuccess: (next) => {
@@ -322,12 +338,27 @@ export function CollabAgentPage({
     onError: (error) => toast.error(String(error)),
   });
   const saveConfig = useMutation({
-    mutationFn: () =>
-      invoke<CollabStatus>("save_collab_config", {
+    mutationFn: () => {
+      const threshold = Number(fallbackThreshold);
+      if (!Number.isInteger(threshold) || threshold < 1 || threshold > 20) {
+        throw new Error(
+          t("collab.fallbackThresholdInvalid", {
+            defaultValue: "连续失败切换阈值必须是 1 到 20 之间的整数",
+          }),
+        );
+      }
+      const sameAsPrimary =
+        selectedFallbackProvider === selectedProvider &&
+        selectedFallbackModel === selectedModel;
+      return invoke<CollabStatus>("save_collab_config", {
         provider: selectedProvider,
         model: selectedModel,
         thinking: selectedThinking,
-      }),
+        fallbackProvider: sameAsPrimary ? "" : selectedFallbackProvider,
+        fallbackModel: sameAsPrimary ? "" : selectedFallbackModel,
+        fallbackAfterConsecutiveFailures: threshold,
+      });
+    },
     onSuccess: (next) => {
       setStatus(next);
       toast.success(
@@ -496,6 +527,31 @@ export function CollabAgentPage({
       access: role.access,
     });
   };
+  const parseSemverTriple = (value?: string | null) => {
+    if (!value) return null;
+    const core = value.trim().replace(/^v/i, "").split("-")[0];
+    const parts = core.split(".");
+    if (parts.length !== 3 || parts.some((part) => !/^\d+$/.test(part))) {
+      return null;
+    }
+    return parts.map((part) => Number(part)) as [number, number, number];
+  };
+  const compareSemver = (
+    left: string | null | undefined,
+    right: string | null | undefined,
+  ) => {
+    const a = parseSemverTriple(left);
+    const b = parseSemverTriple(right);
+    if (!a || !b) return null;
+    for (let i = 0; i < 3; i += 1) {
+      if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+    }
+    return 0;
+  };
+  const isLocalVersionNewer = (
+    installedVersion: string | null | undefined,
+    embeddedVersion: string | undefined,
+  ) => compareSemver(installedVersion, embeddedVersion) === 1;
   const formatVersionLabel = (
     installedVersion: string | null | undefined,
     embeddedVersion: string | undefined,
@@ -505,6 +561,12 @@ export function CollabAgentPage({
     const embedded = embeddedVersion ?? "unknown";
     const installedLabel = installedVersion ?? "unknown";
     if (!installed) return embedded;
+    if (isLocalVersionNewer(installedVersion, embeddedVersion)) {
+      return `${installedLabel}（${t("collab.localVersionNewerThanEmbedded", {
+        defaultValue: "本地较新，高于内置 {{embedded}}",
+        embedded,
+      })}）`;
+    }
     return outdated ? `${installedLabel} -> ${embedded}` : installedLabel;
   };
   const hasOutdated = Boolean(
@@ -524,24 +586,25 @@ export function CollabAgentPage({
       : t("collab.installAll", { defaultValue: "安装到全部主代理" });
   const modelOptions = (() => {
     const loaded = modelsQuery.data ?? [];
-    if (
-      !data?.provider ||
-      !data?.model ||
-      loaded.some(
-        (option) =>
-          option.provider === data.provider && option.model === data.model,
-      )
-    ) {
-      return loaded;
-    }
-    return [
-      {
-        provider: data.provider,
-        model: data.model,
-        thinkingSupported: true,
-      },
-      ...loaded,
-    ];
+    const extras: typeof loaded = [];
+    const pushIfMissing = (provider?: string, model?: string) => {
+      if (
+        provider &&
+        model &&
+        !loaded.some(
+          (option) => option.provider === provider && option.model === model,
+        ) &&
+        !extras.some(
+          (option) => option.provider === provider && option.model === model,
+        )
+      ) {
+        extras.push({ provider, model, thinkingSupported: true });
+      }
+    };
+    pushIfMissing(data?.provider, data?.model);
+    pushIfMissing(data?.fallbackProvider, data?.fallbackModel);
+    if (extras.length === 0) return loaded;
+    return [...extras, ...loaded.filter((option) => !extras.includes(option))];
   })();
   const selectedModelValue =
     selectedProvider && selectedModel
@@ -554,6 +617,28 @@ export function CollabAgentPage({
     if (!match) return;
     setSelectedProvider(match.provider);
     setSelectedModel(match.model);
+  };
+  const NO_FALLBACK_VALUE = "__ai_switch_no_fallback__";
+  const selectedFallbackValue =
+    selectedFallbackProvider && selectedFallbackModel
+      ? modelOptionValue(selectedFallbackProvider, selectedFallbackModel)
+      : NO_FALLBACK_VALUE;
+  const fallbackSameAsPrimary =
+    Boolean(selectedFallbackProvider && selectedFallbackModel) &&
+    selectedFallbackProvider === selectedProvider &&
+    selectedFallbackModel === selectedModel;
+  const handleFallbackChange = (value: string) => {
+    if (value === NO_FALLBACK_VALUE) {
+      setSelectedFallbackProvider("");
+      setSelectedFallbackModel("");
+      return;
+    }
+    const match = modelOptions.find(
+      (option) => modelOptionValue(option.provider, option.model) === value,
+    );
+    if (!match) return;
+    setSelectedFallbackProvider(match.provider);
+    setSelectedFallbackModel(match.model);
   };
   const workerStatusLabel = (status?: string) => {
     switch (status) {
@@ -917,7 +1002,14 @@ export function CollabAgentPage({
                     ? t("collab.notInstalled", { defaultValue: "未安装" })
                     : data.bridgeOutdated
                       ? t("collab.outdated", { defaultValue: "需更新" })
-                      : t("collab.ready", { defaultValue: "已安装" })
+                      : isLocalVersionNewer(
+                            data.installedBridgeVersion,
+                            data.bridgeVersion,
+                          )
+                        ? t("collab.localNewer", {
+                            defaultValue: "本地较新",
+                          })
+                        : t("collab.ready", { defaultValue: "已安装" })
                 }
               />
               <Metric
@@ -1060,6 +1152,85 @@ export function CollabAgentPage({
                   </div>
                   <div className="min-w-0 space-y-1.5">
                     <div className="text-xs text-fg-3">
+                      {t("collab.fallbackModel", {
+                        defaultValue: "备用模型",
+                      })}
+                    </div>
+                    <Select
+                      value={selectedFallbackValue}
+                      onValueChange={handleFallbackChange}
+                    >
+                      <SelectTrigger
+                        aria-label={t("collab.fallbackModel", {
+                          defaultValue: "备用模型",
+                        })}
+                        className="w-full"
+                      >
+                        <SelectValue
+                          placeholder={t("collab.fallbackNone", {
+                            defaultValue: "不使用备用模型",
+                          })}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NO_FALLBACK_VALUE}>
+                          {t("collab.fallbackNone", {
+                            defaultValue: "不使用备用模型",
+                          })}
+                        </SelectItem>
+                        {modelOptions.map((option) => (
+                          <SelectItem
+                            key={`fallback-${modelOptionValue(
+                              option.provider,
+                              option.model,
+                            )}`}
+                            value={modelOptionValue(
+                              option.provider,
+                              option.model,
+                            )}
+                          >
+                            {option.provider} / {option.model}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {fallbackSameAsPrimary && (
+                      <div className="text-xs text-warning-text">
+                        {t("collab.fallbackSameAsPrimary", {
+                          defaultValue: "备用模型与主模型相同，将忽略备用模型",
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="text-xs text-fg-3">
+                      {t("collab.fallbackThreshold", {
+                        defaultValue: "连续失败切换阈值",
+                      })}
+                    </div>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={20}
+                      step={1}
+                      aria-label={t("collab.fallbackThreshold", {
+                        defaultValue: "连续失败切换阈值",
+                      })}
+                      value={fallbackThreshold}
+                      onChange={(event) =>
+                        setFallbackThreshold(event.target.value)
+                      }
+                      className="w-full"
+                    />
+                    <div className="text-caption text-fg-3">
+                      {t("collab.fallbackThresholdHint", {
+                        defaultValue:
+                          "主模型连续失败达到阈值后才切换备用模型，成功一次即清零计数",
+                      })}
+                    </div>
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="text-xs text-fg-3">
                       {t("collab.thinking", { defaultValue: "思考档位" })}
                     </div>
                     <Select
@@ -1119,7 +1290,23 @@ export function CollabAgentPage({
                     variant="outline"
                     size="compact"
                     onClick={() => bridge.mutate()}
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      isLocalVersionNewer(
+                        data?.installedBridgeVersion,
+                        data?.bridgeVersion,
+                      )
+                    }
+                    title={
+                      isLocalVersionNewer(
+                        data?.installedBridgeVersion,
+                        data?.bridgeVersion,
+                      )
+                        ? t("collab.localNewerNoDowngrade", {
+                            defaultValue: "本地版本较新，无需更新",
+                          })
+                        : undefined
+                    }
                   >
                     <Terminal className="size-4" />
                     {t("collab.installBridge", {
@@ -1180,9 +1367,16 @@ export function CollabAgentPage({
                                   ? t("collab.outdated", {
                                       defaultValue: "需更新",
                                     })
-                                  : t("collab.ready", {
-                                      defaultValue: "已接入",
-                                    })}
+                                  : isLocalVersionNewer(
+                                        app.installedSkillVersion,
+                                        app.skillVersion,
+                                      )
+                                    ? t("collab.localNewer", {
+                                        defaultValue: "本地较新",
+                                      })
+                                    : t("collab.ready", {
+                                        defaultValue: "已接入",
+                                      })}
                             </StatusPill>
                             <span className="font-mono text-xs tabular-nums text-fg-3">
                               {t("collab.skillVersionLabel", {
@@ -1208,7 +1402,23 @@ export function CollabAgentPage({
                             variant="outline"
                             size="compact"
                             onClick={() => skill.mutate(app.app)}
-                            disabled={busy}
+                            disabled={
+                              busy ||
+                              isLocalVersionNewer(
+                                app.installedSkillVersion,
+                                app.skillVersion,
+                              )
+                            }
+                            title={
+                              isLocalVersionNewer(
+                                app.installedSkillVersion,
+                                app.skillVersion,
+                              )
+                                ? t("collab.localNewerNoDowngrade", {
+                                    defaultValue: "本地版本较新，无需更新",
+                                  })
+                                : undefined
+                            }
                           >
                             {!app.installed
                               ? t("collab.installSkill", {

@@ -31,7 +31,7 @@ const READ_ONLY_TOOLS = "read,grep,find,ls";
 const READ_ONLY_SHELL_TOOLS = "read,grep,find,ls,bash,powershell";
 const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
 const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.10.0";
+const BRIDGE_VERSION = "1.11.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -88,6 +88,9 @@ const defaultConfig = {
   queueMaxReadOnlyParallel: 3,
   queueRunningTimeoutMs: 0,
   queueAutoRetry: false,
+  fallbackProvider: "",
+  fallbackModel: "",
+  fallbackAfterConsecutiveFailures: 5,
 };
 
 function ensureDirs() {
@@ -1067,6 +1070,56 @@ function queueSettings(config = loadConfig()) {
     runningTimeoutMs: 0,
     autoRetry: false,
   };
+}
+
+const DEFAULT_FALLBACK_AFTER_CONSECUTIVE_FAILURES = 5;
+
+function fallbackSettings(config = loadConfig()) {
+  const provider =
+    typeof config?.fallbackProvider === "string"
+      ? config.fallbackProvider.trim()
+      : "";
+  const model =
+    typeof config?.fallbackModel === "string"
+      ? config.fallbackModel.trim()
+      : "";
+  const rawThreshold = config?.fallbackAfterConsecutiveFailures;
+  const threshold =
+    Number.isInteger(rawThreshold) && rawThreshold >= 1 && rawThreshold <= 20
+      ? rawThreshold
+      : DEFAULT_FALLBACK_AFTER_CONSECUTIVE_FAILURES;
+  const primaryProvider =
+    typeof config?.provider === "string" ? config.provider.trim() : "";
+  const primaryModel =
+    typeof config?.model === "string" ? config.model.trim() : "";
+  const configured = Boolean(provider && model);
+  const sameAsPrimary =
+    configured && provider === primaryProvider && model === primaryModel;
+  return {
+    provider: configured && !sameAsPrimary ? provider : "",
+    model: configured && !sameAsPrimary ? model : "",
+    threshold,
+    configured: configured && !sameAsPrimary,
+    sameAsPrimary,
+  };
+}
+
+function fallbackRetryDelayMs(attempt) {
+  const override = Number(process.env.AISWITCH_COLLAB_FALLBACK_DELAY_MS);
+  const base = Number.isFinite(override) && override >= 0 ? override : 250;
+  return Math.min(base * Math.max(1, attempt), 2000);
+}
+
+function isSpawnFailure(result) {
+  return Boolean(result?.error);
+}
+
+function isModelFailure(result) {
+  if (!result) return false;
+  if (result.error) return true;
+  if (result.signal) return true;
+  if (result.code === 0) return false;
+  return true;
 }
 
 function queueDependencyState(entry, entries) {
@@ -2338,7 +2391,7 @@ function runWake(job, summary, logPath, env) {
   );
 }
 
-async function executePiJob(job, logStream) {
+async function executePiJobOnce(job, logStream) {
   return await new Promise((resolve) => {
     let settled = false;
     let stdout = "";
@@ -2379,6 +2432,90 @@ async function executePiJob(job, logStream) {
   });
 }
 
+async function executePiJob(job, logStream) {
+  const fallback = fallbackSettings();
+  const hasFallback = fallback.configured;
+  const threshold = fallback.threshold;
+  let provider = job.provider;
+  let model = job.model;
+  let primaryFailures = 0;
+  let fallbackFailures = 0;
+  let usingFallback = false;
+  let lastResult = null;
+  const maxAttempts = hasFallback ? threshold * 2 : 1;
+  const limit = hasFallback ? maxAttempts : 1;
+  for (let attempt = 1; attempt <= limit; attempt += 1) {
+    const attemptJob = { ...job, provider, model };
+    lastResult = await executePiJobOnce(attemptJob, logStream);
+    if (!lastResult.error && lastResult.code === 0) {
+      return {
+        ...lastResult,
+        modelUsed: { provider, model },
+        fallbackUsed: usingFallback,
+        primaryFailureCount: primaryFailures,
+      };
+    }
+    if (isSpawnFailure(lastResult)) {
+      // 启动本身失败（例如找不到可执行文件）重试没有意义。
+      return {
+        ...lastResult,
+        modelUsed: { provider, model },
+        fallbackUsed: usingFallback,
+        primaryFailureCount: primaryFailures,
+      };
+    }
+    if (!hasFallback) {
+      return {
+        ...lastResult,
+        modelUsed: { provider, model },
+        fallbackUsed: false,
+        primaryFailureCount: primaryFailures + 1,
+      };
+    }
+    if (!usingFallback) {
+      primaryFailures += 1;
+      if (primaryFailures >= threshold) {
+        usingFallback = true;
+        provider = fallback.provider;
+        model = fallback.model;
+        writeLog(
+          logStream,
+          `\n[model-fallback] primary ${job.provider}/${job.model} failed ${primaryFailures} consecutive time(s); switching to fallback ${provider}/${model}\n`,
+        );
+        continue;
+      }
+      writeLog(
+        logStream,
+        `\n[model-fallback] primary ${provider}/${model} failure ${primaryFailures}/${threshold}; retrying primary\n`,
+      );
+      const delay = fallbackRetryDelayMs(primaryFailures);
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      continue;
+    }
+    fallbackFailures += 1;
+    writeLog(
+      logStream,
+      `\n[model-fallback] fallback ${provider}/${model} failure ${fallbackFailures}/${threshold}\n`,
+    );
+    if (fallbackFailures >= threshold) break;
+    const delay = fallbackRetryDelayMs(fallbackFailures);
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return {
+    ...(lastResult || {
+      code: null,
+      signal: null,
+      error: null,
+      stdout: "",
+      stderr: "",
+    }),
+    modelUsed: { provider, model },
+    fallbackUsed: usingFallback,
+    primaryFailureCount: primaryFailures,
+    fallbackFailureCount: fallbackFailures,
+  };
+}
+
 async function finalizeJob(job, result, logStream) {
   const success = !result.error && result.code === 0;
   const status = success ? "done" : "failed";
@@ -2386,13 +2523,13 @@ async function finalizeJob(job, result, logStream) {
   const deliveredAppends = Number.isInteger(job.appendsDelivered)
     ? job.appendsDelivered
     : 0;
-  const summary =
-    deliveredAppends > 0
-      ? truncateText(
-          `${baseSummary}（含 ${deliveredAppends} 条运行中追加指令）`,
-          MAX_SUMMARY_CHARS,
-        )
-      : baseSummary;
+  const fallbackNote = result.fallbackUsed
+    ? `（主模型连续失败 ${Number(result.primaryFailureCount) || 0} 次后已降级备用模型 ${result.modelUsed?.provider || ""}/${result.modelUsed?.model || ""}）`
+    : "";
+  const summary = truncateText(
+    `${baseSummary}${deliveredAppends > 0 ? `（含 ${deliveredAppends} 条运行中追加指令）` : ""}${fallbackNote}`,
+    MAX_SUMMARY_CHARS,
+  );
   const errorText = buildJobError({ ...result, success });
   const finishedAt = new Date().toISOString();
   const wakeAgent = job.mainAgent || "";
@@ -2430,6 +2567,11 @@ async function finalizeJob(job, result, logStream) {
     summary,
     logPath: job.logPath,
     reportPath,
+    modelUsed: result.modelUsed || null,
+    fallbackUsed: Boolean(result.fallbackUsed),
+    primaryFailureCount: Number.isInteger(result.primaryFailureCount)
+      ? result.primaryFailureCount
+      : 0,
     finishedAt,
     updatedAt: finishedAt,
     wakeStatus,
@@ -2956,6 +3098,9 @@ async function launchDispatchedJob(project, params) {
       provider,
       model,
       thinking,
+      capabilities: capabilitiesForRole(role, accessMode, roleSource),
+      fallbackProvider: fallbackSettings(config).provider,
+      fallbackModel: fallbackSettings(config).model,
       capabilities: capabilitiesForRole(role, accessMode, roleSource),
       tools: toolsForJob(role, accessMode, config.tools, roleSource),
       piCli,
@@ -3691,6 +3836,10 @@ async function queueCommand(project, action, options = {}) {
       queueMaxReadOnlyParallel: settings.maxReadOnlyParallel,
       queueRunningTimeoutMs: settings.runningTimeoutMs,
       queueAutoRetry: settings.autoRetry,
+      fallbackModel: fallbackSettings().configured
+        ? `${fallbackSettings().provider}/${fallbackSettings().model}`
+        : "",
+      fallbackAfterConsecutiveFailures: fallbackSettings().threshold,
       entries,
       queue: entries,
       counts,
@@ -3739,6 +3888,10 @@ async function status(project, role = DEFAULT_ROLE) {
       queueMaxReadOnlyParallel: queueSettings().maxReadOnlyParallel,
       queueRunningTimeoutMs: queueSettings().runningTimeoutMs,
       queueAutoRetry: queueSettings().autoRetry,
+      fallbackModel: fallbackSettings().configured
+        ? `${fallbackSettings().provider}/${fallbackSettings().model}`
+        : "",
+      fallbackAfterConsecutiveFailures: fallbackSettings().threshold,
       projectActivated: projectState.activated,
       projectActivatedAt: projectState.activatedAt,
       message: "No fixed Pi worker has been created for this project yet.",
@@ -3978,6 +4131,38 @@ async function main() {
         return 2;
       }
       config.queueAutoRetry = normalized === "true";
+    }
+    const fallbackModelArg = pickArg(argv, "--fallback-model");
+    if (fallbackModelArg) {
+      const slash = String(fallbackModelArg).indexOf("/");
+      if (slash <= 0 || slash === String(fallbackModelArg).length - 1) {
+        printJson({
+          ok: false,
+          code: "INVALID_QUEUE_CONFIG",
+          error: "fallback model must be <provider>/<model>.",
+        });
+        return 2;
+      }
+      config.fallbackProvider = String(fallbackModelArg).slice(0, slash);
+      config.fallbackModel = String(fallbackModelArg).slice(slash + 1);
+    }
+    const thresholdArg = pickArg(argv, "--fallback-after-failures");
+    if (thresholdArg !== "") {
+      const parsedThreshold = Number(thresholdArg);
+      if (
+        !Number.isInteger(parsedThreshold) ||
+        parsedThreshold < 1 ||
+        parsedThreshold > 20
+      ) {
+        printJson({
+          ok: false,
+          code: "INVALID_QUEUE_CONFIG",
+          error:
+            "fallbackAfterConsecutiveFailures must be an integer between 1 and 20.",
+        });
+        return 2;
+      }
+      config.fallbackAfterConsecutiveFailures = parsedThreshold;
     }
     saveConfig(config);
     printJson(config);
