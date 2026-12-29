@@ -70,6 +70,20 @@
       "zh-TW": "已合併上游 4.0.65：Grok Build Desktop 與用量匯出",
       "en": "Merged upstream 4.0.65: Grok Build Desktop, usage export, and more",
       "ja": "上流 4.0.65 を統合、Grok Build Desktop と使用量エクスポートなど"
+    },
+    {
+      "type": "new",
+      "zh": "OpenDesign 预设拆分国内/国际站并补全模型",
+      "zh-TW": "OpenDesign 預設拆分國內/國際站並補全模型",
+      "en": "OpenDesign presets split into global and China sites with more models",
+      "ja": "OpenDesign プリセットを国内・国際站に分割しモデルを補完"
+    },
+    {
+      "type": "fix",
+      "zh": "模型搜索忽略大小写和符号，Kimi K3.2 更好搜",
+      "zh-TW": "模型搜尋忽略大小寫和符號，Kimi K3.2 更好搜",
+      "en": "Model search ignores case and separators, so Kimi K3.2 is easier to find",
+      "ja": "モデル検索で大文字小文字と記号を無視し Kimi を検索しやすく"
     }
   ]
 }
