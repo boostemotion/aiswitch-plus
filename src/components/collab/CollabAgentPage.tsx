@@ -15,7 +15,6 @@ import {
   Play,
   ChevronDown,
   FolderOpen,
-  History,
   Pencil,
   Plus,
   RefreshCw,
@@ -151,7 +150,7 @@ type CollabQueueStatus = {
   counts: CollabQueueCounts;
 };
 
-type CollabCategory = "overview" | "queue" | "workers" | "roles";
+export type CollabCategory = "overview" | "queue" | "workers" | "roles";
 
 const QUEUE_POLL_INTERVAL_MS = 3000;
 const UNKNOWN_AGENT_KEY = "__unknown__";
@@ -194,8 +193,20 @@ function StatusPill({
 
 export function CollabAgentPage({
   onOpenSession,
+  initialCategory,
+  onCategoryChange,
+  initialExpandedProjects,
+  onExpandedProjectsChange,
+  initialExpandedQueueProjects,
+  onExpandedQueueProjectsChange,
 }: {
   onOpenSession?: (target: { project: string; sessionId: string }) => void;
+  initialCategory?: CollabCategory;
+  onCategoryChange?: (category: CollabCategory) => void;
+  initialExpandedProjects?: string[] | null;
+  onExpandedProjectsChange?: (projects: string[]) => void;
+  initialExpandedQueueProjects?: string[] | null;
+  onExpandedQueueProjectsChange?: (projects: string[]) => void;
 } = {}) {
   const { t } = useTranslation();
   const { data: settings } = useSettingsQuery();
@@ -237,7 +248,13 @@ export function CollabAgentPage({
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("high");
   const [roleDraft, setRoleDraft] = useState<CollabRoleDraft | null>(null);
-  const [category, setCategory] = useState<CollabCategory>("overview");
+  const [category, setCategoryState] = useState<CollabCategory>(
+    initialCategory ?? "overview",
+  );
+  const setCategory = (next: CollabCategory) => {
+    setCategoryState(next);
+    onCategoryChange?.(next);
+  };
   const data = status.data;
   useEffect(() => {
     if (!data) return;
@@ -403,7 +420,11 @@ export function CollabAgentPage({
         left.project.localeCompare(right.project),
     );
   const [expandedQueueProjects, setExpandedQueueProjects] =
-    useState<Set<string> | null>(null);
+    useState<Set<string> | null>(() =>
+      initialExpandedQueueProjects
+        ? new Set(initialExpandedQueueProjects)
+        : null,
+    );
   // 默认展开规则：有运行中队列任务的项目组全部展开（可多个），无运行任务时全部收起；
   // 仅 pending 的项目组不自动展开；手动展开/收起优先。
   const defaultExpandedQueueProjects = new Set(
@@ -419,16 +440,16 @@ export function CollabAgentPage({
     expandedQueueProjects
       ? expandedQueueProjects.has(project)
       : defaultExpandedQueueProjects.has(project);
-  const toggleQueueProject = (project: string) =>
-    setExpandedQueueProjects((current) => {
-      const next = new Set(current ?? defaultExpandedQueueProjects);
-      if (next.has(project)) {
-        next.delete(project);
-      } else {
-        next.add(project);
-      }
-      return next;
-    });
+  const toggleQueueProject = (project: string) => {
+    const next = new Set(expandedQueueProjects ?? defaultExpandedQueueProjects);
+    if (next.has(project)) {
+      next.delete(project);
+    } else {
+      next.add(project);
+    }
+    setExpandedQueueProjects(next);
+    onExpandedQueueProjectsChange?.([...next]);
+  };
   const queueAnyLoading = queueQueries.some((query) => query?.isLoading);
   const queueAnyFetching = queueQueries.some((query) => query?.isFetching);
   const queueFirstError = queueQueries.find((query) => query?.isError)?.error;
@@ -641,7 +662,7 @@ export function CollabAgentPage({
   const [workerQuery, setWorkerQuery] = useState("");
   const [agentFilter, setAgentFilter] = useState("all");
   const [expandedProjects, setExpandedProjects] = useState<Set<string> | null>(
-    null,
+    () => (initialExpandedProjects ? new Set(initialExpandedProjects) : null),
   );
   const isFilteringWorkers = workerQuery.trim() !== "" || agentFilter !== "all";
   const visibleWorkers = (data?.workers ?? []).filter((worker) => {
@@ -662,16 +683,16 @@ export function CollabAgentPage({
     (expandedProjects
       ? expandedProjects.has(key)
       : defaultExpandedProjects.has(key));
-  const toggleProjectGroup = (key: string) =>
-    setExpandedProjects((current) => {
-      const next = new Set(current ?? defaultExpandedProjects);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
+  const toggleProjectGroup = (key: string) => {
+    const next = new Set(expandedProjects ?? defaultExpandedProjects);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
+    setExpandedProjects(next);
+    onExpandedProjectsChange?.([...next]);
+  };
   const queueEntrySummary = (entry: CollabQueueEntry) => {
     const text = (entry.brief || "")
       .split("\n")
@@ -1692,6 +1713,13 @@ export function CollabAgentPage({
                                           defaultValue:
                                             "缺少主代理会话 ID，无法恢复主代理会话",
                                         });
+                                  const openWorkerSession = onOpenSession
+                                    ? () =>
+                                        onOpenSession({
+                                          project: worker.project,
+                                          sessionId: worker.sessionId,
+                                        })
+                                    : undefined;
                                   return (
                                     <div
                                       key={
@@ -1701,7 +1729,42 @@ export function CollabAgentPage({
                                         ":" +
                                         worker.sessionId
                                       }
-                                      className="group flex flex-wrap items-center gap-2.5 bg-surface pe-3 ps-4 py-2.5 transition-colors hover:bg-subtle focus-within:bg-subtle"
+                                      role={
+                                        openWorkerSession ? "link" : undefined
+                                      }
+                                      tabIndex={
+                                        openWorkerSession ? 0 : undefined
+                                      }
+                                      aria-label={
+                                        openWorkerSession
+                                          ? t("collab.openSessionRowLabel", {
+                                              defaultValue:
+                                                "查看 {{role}} 的会话历史",
+                                              role: worker.role || "coder",
+                                            })
+                                          : undefined
+                                      }
+                                      onClick={openWorkerSession}
+                                      onKeyDown={(event) => {
+                                        if (
+                                          !openWorkerSession ||
+                                          event.target !== event.currentTarget
+                                        ) {
+                                          return;
+                                        }
+                                        if (
+                                          event.key === "Enter" ||
+                                          event.key === " "
+                                        ) {
+                                          event.preventDefault();
+                                          openWorkerSession();
+                                        }
+                                      }}
+                                      className={cn(
+                                        "group flex flex-wrap items-center gap-2.5 bg-surface pe-3 ps-4 py-2.5 transition-colors hover:bg-subtle focus-within:bg-subtle",
+                                        openWorkerSession &&
+                                          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                      )}
                                     >
                                       <div className="min-w-0 flex-1">
                                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -1855,9 +1918,10 @@ export function CollabAgentPage({
                                             : mainSessionMissingReason
                                         }
                                         disabled={!mainSessionCommand}
-                                        onClick={() =>
-                                          void launchMainSession(worker)
-                                        }
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void launchMainSession(worker);
+                                        }}
                                       >
                                         <Play className="size-4" />
                                       </Button>
@@ -1879,29 +1943,13 @@ export function CollabAgentPage({
                                             : mainSessionMissingReason
                                         }
                                         disabled={!mainSessionCommand}
-                                        onClick={() =>
-                                          void copyMainSessionCommand(worker)
-                                        }
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void copyMainSessionCommand(worker);
+                                        }}
                                       >
                                         <Copy className="size-4" />
                                       </Button>
-                                      {onOpenSession && (
-                                        <Button
-                                          variant="outline"
-                                          size="compact"
-                                          onClick={() =>
-                                            onOpenSession({
-                                              project: worker.project,
-                                              sessionId: worker.sessionId,
-                                            })
-                                          }
-                                        >
-                                          <History className="size-4" />
-                                          {t("collab.openSession", {
-                                            defaultValue: "查看会话历史",
-                                          })}
-                                        </Button>
-                                      )}
                                       <Button
                                         variant="ghost"
                                         size="compact"
@@ -1909,12 +1957,13 @@ export function CollabAgentPage({
                                           defaultValue:
                                             "解除当前会话绑定；旧 Pi 历史不会删除，下次派发会创建一条新会话。",
                                         })}
-                                        onClick={() =>
+                                        onClick={(event) => {
+                                          event.stopPropagation();
                                           reset.mutate({
                                             project: worker.project,
                                             role: worker.role || "coder",
-                                          })
-                                        }
+                                          });
+                                        }}
                                         disabled={busy}
                                       >
                                         {t("collab.replaceSession", {

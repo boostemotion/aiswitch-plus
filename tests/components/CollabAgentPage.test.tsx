@@ -41,8 +41,8 @@ const toggleFixedProject = async (name: RegExp) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.9.0",
-  installedBridgeVersion: "1.9.0",
+  bridgeVersion: "1.10.0",
+  installedBridgeVersion: "1.10.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -94,8 +94,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.9.0",
-      installedSkillVersion: "1.9.0",
+      skillVersion: "1.10.0",
+      installedSkillVersion: "1.10.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -103,8 +103,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.9.0",
-      installedSkillVersion: "1.9.0",
+      skillVersion: "1.10.0",
+      installedSkillVersion: "1.10.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -112,8 +112,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.9.0",
-      installedSkillVersion: "1.9.0",
+      skillVersion: "1.10.0",
+      installedSkillVersion: "1.10.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -397,8 +397,8 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.9.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.9.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.10.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.10.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -603,8 +603,12 @@ describe("CollabAgentPage", () => {
       await screen.findByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("桥接器版本 unknown -> 1.9.0")).toBeInTheDocument();
-    expect(screen.getByText("Skill 版本 unknown -> 1.9.0")).toBeInTheDocument();
+    expect(
+      screen.getByText("桥接器版本 unknown -> 1.10.0"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Skill 版本 unknown -> 1.10.0"),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
     ).toBeInTheDocument();
@@ -1905,18 +1909,69 @@ describe("CollabAgentPage", () => {
     );
   });
 
-  it("opens the fixed worker's Pi session history", async () => {
+  it("opens the fixed worker's Pi session history from the whole row without a dedicated button", async () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
     await selectCategory("固定会话");
     await toggleFixedProject(/D:\/project/);
-    const button = await screen.findByRole("button", {
-      name: "查看会话历史",
+    expect(
+      screen.queryByRole("button", { name: "查看会话历史" }),
+    ).not.toBeInTheDocument();
+    const row = await screen.findByRole("link", {
+      name: "查看 coder 的会话历史",
     });
-    fireEvent.click(button);
-    expect(onOpenSession).toHaveBeenCalledWith({
+    expect(row).toHaveAttribute("tabindex", "0");
+    expect(row).toHaveClass("cursor-pointer");
+    fireEvent.click(row);
+    expect(onOpenSession).toHaveBeenLastCalledWith({
       project: "D:/project",
       sessionId: "session-1",
     });
+
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(row, { key: " " });
+    expect(onOpenSession).toHaveBeenCalledTimes(3);
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      project: "D:/project",
+      sessionId: "session-1",
+    });
+  });
+
+  it("does not open session history when clicking inline actions and keeps launch/copy working", async () => {
+    const onOpenSession = vi.fn();
+    clipboard.copyText.mockClear();
+    renderPage({ onOpenSession });
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
+    const row = await screen.findByRole("link", {
+      name: "查看 coder 的会话历史",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "复制主代理恢复命令" }));
+    await waitFor(() =>
+      expect(clipboard.copyText).toHaveBeenCalledWith(
+        expect.stringContaining("codex resume codex-main-session-1"),
+      ),
+    );
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(row).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "一键启动主代理会话" }));
+    await waitFor(() =>
+      expect(clipboard.copyText).toHaveBeenCalledWith(
+        expect.stringContaining("codex resume codex-main-session-1"),
+      ),
+    );
+    expect(onOpenSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "更换固定会话" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("reset_collab_worker", {
+        project: "D:/project",
+        role: "coder",
+      }),
+    );
+    expect(onOpenSession).not.toHaveBeenCalled();
   });
 });
