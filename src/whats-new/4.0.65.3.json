@@ -1,0 +1,26 @@
+{
+  "version": "4.0.65.3",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "队列任务可加 --notify-on-done 完成立即通知且不重复唤醒",
+      "zh-TW": "佇列任務可加 --notify-on-done 完成立即通知且不重複喚醒",
+      "en": "Queue tasks can opt into --notify-on-done for one immediate completion wake",
+      "ja": "キュー タスクで --notify-on-done 指定時に完了を即時1回通知"
+    },
+    {
+      "type": "improve",
+      "zh": "固定会话整行进入会话历史，返回回到协作代理",
+      "zh-TW": "固定會話整列進入會話歷史，返回回到協作代理",
+      "en": "Click a fixed-session row to open history; back returns to the collaboration page",
+      "ja": "固定セッション行クリックで履歴を開き、戻るで協業ページへ戻る"
+    },
+    {
+      "type": "improve",
+      "zh": "固定会话保留主代理一键启动、复制恢复命令和更换会话",
+      "zh-TW": "固定會話保留主代理一鍵啟動、複製恢復命令和更換會話",
+      "en": "Fixed-session rows keep main-agent launch, resume copy, and replace actions",
+      "ja": "固定セッション行でメインエージェント起動・復元コピー・差し替えを維持"
+    }
+  ]
+}
