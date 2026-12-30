@@ -555,6 +555,7 @@ mod tests {
         assert_eq!(display_app_version("4.0.65"), "4.0.65");
         assert_eq!(display_app_version("4.0.65+2"), "4.0.65.2");
         assert_eq!(display_app_version("4.0.65+3"), "4.0.65.3");
+        assert_eq!(display_app_version("4.0.65+4"), "4.0.65.4");
     }
 
     #[test]
@@ -616,6 +617,14 @@ mod tests {
         assert_eq!(
             release_page_url("4.0.65+3").expect("release url"),
             "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.65.3"
+        );
+        assert_eq!(
+            compare_app_versions("4.0.65+4", "4.0.65+3"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            release_page_url("4.0.65+4").expect("release url"),
+            "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.65.4"
         );
     }
 

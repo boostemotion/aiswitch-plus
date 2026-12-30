@@ -1,0 +1,68 @@
+{
+  "version": "4.0.65.4",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Pi 扩展页可检测版本并单包更新，失败自动恢复备份",
+      "zh-TW": "Pi 擴充頁可偵測版本並單包更新，失敗自動恢復備份",
+      "en": "Pi extensions page checks versions, updates one package at a time, and restores backups on failure",
+      "ja": "Pi 拡張ページでバージョン確認と単体更新、失敗時はバックアップ復元"
+    },
+    {
+      "type": "new",
+      "zh": "MCP 页支持批量检测 npm 服务器更新，并按列显式更新",
+      "zh-TW": "MCP 頁支援批次偵測 npm 伺服器更新，並按欄明確更新",
+      "en": "MCP page batch-checks npm server updates and offers per-row update actions",
+      "ja": "MCP ページで npm サーバーの更新確認と行単位の更新に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "固定会话 Worker 行打开自身会话，标题与主页打开主代理",
+      "zh-TW": "固定會話 Worker 列開啟自身會話，標題與首頁開啟主代理",
+      "en": "Worker rows open their own fixed session; titles and home open the main-agent conversation",
+      "ja": "固定セッションの Worker 行は自身のセッション、見出しとホームはメイン会話を開く"
+    },
+    {
+      "type": "improve",
+      "zh": "协作 coder 细分前端/后端/文档角色并启用确定性路由",
+      "zh-TW": "協作 coder 細分前端／後端／文件角色並啟用確定性路由",
+      "en": "Collab coders split into frontend, backend, and docs roles with deterministic routing",
+      "ja": "協業 coder をフロント・バックエンド・ドキュメントに分離しルーティングを固定"
+    },
+    {
+      "type": "improve",
+      "zh": "桥接器与 Skill 升至 1.13.0，角色库 v2 自动迁移",
+      "zh-TW": "橋接器與 Skill 升到 1.13.0，角色庫 v2 自動遷移",
+      "en": "Bridge and Skill move to 1.13.0 with automatic role library v2 migration",
+      "ja": "ブリッジと Skill を 1.13.0 に更新し、ロールライブラリ v2 を自動移行"
+    },
+    {
+      "type": "fix",
+      "zh": "配置复制带入名称与图标，且默认不勾选源应用",
+      "zh-TW": "設定複製帶入名稱與圖示，且預設不勾選來源應用",
+      "en": "Config copy now carries name and icon and never preselects the source app",
+      "ja": "設定コピーで名前とアイコンを引き継ぎ、元のアプリを初期選択しない"
+    },
+    {
+      "type": "improve",
+      "zh": "协作模型下拉支持打字搜索，思考档位并排、阈值独立",
+      "zh-TW": "協作模型下拉支援輸入搜尋，思考檔位並排、閾值獨立",
+      "en": "Collab model menus support typed search; thinking levels share a row and threshold sits below",
+      "ja": "協業モデル選択で入力検索、思考レベルは横並びで閾値は下段へ"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Windows Codex npm 更新缺少可选依赖及破损修复",
+      "zh-TW": "修復 Windows Codex npm 更新缺少選用相依及破損修復",
+      "en": "Fixes missing optional dependencies in Windows Codex npm updates and repair",
+      "ja": "Windows の Codex npm 更新で任意依存が欠ける問題と修復に対応"
+    },
+    {
+      "type": "improve",
+      "zh": "固定会话标题行图标按钮与摘要固定列对齐",
+      "zh-TW": "固定會話標題列圖示按鈕與摘要固定欄對齊",
+      "en": "Fixed-session header icons and summary align in fixed columns",
+      "ja": "固定セッション見出しのアイコンと要約を固定列で整列"
+    }
+  ]
+}
