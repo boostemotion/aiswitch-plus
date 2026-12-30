@@ -19,6 +19,7 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  Package,
   Route,
   Terminal,
   Server,
@@ -746,6 +747,7 @@ const SETTINGS_ITEMS: { section: SettingsSection; icon: IconComponent }[] = [
   { section: "notifications", icon: Bell },
   { section: "rtk", icon: Terminal },
   { section: "billionContext", icon: Layers },
+  { section: "piPackages", icon: Package },
   { section: "about", icon: Info },
 ];
 

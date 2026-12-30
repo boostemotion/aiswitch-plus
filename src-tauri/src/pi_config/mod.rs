@@ -373,7 +373,7 @@ fn read_models_document_with_revision(path: &Path) -> Result<(Value, String), Ap
     Ok((document, revision))
 }
 
-fn read_json5_value(path: &Path, label: &str) -> Result<Value, AppError> {
+pub(crate) fn read_json5_value(path: &Path, label: &str) -> Result<Value, AppError> {
     parse_json5_value(path, label, read_file_limited(path, label)?)
 }
 

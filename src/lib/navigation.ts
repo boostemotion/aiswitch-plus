@@ -38,6 +38,7 @@ export type SettingsSection =
   | "notifications"
   | "rtk"
   | "billionContext"
+  | "piPackages"
   | "about";
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
@@ -50,6 +51,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "notifications",
   "rtk",
   "billionContext",
+  "piPackages",
   "about",
 ];
 

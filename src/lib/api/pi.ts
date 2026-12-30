@@ -33,6 +33,29 @@ export type PiSessionDiscovery =
       reason: string;
     };
 
+export interface PiPackageStatus {
+  source: string;
+  name: string | null;
+  scope: string;
+  supported: boolean;
+  pinned: boolean;
+  declaredRange: string | null;
+  installedVersion: string | null;
+  latestVersion: string | null;
+  enginesNode: string | null;
+  updateAvailable: boolean;
+  status:
+    | "update_available"
+    | "up_to_date"
+    | "pinned"
+    | "unsupported"
+    | "not_installed"
+    | "unknown";
+  installPath: string | null;
+  error: string | null;
+  backupPath: string | null;
+}
+
 export const piApi = {
   async getCurrentState(
     app: AppIdWith<"piFamily"> = "pi",
@@ -69,5 +92,13 @@ export const piApi = {
       providerId,
       modelId: modelId ?? null,
     });
+  },
+
+  async getPackages(): Promise<PiPackageStatus[]> {
+    return await invoke("get_pi_packages");
+  },
+
+  async updatePackage(source: string): Promise<PiPackageStatus> {
+    return await invoke("update_pi_package", { source });
   },
 };

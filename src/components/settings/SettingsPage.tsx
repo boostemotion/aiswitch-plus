@@ -6,6 +6,7 @@ import { ManagedHomeSettings } from "./ManagedHomeSettings";
 import { ToolDiagnosticsSettings } from "./ToolDiagnosticsSettings";
 import { RtkSettings } from "./RtkSettings";
 import { BillionContextSettings } from "./BillionContextSettings";
+import { PiPackagesSettings } from "./PiPackagesSettings";
 import {
   useCallback,
   useEffect,
@@ -28,6 +29,7 @@ import {
   Terminal,
   SlidersHorizontal,
   Layers,
+  Package,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
@@ -83,6 +85,7 @@ const SECTION_ICON: Record<
   notifications: Bell,
   rtk: Terminal,
   billionContext: Layers,
+  piPackages: Package,
   general: SlidersHorizontal,
   appConfig: Folder,
   routing: Route,
@@ -727,6 +730,8 @@ export function SettingsPage({
         return <RtkSettings />;
       case "billionContext":
         return <BillionContextSettings />;
+      case "piPackages":
+        return <PiPackagesSettings />;
     }
   };
 
