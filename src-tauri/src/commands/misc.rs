@@ -18,7 +18,7 @@ mod tool_lifecycle_command;
 #[path = "tool_lifecycle_progress.rs"]
 mod tool_lifecycle_progress;
 #[path = "tool_node_requirement.rs"]
-mod tool_node_requirement;
+pub(super) mod tool_node_requirement;
 #[path = "tool_process.rs"]
 pub(super) mod tool_process;
 #[path = "tool_uninstall.rs"]
@@ -254,7 +254,11 @@ static TOOLS: [ToolSpec; 18] = [
         )
         .official_update("update")
         .npm_prerelease(&["next"]),
-    ToolSpec::npm("codex", "Codex", "@openai/codex").official_update("update"),
+    // Codex 主包 + 平台二进制 optional dependency：普通/修复/静态安装都必须保留
+    // optional 依赖并启用 engine-strict，避免 Windows 更新后漏装平台包。
+    ToolSpec::npm("codex", "Codex", "@openai/codex")
+        .npm_install_args(" --engine-strict --include=optional")
+        .official_update("update"),
     ToolSpec::npm("gemini", "Gemini CLI", "@google/gemini-cli"),
     ToolSpec::npm("grok", "Grok Build", "@xai-official/grok")
         .npm_install_args(
@@ -3598,6 +3602,20 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn codex_npm_install_commands_keep_optional_platform_dependencies() {
+        let spec = super::tool_spec("codex");
+        assert!(spec.npm_install_args.contains("--include=optional"));
+        assert!(spec.npm_install_args.contains("--engine-strict"));
+        let command = spec.npm_install_command().expect("codex npm command");
+        assert!(
+            command.contains("npm i -g @openai/codex@latest"),
+            "{command}"
+        );
+        assert!(command.contains("--include=optional"), "{command}");
+        assert!(command.contains("--engine-strict"), "{command}");
+    }
+
     #[test]
     fn dsh_install_command_allows_runtime_dependency_scripts() {
         let command = super::tool_spec("dsh")

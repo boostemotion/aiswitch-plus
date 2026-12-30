@@ -423,7 +423,7 @@ impl Bound {
 
 /// `version` 是否满足 npm 版本范围 `range`。支持比较符、`^`、`~`、x 通配、`a - b` 与 `||`；
 /// 认不出的写法返回 None，调用方按「不确定」放行。
-fn node_range_satisfied(range: &str, version: &str) -> Option<bool> {
+pub(crate) fn node_range_satisfied(range: &str, version: &str) -> Option<bool> {
     let (version, _) = parse_semver(version.trim().trim_start_matches('v'))?;
     let mut unknown = false;
     for set in range.split("||") {

@@ -764,6 +764,110 @@ describe("AppsPage installation channels", () => {
     );
   });
 
+  it("shows package version, path, error and repair action for a broken Windows npm Codex", async () => {
+    const baseGetVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await baseGetVersions(tools)) as ToolVersions).map((info) =>
+        info.name === "codex"
+          ? upgraded.has("codex")
+            ? {
+                ...info,
+                version: "0.181.0",
+                latest_version: "0.181.0",
+                error: null,
+                installed_but_broken: false,
+              }
+            : {
+                ...info,
+                version: null,
+                latest_version: "0.181.0",
+                error:
+                  "Error: Missing optional dependency @openai/codex-win32-x64",
+                installed_but_broken: true,
+              }
+          : info,
+      ),
+    );
+    const install = {
+      path: "C:\\Users\\test\\AppData\\Roaming\\npm\\codex.cmd",
+      version: null,
+      runnable: false,
+      error: "Error: Missing optional dependency @openai/codex-win32-x64",
+      source: "npm",
+      is_path_default: true,
+    };
+    const plan = {
+      tool: "codex",
+      path: install.path,
+      real_path: install.path,
+      version: null,
+      source: "npm",
+      command:
+        '"C:\\Program Files\\nodejs\\npm.cmd" uninstall -g --prefix "C:\\Users\\test\\AppData\\Roaming\\npm" @openai/codex & call "C:\\Program Files\\nodejs\\npm.cmd" install -g --prefix "C:\\Users\\test\\AppData\\Roaming\\npm" --engine-strict --include=optional @openai/codex@latest',
+    };
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) =>
+          report(
+            tool,
+            tool === "codex"
+              ? {
+                  package_version: "0.180.0",
+                  installs: [install],
+                  update_plan: plan,
+                }
+              : {},
+          ),
+        ),
+    );
+    mocks.getToolInstallationUpdates.mockResolvedValue([
+      {
+        installation: install,
+        package_version: "0.180.0",
+        latest_version: "0.181.0",
+        plan,
+      },
+    ]);
+
+    await renderApps();
+    const codex = card("Codex");
+    const user = userEvent.setup();
+    expect(await codex.findByText("0.180.0")).toBeInTheDocument();
+    expect(codex.getByText(install.path)).toBeInTheDocument();
+    expect(codex.getByText("appsPage.notRunnable")).toBeInTheDocument();
+    expect(
+      codex.getByText(
+        "Error: Missing optional dependency @openai/codex-win32-x64",
+      ),
+    ).toBeInTheDocument();
+    const repair = await codex.findByRole("button", {
+      name: "appsPage.repairInstallation",
+    });
+    await user.click(repair);
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(plan.command)).toBeInTheDocument();
+    await user.click(
+      dialog.getByRole("button", { name: "settings.toolUpgradeConfirmBtn" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+        ["codex"],
+        "update",
+        expect.any(Object),
+        undefined,
+        undefined,
+        undefined,
+        plan,
+      ),
+    );
+    await waitFor(() => expect(codex.getByText("0.181.0")).toBeInTheDocument());
+    expect(codex.queryByText("appsPage.notRunnable")).toBeNull();
+    expect(
+      codex.queryByRole("button", { name: "appsPage.repairInstallation" }),
+    ).toBeNull();
+  });
+
   it("keeps the Official row clear when using the bundled CLI", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>

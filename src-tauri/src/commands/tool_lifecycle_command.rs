@@ -145,7 +145,7 @@ pub(super) fn custom_program_install_command(tool: &str, target: &str) -> Result
 
         let command = match tool {
             "claude" => "npm i -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
-            "codex" => "npm i -g @openai/codex@latest",
+            "codex" => "npm i -g @openai/codex@latest --engine-strict --include=optional",
             "gemini" => "npm i -g @google/gemini-cli@latest",
             "grok" => "npm i -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok",
             "opencode" => "npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
@@ -2277,17 +2277,42 @@ fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
         return None;
     }
     let pkg = "@openai/codex";
+    let install_args = tool_spec("codex").npm_install_args;
     let uninstall = anchored_npm_command(bin_path, &format!("uninstall -g {pkg}"))?;
-    let install = anchored_npm_command(bin_path, &format!("i -g {pkg}@latest"))?;
+    let install = anchored_npm_command(bin_path, &format!("i -g {pkg}@latest{install_args}"))?;
     Some(format!("{uninstall} || true; {install}"))
 }
 
-/// Windows 暂不做平台分发自愈：Windows 上 codex 的破坏模式不同（EPERM 文件锁 / 版本 bump
-/// 残留，见 openai/codex#21872、#19824），且 `.bat` 链的错误处理与 POSIX `set -e` 语义不同，
-/// 需要单独设计；先在本问题实际发生的 POSIX 平台落地。返回 None → 上游走正常锚定命令。
+/// Windows 版 Codex 平台包自愈：仅处理经 `npm_global_package` 验证的 npm 全局安装；
+/// 先卸载半损坏 tree（空 nested `node_modules` 会让普通 `npm i -g` 误判已满足），再带
+/// `--prefix`、`--engine-strict`、`--include=optional` 重装平台依赖。使用 `&` 保证即使
+/// 卸载半损坏包返回非 0 仍继续安装，最终退出码由安装命令决定；两层命令均用 batch 安全
+/// 引号包装，不依赖 PATH 中的 npm。
 #[cfg(target_os = "windows")]
-fn codex_repair_command(_bin_path: &str, _real: &str) -> Option<String> {
-    None
+fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
+    let (prefix, manifest) =
+        npm_global_package("codex", Path::new(bin_path), Path::new(real), true)?;
+    if manifest.get("name").and_then(|value| value.as_str()) != Some("@openai/codex") {
+        return None;
+    }
+    let npm = selected_npm_executable(Path::new(bin_path))?;
+    windows_codex_repair_command(&npm, &prefix, "@openai/codex", "@openai/codex@latest")
+}
+
+/// 构造 Windows Codex 修复批处理行（不含外层 `call`；调用方统一加 `call`，
+/// 第二条 npm 命令自己带 `call`，否则 `.cmd` 会转移批处理控制权）。
+#[cfg(target_os = "windows")]
+fn windows_codex_repair_command(
+    npm: &Path,
+    prefix: &Path,
+    package: &str,
+    target: &str,
+) -> Option<String> {
+    let npm_arg = win_quote_path_for_batch(windows_shell_compatible_path(npm).to_str()?);
+    let prefix_arg = win_quote_path_for_batch(windows_shell_compatible_path(prefix).to_str()?);
+    Some(format!(
+        "{npm_arg} uninstall -g --prefix {prefix_arg} {package} & call {npm_arg} install -g --prefix {prefix_arg} --engine-strict --include=optional {target}"
+    ))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2729,8 +2754,14 @@ pub(super) fn installs_anchored_command(
     // 只认 `--version` 真的退出报错：探测超时 / 启动失败的那处可能是好的，先卸载再装
     // 一旦装失败就把旧版丢了；普通 `npm i -g` 失败时 npm 会回滚、旧版还在。
     if tool == "codex" && !inst.runnable && inst.exited_with_error {
-        if let Some(cmd) = codex_repair_command(&inst.path, &real) {
-            return Some(cmd);
+        #[cfg(target_os = "windows")]
+        let eligible_source = inst.source == "npm";
+        #[cfg(not(target_os = "windows"))]
+        let eligible_source = true;
+        if eligible_source {
+            if let Some(cmd) = codex_repair_command(&inst.path, &real) {
+                return Some(cmd);
+            }
         }
     }
     // MiniMax Code 脚本安装按回执认领（读 fs，故不放进纯函数 `anchored_command_from_paths`）。
@@ -2834,6 +2865,8 @@ pub(super) fn plan_selected_tool_update_for_version(
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
+    #[cfg(target_os = "windows")]
+    let repair_codex = repair_codex && install.source == "npm";
     let (source, command) = if tool == "step" {
         (
             "curl",
@@ -3190,13 +3223,14 @@ PATH={}:"$PATH" "$probe/bin/codex" --version &&
     #[cfg(target_os = "windows")]
     let command = {
         if repair_codex {
-            return None;
+            windows_codex_repair_command(&npm, &prefix, package, &target)?
+        } else {
+            format!(
+                "{} install -g --prefix {} --engine-strict --include=optional {target}{args}",
+                win_quote_path_for_batch(windows_shell_compatible_path(&npm).to_str()?),
+                win_quote_path_for_batch(windows_shell_compatible_path(&prefix).to_str()?),
+            )
         }
-        format!(
-            "{} install -g --prefix {} --engine-strict --include=optional {target}{args}",
-            win_quote_path_for_batch(windows_shell_compatible_path(&npm).to_str()?),
-            win_quote_path_for_batch(windows_shell_compatible_path(&prefix).to_str()?),
-        )
     };
     Some(("npm", command))
 }
@@ -5972,7 +6006,7 @@ mod tests {
             assert_eq!(
                 batch_line,
                 format!(
-                    "call {} i -g @openai/codex@latest",
+                    "call {} i -g @openai/codex@latest --engine-strict --include=optional",
                     win_quote_path_for_batch(&npm_full)
                 )
             );
@@ -6080,6 +6114,96 @@ mod tests {
             )
             .unwrap();
             (dir, bin, tool_install(&launcher))
+        }
+
+        #[test]
+        fn codex_npm_repair_uninstalls_then_reinstalls_with_optional_dependency() {
+            let (_dir, bin, mut broken) = codex_npm_install(r"npm\global");
+            broken.version = None;
+            broken.runnable = false;
+            broken.exited_with_error = true;
+            broken.error =
+                Some("Error: Missing optional dependency @openai/codex-win32-x64".into());
+            broken.source = "npm".into();
+
+            let npm = bin.join("npm.cmd");
+            let npm_arg = win_quote_path_for_batch(&npm.to_string_lossy());
+            let prefix_arg = win_quote_path_for_batch(&bin.to_string_lossy());
+
+            // direct codex_repair_command and plan/selected command both include uninstall+install.
+            let repair = codex_repair_command(&broken.path, &broken.real.to_string_lossy())
+                .expect("windows npm codex repair command");
+            let plan = plan_selected_tool_update_for_version("codex", &broken, None)
+                .expect("broken npm codex must have a repair update plan");
+            assert_eq!(plan.source, "npm");
+            let (source, selected) = selected_tool_update_command(
+                "codex",
+                Path::new(&broken.path),
+                &broken.real,
+                true,
+                None,
+                None,
+            )
+            .expect("selected windows codex repair command");
+            assert_eq!(source, "npm");
+            for command in [&repair, &plan.command, &selected] {
+                let uninstall = command.find("uninstall -g").expect("uninstall first");
+                let install = command.find("install -g --prefix").expect("install second");
+                assert!(uninstall < install, "{command}");
+                assert!(command.contains(&npm_arg), "{command}");
+                assert!(
+                    command.contains(&format!("--prefix {prefix_arg}")),
+                    "{command}"
+                );
+                assert!(command.contains("--engine-strict"), "{command}");
+                assert!(command.contains("--include=optional"), "{command}");
+                assert!(command.contains("@openai/codex@latest"), "{command}");
+                assert!(command.contains("& call "), "{command}");
+            }
+            let anchored = installs_anchored_command("codex", std::slice::from_ref(&broken))
+                .expect("broken npm codex anchored repair");
+            assert!(anchored.contains("uninstall -g"), "{anchored}");
+            assert!(anchored.contains("--include=optional"), "{anchored}");
+            assert!(matches!(
+                resolve_update_command("codex", std::slice::from_ref(&broken)),
+                UpdateCommand::Anchored(command) if command == plan.command
+            ));
+
+            // healthy npm codex keeps the ordinary in-place update without uninstall.
+            let (_healthy_dir, _healthy_bin, mut healthy) = codex_npm_install(r"npm\healthy");
+            healthy.source = "npm".into();
+            let healthy_plan = plan_selected_tool_update_for_version("codex", &healthy, None)
+                .expect("healthy codex update plan");
+            assert_eq!(healthy_plan.source, "npm");
+            assert!(healthy_plan.command.contains("install -g --prefix"));
+            assert!(healthy_plan.command.contains("--include=optional"));
+            assert!(
+                !healthy_plan.command.contains("uninstall"),
+                "{}",
+                healthy_plan.command
+            );
+            let healthy_anchored =
+                installs_anchored_command("codex", std::slice::from_ref(&healthy))
+                    .expect("healthy codex anchored update");
+            assert!(
+                !healthy_anchored.contains("uninstall"),
+                "{healthy_anchored}"
+            );
+
+            // non-npm source must never use npm uninstall+install repair.
+            let (_other_dir, _other_bin, mut non_npm) = codex_npm_install(r"volta\bin");
+            non_npm.source = "volta".into();
+            non_npm.version = None;
+            non_npm.runnable = false;
+            non_npm.exited_with_error = true;
+            if let Some(plan) = plan_selected_tool_update_for_version("codex", &non_npm, None) {
+                assert!(!plan.command.contains("uninstall"), "{}", plan.command);
+            }
+            if let Some(command) =
+                installs_anchored_command("codex", std::slice::from_ref(&non_npm))
+            {
+                assert!(!command.contains("uninstall"), "{command}");
+            }
         }
 
         #[test]

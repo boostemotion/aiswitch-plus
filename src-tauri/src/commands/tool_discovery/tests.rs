@@ -1131,7 +1131,7 @@ mod anchored_upgrade {
                 "codex",
                 "/Users/me/.local/share/fnm_multishells/12345_abc/bin/codex",
                 "/Users/me/.local/share/fnm_multishells/12345_abc/lib/node_modules/@openai/codex/bin/codex.js",
-                Some("PATH='/Users/me/.local/share/fnm_multishells/12345_abc/bin':\"$PATH\" /Users/me/.local/share/fnm_multishells/12345_abc/bin/npm i -g @openai/codex@latest"),
+                Some("PATH='/Users/me/.local/share/fnm_multishells/12345_abc/bin':\"$PATH\" /Users/me/.local/share/fnm_multishells/12345_abc/bin/npm i -g @openai/codex@latest --engine-strict --include=optional"),
             ),
             (
                 "mcode",
@@ -1244,7 +1244,7 @@ mod anchored_upgrade {
                 "codex",
                 "/Users/my name/.nvm/versions/node/v22/bin/codex",
                 "/Users/my name/.nvm/versions/node/v22/lib/node_modules/@openai/codex/bin/codex.js",
-                Some("PATH='/Users/my name/.nvm/versions/node/v22/bin':\"$PATH\" '/Users/my name/.nvm/versions/node/v22/bin/npm' i -g @openai/codex@latest"),
+                Some("PATH='/Users/my name/.nvm/versions/node/v22/bin':\"$PATH\" '/Users/my name/.nvm/versions/node/v22/bin/npm' i -g @openai/codex@latest --engine-strict --include=optional"),
             ),
             (
                 "opencode",
@@ -1472,11 +1472,11 @@ mod anchored_upgrade {
             "/Users/me/.nvm/versions/node/v22.14.0/lib/node_modules/@openai/codex/bin/codex.js";
         assert_eq!(
             installs_anchored_command("codex", &[make(nvm_bin, nvm_real, false, true)]).as_deref(),
-            Some("PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm uninstall -g @openai/codex || true; PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest")
+            Some("PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm uninstall -g @openai/codex || true; PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest --engine-strict --include=optional")
         );
 
         // 探测超时（exited_with_error=false）与健康安装都只走普通 npm，不卸载旧版。
-        let plain_npm = "PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest";
+        let plain_npm = "PATH='/Users/me/.nvm/versions/node/v22.14.0/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22.14.0/bin/npm i -g @openai/codex@latest --engine-strict --include=optional";
         for (runnable, exited_with_error) in [(false, false), (true, false)] {
             assert_eq!(
                 installs_anchored_command(
