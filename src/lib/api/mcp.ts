@@ -19,6 +19,19 @@ export interface McpConnectivityResult {
   status: "connected" | "authRequired" | "failed";
 }
 
+export interface McpUpdateStatus {
+  serverId: string;
+  supported: boolean;
+  packageName?: string;
+  installPath?: string;
+  currentVersion?: string;
+  declaredVersion?: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  status: "unsupported" | "update_available" | "up_to_date" | "unknown";
+  error?: string;
+}
+
 export const mcpApi = {
   async scanUnmanaged(): Promise<McpDiscoveryResult> {
     return await invoke("scan_unmanaged_mcp_servers");
@@ -37,6 +50,21 @@ export const mcpApi = {
 
   async cancelConnectivityChecks(batchId: string): Promise<void> {
     await invoke("cancel_mcp_connectivity_checks", { batchId });
+  },
+
+  /** 检测 npm 安装的 MCP 服务器是否有新版本；非 npm 服务器返回 supported=false */
+  async getUpdateStatus(serverId: string): Promise<McpUpdateStatus> {
+    return await invoke("get_mcp_update_status", { serverId });
+  },
+
+  /** 一次性检测全部 MCP 服务器的 npm 更新状态（非 npm 行返回 supported=false） */
+  async getAllUpdateStatuses(): Promise<McpUpdateStatus[]> {
+    return await invoke("get_all_mcp_update_statuses");
+  },
+
+  /** 用户显式点击后更新 npm 全局包，不修改 MCP 配置 */
+  async updatePackage(serverId: string): Promise<McpUpdateStatus> {
+    return await invoke("update_mcp_package", { serverId });
   },
 
   // ========================================================================

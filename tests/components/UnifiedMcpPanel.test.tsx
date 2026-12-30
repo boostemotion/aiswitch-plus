@@ -11,6 +11,7 @@ import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
 import { settingsApi } from "@/lib/api";
 import type { McpApps, McpServer, McpServerSpec } from "@/types";
+import type { McpUpdateStatus } from "@/lib/api/mcp";
 import { server } from "../msw/server";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
@@ -30,6 +31,21 @@ const mocks = vi.hoisted(() => ({
   importServers: vi.fn(),
   resync: vi.fn(),
   refetch: vi.fn(),
+  updateStates: {} as Record<
+    string,
+    {
+      data?: McpUpdateStatus;
+      isPending: boolean;
+      isFetching: boolean;
+      isError: boolean;
+      error: unknown;
+    }
+  >,
+  updatePackage: vi.fn(),
+  refreshUpdateStatuses: vi.fn(),
+  updateStatusFetching: false,
+  updateStatusError: false,
+  updateStatusHookCalls: [] as Array<{ serverIds: string[]; enabled: boolean }>,
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
@@ -76,6 +92,21 @@ vi.mock("@/hooks/useMcp", () => ({
   }),
   useResyncMcpToApps: () => ({
     mutateAsync: mocks.resync,
+    isPending: false,
+  }),
+  useMcpUpdateStatuses: (serverIds: string[], enabled: boolean) => {
+    mocks.updateStatusHookCalls.push({ serverIds: [...serverIds], enabled });
+    return {
+      states: mocks.updateStates,
+      isPending: false,
+      isFetching: mocks.updateStatusFetching,
+      isError: mocks.updateStatusError,
+      error: mocks.updateStatusError ? new Error("bulk failed") : null,
+      refresh: mocks.refreshUpdateStatuses,
+    };
+  },
+  useUpdateMcpPackage: () => ({
+    mutateAsync: mocks.updatePackage,
     isPending: false,
   }),
 }));
@@ -189,6 +220,12 @@ describe("UnifiedMcpPanel", () => {
     mocks.refetch.mockReset().mockResolvedValue({ data: mocks.serversMap });
     mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
+    mocks.updateStates = {};
+    mocks.updatePackage.mockReset();
+    mocks.refreshUpdateStatuses.mockReset().mockResolvedValue(undefined);
+    mocks.updateStatusFetching = false;
+    mocks.updateStatusError = false;
+    mocks.updateStatusHookCalls = [];
   });
 
   it("searches the allow-listed fields but never env or header values", async () => {
@@ -904,5 +941,271 @@ describe("MCP local discovery", () => {
       screen.queryByText("mcpPage.discovery.partial"),
     ).not.toBeInTheDocument();
     expect(rowNames()).toEqual(["managed"]);
+  });
+  it("shows npm update status for rea, updates on click, and refreshes the row state", async () => {
+    mocks.serversMap = {
+      rea: makeServer("rea", {
+        name: "rea",
+        server: {
+          command: "D:\\nodejs\\node.exe",
+          args: [
+            "C:\\Users\\b1497\\AppData\\Roaming\\npm\\node_modules\\rea-agents\\scripts\\rea.mjs",
+            "mcp",
+          ],
+          env: { JAVA_HOME: "D:\\DevTools\\jdk-17" },
+        },
+      }),
+      alpha: makeServer("alpha"),
+    };
+    const initial: McpUpdateStatus = {
+      serverId: "rea",
+      supported: true,
+      packageName: "rea-agents",
+      installPath: "C:/Users/b1497/AppData/Roaming/npm/node_modules/rea-agents",
+      currentVersion: "6.10.1",
+      latestVersion: "6.11.0",
+      updateAvailable: true,
+      status: "update_available",
+    };
+    const updated: McpUpdateStatus = {
+      ...initial,
+      currentVersion: "6.11.0",
+      updateAvailable: false,
+      status: "up_to_date",
+    };
+    mocks.updateStates = {
+      rea: {
+        data: initial,
+        isPending: false,
+        isFetching: false,
+        isError: false,
+        error: null,
+      },
+    };
+    mocks.updatePackage.mockImplementation(async () => {
+      mocks.updateStates = {
+        rea: {
+          data: updated,
+          isPending: false,
+          isFetching: false,
+          isError: false,
+          error: null,
+        },
+      };
+      return updated;
+    });
+    renderPanel();
+
+    expect(await screen.findByText("版本")).toBeInTheDocument();
+    expect(screen.getByText("可更新 1 个")).toBeInTheDocument();
+    const row = screen
+      .getByRole("list", { name: "mcpPage.listLabel" })
+      .querySelectorAll("li")[0] as HTMLElement;
+    expect(row).toHaveTextContent("rea-agents");
+    expect(row.children[1]).toHaveClass("w-[9rem]");
+    expect(within(row).getByText("6.10.1")).toBeInTheDocument();
+    expect(within(row).getByText("有更新 6.11.0")).toBeInTheDocument();
+    const updateButton = within(row).getByRole("button", {
+      name: "更新 rea-agents 到 6.11.0",
+    });
+    expect(updateButton).toHaveTextContent("更新");
+    expect(updateButton.parentElement).toHaveClass("w-[8.5rem]");
+    expect(mocks.updateStatusHookCalls.at(-1)).toEqual({
+      serverIds: ["rea", "alpha"],
+      enabled: true,
+    });
+    const refreshButton = screen.getByRole("button", { name: "检查更新" });
+    await userEvent.click(refreshButton);
+    expect(mocks.refreshUpdateStatuses).toHaveBeenCalledTimes(1);
+
+    // 普通 MCP 行版本列显示占位符，不显示更新状态/入口。
+    const alphaRow = screen
+      .getByRole("list", { name: "mcpPage.listLabel" })
+      .querySelectorAll("li")[1] as HTMLElement;
+    expect(within(alphaRow).getByText("—")).toBeInTheDocument();
+    expect(within(alphaRow).queryByText(/有更新|已是最新|无法检测/)).toBeNull();
+    expect(
+      within(alphaRow).queryByRole("button", { name: /^更新 / }),
+    ).toBeNull();
+    expect(
+      within(alphaRow).getByRole("button", { name: /mcpPage.editAria/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(updateButton);
+    await waitFor(() =>
+      expect(mocks.updatePackage).toHaveBeenCalledWith("rea"),
+    );
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "rea-agents 已更新到 6.11.0",
+    );
+    expect(await screen.findByText("已是最新")).toBeInTheDocument();
+    expect(within(row).getByText("6.11.0")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "更新 rea-agents 到 6.11.0" }),
+    ).not.toBeInTheDocument();
+    // 更新按钮阻止冒泡，不打开编辑抽屉。
+    expect(screen.queryByTestId("mcp-drawer")).not.toBeInTheDocument();
+  });
+
+  it("keeps the update status and reports an error toast when npm update fails", async () => {
+    mocks.serversMap = { rea: makeServer("rea", { name: "rea" }) };
+    mocks.updateStates = {
+      rea: {
+        data: {
+          serverId: "rea",
+          supported: true,
+          packageName: "rea-agents",
+          currentVersion: "6.10.1",
+          latestVersion: "6.11.0",
+          updateAvailable: true,
+          status: "update_available",
+        },
+        isPending: false,
+        isFetching: false,
+        isError: false,
+        error: null,
+      },
+    };
+    mocks.updatePackage.mockRejectedValueOnce(new Error("npm install failed"));
+    renderPanel();
+    const button = await screen.findByRole("button", {
+      name: "更新 rea-agents 到 6.11.0",
+    });
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "更新 rea-agents 失败：npm install failed",
+      ),
+    );
+    expect(screen.getByText("6.10.1")).toBeInTheDocument();
+    expect(screen.getByText("有更新 6.11.0")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "更新 rea-agents 到 6.11.0" }),
+    ).toBeEnabled();
+  });
+
+  it("renders up-to-date, checking and unknown update states", async () => {
+    mocks.serversMap = {
+      latest: makeServer("latest"),
+      checking: makeServer("checking"),
+      unreachable: makeServer("unreachable"),
+    };
+    mocks.updateStates = {
+      latest: {
+        data: {
+          serverId: "latest",
+          supported: true,
+          packageName: "latest-pkg",
+          currentVersion: "2.0.0",
+          latestVersion: "2.0.0",
+          updateAvailable: false,
+          status: "up_to_date",
+        },
+        isPending: false,
+        isFetching: false,
+        isError: false,
+        error: null,
+      },
+      checking: {
+        data: {
+          serverId: "checking",
+          supported: true,
+          packageName: "checking-pkg",
+          currentVersion: "1.0.0",
+          latestVersion: "1.0.0",
+          updateAvailable: false,
+          status: "up_to_date",
+        },
+        isPending: false,
+        isFetching: true,
+        isError: false,
+        error: null,
+      },
+      unreachable: {
+        data: {
+          serverId: "unreachable",
+          supported: true,
+          packageName: "unreachable-pkg",
+          currentVersion: "1.0.0",
+          latestVersion: "3.0.0",
+          updateAvailable: false,
+          status: "unknown",
+          error: "npm registry 返回 HTTP 404",
+        },
+        isPending: false,
+        isFetching: false,
+        isError: false,
+        error: null,
+      },
+    };
+    renderPanel();
+    const rows = screen
+      .getByRole("list", { name: "mcpPage.listLabel" })
+      .querySelectorAll("li");
+    expect(
+      within(rows[0] as HTMLElement).getByText("2.0.0"),
+    ).toBeInTheDocument();
+    expect(
+      within(rows[0] as HTMLElement).getByText("已是最新"),
+    ).toBeInTheDocument();
+    expect(
+      within(rows[1] as HTMLElement).getByText("检测更新中…"),
+    ).toBeInTheDocument();
+    expect(
+      within(rows[1] as HTMLElement).getByText("1.0.0"),
+    ).toBeInTheDocument();
+    const unknown = within(rows[2] as HTMLElement).getByText("无法检测");
+    expect(unknown).toHaveAttribute("title", "npm registry 返回 HTTP 404");
+    expect(
+      screen.queryByRole("button", { name: /^更新 / }),
+    ).not.toBeInTheDocument();
+  });
+  it("auto-loads statuses on mount and shows pending state only for npm candidates", async () => {
+    mocks.serversMap = {
+      rea: makeServer("rea", {
+        name: "rea",
+        server: {
+          command: "D:\\nodejs\\node.exe",
+          args: [
+            "C:\\Users\\b1497\\AppData\\Roaming\\npm\\node_modules\\rea-agents\\scripts\\rea.mjs",
+            "mcp",
+          ],
+        },
+      }),
+      alpha: makeServer("alpha"),
+    };
+    mocks.updateStatusFetching = true;
+    mocks.updateStates = {
+      rea: {
+        isPending: true,
+        isFetching: true,
+        isError: false,
+        error: null,
+      },
+      alpha: {
+        isPending: true,
+        isFetching: true,
+        isError: false,
+        error: null,
+      },
+    };
+    renderPanel();
+    const rows = screen
+      .getByRole("list", { name: "mcpPage.listLabel" })
+      .querySelectorAll("li");
+    expect(
+      within(rows[0] as HTMLElement).getByText("检测更新中…"),
+    ).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("—")).toBeInTheDocument();
+    expect(
+      within(rows[1] as HTMLElement).queryByText("检测更新中…"),
+    ).not.toBeInTheDocument();
+    expect(mocks.updateStatusHookCalls.at(-1)).toEqual({
+      serverIds: ["rea", "alpha"],
+      enabled: true,
+    });
+    const refresh = screen.getByRole("button", { name: "检查更新" });
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveTextContent("检查中...");
   });
 });

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { mcpApi } from "@/lib/api/mcp";
+import { mcpApi, type McpUpdateStatus } from "@/lib/api/mcp";
 import type { McpServer, McpServersMap } from "@/types";
 import type { AppId } from "@/lib/api/types";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
@@ -150,5 +150,82 @@ export function useImportMcpFromApps() {
         queryClient.invalidateQueries({ queryKey: ["mcp", "all"] }),
         queryClient.invalidateQueries({ queryKey: ["mcp", "discovery"] }),
       ]),
+  });
+}
+
+export interface McpUpdateQueryState {
+  data?: McpUpdateStatus;
+  isPending: boolean;
+  isFetching: boolean;
+  isError: boolean;
+  error: unknown;
+}
+
+export interface McpUpdateStatusesResult {
+  states: Record<string, McpUpdateQueryState>;
+  isPending: boolean;
+  isFetching: boolean;
+  isError: boolean;
+  error: unknown;
+  refresh: () => Promise<unknown>;
+}
+
+/** 打开页面时一次性自动拉取全部 npm MCP 的版本/更新状态；非 npm 行由后端直接返回 unsupported。 */
+export function useMcpUpdateStatuses(
+  serverIds: string[],
+  enabled = true,
+): McpUpdateStatusesResult {
+  const signature = [...serverIds].sort().join("\n");
+  const query = useQuery({
+    queryKey: ["mcp", "update-statuses", signature],
+    queryFn: () => mcpApi.getAllUpdateStatuses(),
+    enabled: enabled && serverIds.length > 0,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const byId = new Map(
+    (query.data ?? []).map((status) => [status.serverId, status]),
+  );
+  const states: Record<string, McpUpdateQueryState> = {};
+  for (const serverId of serverIds) {
+    states[serverId] = {
+      data: byId.get(serverId),
+      isPending: query.isPending,
+      isFetching: query.isFetching,
+      isError: query.isError,
+      error: query.error,
+    };
+  }
+  return {
+    states,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    isError: query.isError,
+    error: query.error,
+    refresh: () => query.refetch(),
+  };
+}
+
+/** 显式更新 npm 安装的 MCP 包；成功后把返回状态写回对应查询缓存。 */
+export function useUpdateMcpPackage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (serverId: string) => mcpApi.updatePackage(serverId),
+    onSuccess: (status) => {
+      queryClient.setQueriesData<McpUpdateStatus[]>(
+        { queryKey: ["mcp", "update-statuses"] },
+        (current) => {
+          if (!current) return current;
+          const found = current.some(
+            (item) => item.serverId === status.serverId,
+          );
+          return found
+            ? current.map((item) =>
+                item.serverId === status.serverId ? status : item,
+              )
+            : [...current, status];
+        },
+      );
+    },
   });
 }

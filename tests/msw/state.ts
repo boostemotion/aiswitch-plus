@@ -355,6 +355,14 @@ export const setAppConfigDirOverrideState = (value: string | null) => {
 
 export const listSessions = () => deepClone(sessionsState) as SessionMeta[];
 
+export const findSession = (providerId: string, sessionId: string) =>
+  deepClone(
+    sessionsState.find(
+      (session) =>
+        session.providerId === providerId && session.sessionId === sessionId,
+    ) ?? null,
+  ) as SessionMeta | null;
+
 export const getSessionMessages = (providerId: string, sourcePath: string) =>
   deepClone(
     sessionMessagesState[sessionMessageKey(providerId, sourcePath)] ?? [],

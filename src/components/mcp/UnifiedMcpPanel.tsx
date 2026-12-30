@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import {
   Activity,
   Download,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
   Server,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -33,11 +35,17 @@ import {
   useDeleteMcpServer,
   useImportMcpFromApps,
   useMcpDiscovery,
+  useMcpUpdateStatuses,
   useResyncMcpToApps,
   useToggleMcpApp,
+  useUpdateMcpPackage,
 } from "@/hooks/useMcp";
 import type { McpServer } from "@/types";
-import { mcpApi, type McpAppSyncOutcome } from "@/lib/api/mcp";
+import {
+  mcpApi,
+  type McpAppSyncOutcome,
+  type McpUpdateStatus,
+} from "@/lib/api/mcp";
 import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import { mcpPresets } from "@/config/mcpPresets";
 import { settingsApi } from "@/lib/api";
@@ -88,6 +96,25 @@ function getMcpSearchText(id: string, server: McpServer): string {
     .filter((value): value is string => typeof value === "string")
     .join("\n")
     .toLowerCase();
+}
+
+/** 仅用于界面初始“检测更新中”提示的 npm 候选判断；最终是否支持由后端返回为准。 */
+function looksLikeNpmMcpServer(server: McpServer): boolean {
+  const spec = server.server ?? {};
+  const command = typeof spec.command === "string" ? spec.command.trim() : "";
+  if (!command) return false;
+  const base = command
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()
+    ?.toLowerCase()
+    .replace(/\.(exe|cmd|bat|ps1|com)$/i, "");
+  if (base === "npx" || base === "npm") return true;
+  const args = Array.isArray(spec.args)
+    ? spec.args.filter((arg): arg is string => typeof arg === "string")
+    : [];
+  return [command, ...args].some((value) => /node_modules[\\/]/i.test(value));
 }
 
 /** 导入时各应用读的用户级配置文件（只用于「读取了哪些文件」的说明） */
@@ -190,6 +217,9 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     Partial<Record<AppIdWith<"mcp">, string>>
   >({});
   const [writePending, setWritePending] = useState(false);
+  const [updatingMcpPackageId, setUpdatingMcpPackageId] = useState<
+    string | null
+  >(null);
   const writeLockRef = useRef(false);
 
   const {
@@ -215,6 +245,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const deleteServerMutation = useDeleteMcpServer();
   const importMutation = useImportMcpFromApps();
   const resyncMutation = useResyncMcpToApps();
+  const updatePackageMutation = useUpdateMcpPackage();
 
   const mutationPending =
     toggleAppMutation.isPending ||
@@ -271,6 +302,26 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     if (!serversMap) return [];
     return Object.entries(serversMap);
   }, [serversMap]);
+  const serverIdsForUpdate = useMemo(
+    () => serverEntries.map(([id]) => id),
+    [serverEntries],
+  );
+  const {
+    states: mcpUpdateStates,
+    isFetching: isFetchingMcpUpdates,
+    isError: isMcpUpdateError,
+    error: mcpUpdateError,
+    refresh: refreshMcpUpdates,
+  } = useMcpUpdateStatuses(
+    serverIdsForUpdate,
+    !isLoading && !isError && serverEntries.length > 0,
+  );
+  const updatableMcpCount = serverEntries.reduce(
+    (count, [id]) =>
+      count +
+      (mcpUpdateStates[id]?.data?.status === "update_available" ? 1 : 0),
+    0,
+  );
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
   const filteredServerEntries = useMemo(() => {
@@ -636,6 +687,40 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     }
   };
 
+  const handleUpdateMcpPackage = async (
+    event: React.MouseEvent,
+    id: string,
+    status: McpUpdateStatus,
+  ) => {
+    event.stopPropagation();
+    if (updatingMcpPackageId) return;
+    setUpdatingMcpPackageId(id);
+    try {
+      const next = await updatePackageMutation.mutateAsync(id);
+      toast.success(
+        t("mcpPage.update.success", {
+          defaultValue: "{{name}} 已更新到 {{version}}",
+          name: next.packageName ?? status.packageName ?? id,
+          version:
+            next.currentVersion ??
+            next.latestVersion ??
+            status.latestVersion ??
+            "?",
+        }),
+      );
+    } catch (error) {
+      toast.error(
+        t("mcpPage.update.failed", {
+          defaultValue: "更新 {{name}} 失败：{{error}}",
+          name: status.packageName ?? id,
+          error: extractErrorMessage(error) || String(error),
+        }),
+      );
+    } finally {
+      setUpdatingMcpPackageId(null);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteId || !beginWrite(true)) return;
     const id = deleteId;
@@ -685,6 +770,113 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
   const hasServers = serverEntries.length > 0;
   const showList = !isLoading && !isError && hasServers;
+
+  const renderVersionCell = (id: string, server: McpServer) => {
+    const updateState = mcpUpdateStates[id];
+    const updateStatus = updateState?.data;
+    const npmCandidate = looksLikeNpmMcpServer(server);
+    const supported = Boolean(
+      updateStatus?.supported && updateStatus.packageName,
+    );
+    if (!supported) {
+      if (npmCandidate && (updateState?.isPending || updateState?.isFetching)) {
+        return (
+          <div className="flex w-[9rem] shrink-0 flex-col gap-0.5 pe-3">
+            <span className="font-mono text-body font-medium tabular-nums text-fg-3">
+              —
+            </span>
+            <span className="flex items-center gap-1 text-caption text-fg-3">
+              <Loader2
+                aria-hidden="true"
+                className="h-3 w-3 animate-spin motion-reduce:animate-none"
+              />
+              {t("mcpPage.update.checking", {
+                defaultValue: "检测更新中…",
+              })}
+            </span>
+          </div>
+        );
+      }
+      if (npmCandidate && updateState?.isError) {
+        return (
+          <div className="flex w-[9rem] shrink-0 flex-col gap-0.5 pe-3">
+            <span className="font-mono text-body font-medium tabular-nums text-fg-3">
+              —
+            </span>
+            <span
+              className="truncate text-caption text-fg-3"
+              title={
+                extractErrorMessage(updateState.error) ||
+                String(updateState.error ?? "")
+              }
+            >
+              {t("mcpPage.update.unknownShort", {
+                defaultValue: "无法检测",
+              })}
+            </span>
+          </div>
+        );
+      }
+      return (
+        <div className="flex w-[9rem] shrink-0 items-center pe-3">
+          <span
+            className="text-caption text-fg-3"
+            title={t("mcpPage.update.notNpm", {
+              defaultValue: "非 npm 安装的 MCP",
+            })}
+          >
+            —
+          </span>
+        </div>
+      );
+    }
+    const currentLabel =
+      updateStatus?.currentVersion ?? updateStatus?.declaredVersion ?? "—";
+    const statusLine = updateState?.isFetching ? (
+      <span className="flex items-center gap-1 text-caption text-fg-3">
+        <Loader2
+          aria-hidden="true"
+          className="h-3 w-3 animate-spin motion-reduce:animate-none"
+        />
+        {t("mcpPage.update.checking", { defaultValue: "检测更新中…" })}
+      </span>
+    ) : updateStatus?.status === "update_available" ? (
+      <span
+        className="truncate text-caption text-warning-text"
+        title={updateStatus.error ?? undefined}
+      >
+        {t("mcpPage.update.availableShort", {
+          defaultValue: "有更新 {{latest}}",
+          latest: updateStatus.latestVersion ?? "?",
+        })}
+      </span>
+    ) : updateStatus?.status === "up_to_date" ? (
+      <span
+        className="truncate text-caption text-fg-2"
+        title={updateStatus.error ?? undefined}
+      >
+        {t("mcpPage.update.upToDateShort", { defaultValue: "已是最新" })}
+      </span>
+    ) : (
+      <span
+        className="truncate text-caption text-fg-3"
+        title={updateStatus?.error ?? undefined}
+      >
+        {t("mcpPage.update.unknownShort", { defaultValue: "无法检测" })}
+      </span>
+    );
+    return (
+      <div
+        className="flex w-[9rem] shrink-0 flex-col gap-0.5 pe-3"
+        title={updateStatus?.packageName}
+      >
+        <span className="truncate font-mono text-body font-medium tabular-nums text-fg-1">
+          {currentLabel}
+        </span>
+        {statusLine}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -791,6 +983,55 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   })
                 : t("mcpPage.count", { count: serverEntries.length })}
             </span>
+            <Button
+              type="button"
+              variant="quiet"
+              size="compact"
+              className="h-7 shrink-0 gap-1 px-2"
+              disabled={isFetchingMcpUpdates}
+              aria-label={t("mcpPage.update.refresh", {
+                defaultValue: "检查更新",
+              })}
+              title={
+                isMcpUpdateError
+                  ? extractErrorMessage(mcpUpdateError) ||
+                    t("mcpPage.update.refreshFailed", {
+                      defaultValue: "检查更新失败",
+                    })
+                  : t("mcpPage.update.refreshHint", {
+                      defaultValue: "重新检测 npm 安装 MCP 的版本与更新",
+                    })
+              }
+              onClick={() => void refreshMcpUpdates()}
+            >
+              {isFetchingMcpUpdates ? (
+                <Loader2
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                />
+              ) : (
+                <RefreshCw
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5"
+                  strokeWidth={1.5}
+                />
+              )}
+              {isFetchingMcpUpdates
+                ? t("mcpPage.update.refreshing", {
+                    defaultValue: "检查中...",
+                  })
+                : t("mcpPage.update.refresh", {
+                    defaultValue: "检查更新",
+                  })}
+            </Button>
+            {updatableMcpCount > 0 && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning-text">
+                {t("mcpPage.update.updatableCount", {
+                  defaultValue: "可更新 {{count}} 个",
+                  count: updatableMcpCount,
+                })}
+              </span>
+            )}
             <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
               {t("mcpPage.overwriteNote")}
             </span>
@@ -959,10 +1200,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
               className="min-h-0 overflow-auto scroll-stable rounded-panel border border-border bg-surface"
             >
               <MatrixColumnHighlight>
-                <div className="min-w-[560px]">
+                <div className="min-w-[760px]">
                   <div className="sticky top-0 z-10 flex h-11 items-center border-b border-border bg-subtle pe-2 ps-4">
                     <span className="min-w-0 flex-1 text-caption font-semibold text-fg-2">
                       {t("mcpPage.columnName")}
+                    </span>
+                    <span className="w-[9rem] shrink-0 pe-3 text-caption font-semibold text-fg-2">
+                      {t("mcpPage.versionColumn", { defaultValue: "版本" })}
                     </span>
                     <div className="flex shrink-0">
                       {appIds.map((app) => {
@@ -994,7 +1238,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                         );
                       })}
                     </div>
-                    <span aria-hidden="true" className="w-16 shrink-0" />
+                    <span aria-hidden="true" className="w-[8.5rem] shrink-0" />
                   </div>
 
                   {filteredServerEntries.length === 0 ? (
@@ -1126,6 +1370,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                 )}
                               </div>
                             </div>
+                            {renderVersionCell(id, server)}
                             <div className="flex shrink-0">
                               {appIds.map((app) => {
                                 const failure = fails[failKey(id, app)];
@@ -1153,9 +1398,87 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                               })}
                             </div>
                             <div
-                              className="flex w-16 shrink-0 justify-end gap-1"
+                              className="flex w-[8.5rem] shrink-0 items-center justify-end gap-1"
                               onClick={(event) => event.stopPropagation()}
                             >
+                              {(() => {
+                                const updateStatus = mcpUpdateStates[id]?.data;
+                                if (
+                                  !updateStatus?.supported ||
+                                  !updateStatus.packageName ||
+                                  updateStatus.status !== "update_available"
+                                ) {
+                                  return (
+                                    <span
+                                      aria-hidden="true"
+                                      className="inline-block w-[4.5rem] shrink-0"
+                                    />
+                                  );
+                                }
+                                const isUpdating = updatingMcpPackageId === id;
+                                return (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="compact"
+                                    className="h-7 w-[4.5rem] shrink-0 px-1.5 text-caption"
+                                    aria-label={
+                                      isUpdating
+                                        ? t("mcpPage.update.updating", {
+                                            defaultValue: "更新中...",
+                                          })
+                                        : t("mcpPage.update.actionFor", {
+                                            defaultValue:
+                                              "更新 {{name}} 到 {{version}}",
+                                            name: updateStatus.packageName,
+                                            version:
+                                              updateStatus.latestVersion ?? "?",
+                                          })
+                                    }
+                                    title={
+                                      isUpdating
+                                        ? t("mcpPage.update.updating", {
+                                            defaultValue: "更新中...",
+                                          })
+                                        : t("mcpPage.update.actionFor", {
+                                            defaultValue:
+                                              "更新 {{name}} 到 {{version}}",
+                                            name: updateStatus.packageName,
+                                            version:
+                                              updateStatus.latestVersion ?? "?",
+                                          })
+                                    }
+                                    aria-busy={isUpdating || undefined}
+                                    disabled={
+                                      updatingMcpPackageId !== null ||
+                                      controlsDisabled
+                                    }
+                                    onClick={(event) =>
+                                      void handleUpdateMcpPackage(
+                                        event,
+                                        id,
+                                        updateStatus,
+                                      )
+                                    }
+                                  >
+                                    {isUpdating ? (
+                                      <span className="inline-flex items-center gap-1">
+                                        <Loader2
+                                          aria-hidden="true"
+                                          className="h-3 w-3 animate-spin motion-reduce:animate-none"
+                                        />
+                                        {t("mcpPage.update.updatingShort", {
+                                          defaultValue: "更新中",
+                                        })}
+                                      </span>
+                                    ) : (
+                                      t("mcpPage.update.action", {
+                                        defaultValue: "更新",
+                                      })
+                                    )}
+                                  </Button>
+                                );
+                              })()}
                               <HoverTip content={t("common.edit")}>
                                 <Button
                                   type="button"

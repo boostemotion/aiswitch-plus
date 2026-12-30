@@ -18,6 +18,7 @@ import {
   getWorkBuddyModelOwners,
   listProviders,
   listSessions,
+  findSession,
   searchSessionContent,
   resetProviderState,
   setCurrentProviderId,
@@ -107,6 +108,26 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/get_unreadable_providers`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_unreadable_mcp_servers`, () => success([])),
+
+  http.post(`${TAURI_ENDPOINT}/get_mcp_update_status`, async ({ request }) => {
+    const { serverId } = await withJson<{ serverId?: string }>(request);
+    return success({
+      serverId: serverId ?? "",
+      supported: false,
+      updateAvailable: false,
+      status: "unsupported",
+    });
+  }),
+  http.post(`${TAURI_ENDPOINT}/get_all_mcp_update_statuses`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/update_mcp_package`, async ({ request }) => {
+    const { serverId } = await withJson<{ serverId?: string }>(request);
+    return success({
+      serverId: serverId ?? "",
+      supported: false,
+      updateAvailable: false,
+      status: "unsupported",
+    });
+  }),
 
   http.post(`${TAURI_ENDPOINT}/workbuddy_model_owners`, () =>
     success(getWorkBuddyModelOwners()),
@@ -227,6 +248,14 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/open_external`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/list_sessions`, () => success(listSessions())),
+
+  http.post(`${TAURI_ENDPOINT}/find_session`, async ({ request }) => {
+    const { providerId, sessionId } = await withJson<{
+      providerId: string;
+      sessionId: string;
+    }>(request);
+    return success(findSession(providerId, sessionId));
+  }),
 
   http.post(`${TAURI_ENDPOINT}/sync_session_index`, () => {
     const total = listSessions().length;
