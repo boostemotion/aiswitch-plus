@@ -1151,12 +1151,13 @@ function App() {
   const openSessionHistory = (target: {
     project: string;
     sessionId: string;
+    appId?: string;
   }) => {
     if (managementBusyRef.current) return;
     const navigate = () => {
       closeProviderPanels();
       setSessionTarget({
-        appId: "pi",
+        appId: target.appId ?? "pi",
         sessionId: target.sessionId,
         projectDir: target.project,
         returnTo: "collab",

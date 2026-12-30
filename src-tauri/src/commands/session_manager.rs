@@ -141,6 +141,23 @@ fn list_session_title_overrides_inner(
     Ok(entries)
 }
 
+pub(crate) fn find_session_inner(
+    db: &crate::database::Database,
+    provider_id: &str,
+    session_id: &str,
+) -> Result<Option<session_manager::SessionMeta>, String> {
+    let provider_id = provider_id.trim();
+    let session_id = session_id.trim();
+    if provider_id.is_empty() || session_id.is_empty() {
+        return Err("会话来源和会话 ID 不能为空".to_string());
+    }
+    let mut sessions = session_manager::scan_sessions_with_status_including_hidden().sessions;
+    apply_session_title_overrides(&mut sessions, db);
+    Ok(sessions
+        .into_iter()
+        .find(|session| session.provider_id == provider_id && session.session_id == session_id))
+}
+
 #[tauri::command]
 pub async fn list_sessions(
     state: tauri::State<'_, crate::store::AppState>,
@@ -150,6 +167,23 @@ pub async fn list_sessions(
         .await
         .map_err(|e| format!("Failed to scan sessions: {e}"))?;
     Ok(sessions)
+}
+
+/// Resolve one session by provider and id even when it is hidden from the
+/// history list (child sessions and collab workers); does not alter listing.
+#[tauri::command]
+pub async fn find_session(
+    state: tauri::State<'_, crate::store::AppState>,
+    providerId: String,
+    sessionId: String,
+) -> Result<Option<session_manager::SessionMeta>, String> {
+    let db = state.db.clone();
+    if providerId.trim().is_empty() || sessionId.trim().is_empty() {
+        return Err("会话来源和会话 ID 不能为空".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || find_session_inner(&db, &providerId, &sessionId))
+        .await
+        .map_err(|e| format!("Failed to find session: {e}"))?
 }
 
 #[tauri::command]

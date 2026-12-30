@@ -42,8 +42,8 @@ const toggleFixedProject = async (name: RegExp) => {
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
-  bridgeVersion: "1.12.0",
-  installedBridgeVersion: "1.12.0",
+  bridgeVersion: "1.13.0",
+  installedBridgeVersion: "1.13.0",
   bridgePath: "C:/Users/test/.aiswitch-collab/aiswitch-collab.mjs",
   stateDir: "C:/Users/test/.aiswitch-collab",
   nodeVersion: "v24.0.0",
@@ -86,6 +86,24 @@ const baseStatus = {
       access: "exclusive",
     },
     {
+      name: "coder-frontend",
+      description: "Implement frontend React/TypeScript changes.",
+      prompt: "You are the coder-frontend worker.",
+      access: "exclusive",
+    },
+    {
+      name: "coder-backend",
+      description: "Implement Rust/Tauri backend changes.",
+      prompt: "You are the coder-backend worker.",
+      access: "exclusive",
+    },
+    {
+      name: "coder-docs",
+      description: "Update documentation and release materials.",
+      prompt: "You are the coder-docs worker.",
+      access: "exclusive",
+    },
+    {
       name: "explore",
       description: "Inspect the codebase without modifying files.",
       prompt: "You are the explore worker.",
@@ -98,8 +116,8 @@ const baseStatus = {
       label: "Codex",
       installed: true,
       outdated: false,
-      skillVersion: "1.12.0",
-      installedSkillVersion: "1.12.0",
+      skillVersion: "1.13.0",
+      installedSkillVersion: "1.13.0",
       path: "C:/Users/test/.codex/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -107,8 +125,8 @@ const baseStatus = {
       label: "Claude Code",
       installed: true,
       outdated: false,
-      skillVersion: "1.12.0",
-      installedSkillVersion: "1.12.0",
+      skillVersion: "1.13.0",
+      installedSkillVersion: "1.13.0",
       path: "C:/Users/test/.claude/skills/aiswitch-collab/SKILL.md",
     },
     {
@@ -116,8 +134,8 @@ const baseStatus = {
       label: "OpenCode",
       installed: true,
       outdated: false,
-      skillVersion: "1.12.0",
-      installedSkillVersion: "1.12.0",
+      skillVersion: "1.13.0",
+      installedSkillVersion: "1.13.0",
       path: "C:/Users/test/.config/opencode/skills/aiswitch-collab/SKILL.md",
     },
   ],
@@ -401,8 +419,8 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     // 已结束任务只显示任务状态，不长期保留历史唤醒投递结果。
     expect(screen.queryByText(/唤醒 已唤醒/)).not.toBeInTheDocument();
-    expect(screen.getByText("桥接器版本 1.12.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.12.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.13.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.13.0")).toHaveLength(3);
     const currentButton = screen.getByRole("button", { name: "已是最新" });
     expect(currentButton).toBeDisabled();
     fireEvent.click(currentButton);
@@ -608,10 +626,10 @@ describe("CollabAgentPage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText("桥接器版本 unknown -> 1.12.0"),
+      screen.getByText("桥接器版本 unknown -> 1.13.0"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Skill 版本 unknown -> 1.12.0"),
+      screen.getByText("Skill 版本 unknown -> 1.13.0"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "更新 Skill" }),
@@ -634,24 +652,24 @@ describe("CollabAgentPage", () => {
   it("treats a newer locally installed bridge and skills as ready instead of downgrading", async () => {
     mockApi({
       bridgeVersion: "1.10.0",
-      installedBridgeVersion: "1.12.0",
+      installedBridgeVersion: "1.13.0",
       bridgeOutdated: false,
       apps: baseStatus.apps.map((app) => ({
         ...app,
         skillVersion: "1.10.0",
-        installedSkillVersion: "1.12.0",
+        installedSkillVersion: "1.13.0",
         outdated: false,
       })),
     });
     renderPage();
     expect(await screen.findAllByText("本地较新")).toHaveLength(4);
     expect(screen.queryByText("需更新")).not.toBeInTheDocument();
-    expect(screen.queryByText(/1\.12\.0 -> 1\.10\.0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/1\.13\.0 -> 1\.10\.0/)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/桥接器版本 1\.12\.0（本地较新，高于内置 1\.10\.0）/),
+      screen.getByText(/桥接器版本 1\.13\.0（本地较新，高于内置 1\.10\.0）/),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByText(/Skill 版本 1\.12\.0（本地较新，高于内置 1\.10\.0）/),
+      screen.getAllByText(/Skill 版本 1\.13\.0（本地较新，高于内置 1\.10\.0）/),
     ).toHaveLength(3);
     expect(screen.getByRole("button", { name: "已是最新" })).toBeDisabled();
     expect(
@@ -678,8 +696,8 @@ describe("CollabAgentPage", () => {
     expect(
       (await screen.findAllByText("需更新")).length,
     ).toBeGreaterThanOrEqual(4);
-    expect(screen.getByText("桥接器版本 1.10.0 -> 1.12.0")).toBeInTheDocument();
-    expect(screen.getAllByText("Skill 版本 1.10.0 -> 1.12.0")).toHaveLength(3);
+    expect(screen.getByText("桥接器版本 1.10.0 -> 1.13.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Skill 版本 1.10.0 -> 1.13.0")).toHaveLength(3);
     expect(
       screen.getByRole("button", { name: "更新全部" }),
     ).toBeInTheDocument();
@@ -700,7 +718,7 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     expect(
-      await screen.findByText("桥接器版本 abc -> 1.12.0"),
+      await screen.findByText("桥接器版本 abc -> 1.13.0"),
     ).toBeInTheDocument();
     expect(screen.getAllByText("需更新").length).toBeGreaterThanOrEqual(1);
   });
@@ -1058,9 +1076,31 @@ describe("CollabAgentPage", () => {
       screen.queryByRole("button", { name: "收起角色定义" }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("You are the coder worker.")).toBeInTheDocument();
+    expect(
+      screen.getByText("You are the coder-frontend worker."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("You are the coder-backend worker."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("You are the coder-docs worker."),
+    ).toBeInTheDocument();
     expect(screen.getByText("You are the explore worker.")).toBeInTheDocument();
-    expect(screen.getByText("独占（可写/执行）")).toBeInTheDocument();
-    expect(screen.getByText("只读（并行）")).toBeInTheDocument();
+    expect(
+      screen.getByText("Implement frontend React/TypeScript changes."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Implement Rust/Tauri backend changes."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Update documentation and release materials."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("独占（可写/执行）").length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText("只读（并行）").length).toBeGreaterThanOrEqual(
+      1,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "添加角色" }));
     expect(screen.getByLabelText("角色名称")).toBeInTheDocument();
@@ -1160,6 +1200,153 @@ describe("CollabAgentPage", () => {
     );
   });
 
+  it("filters primary model options by typed keywords and selects a filtered model", async () => {
+    renderPage();
+    const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent(
+        "com / deepseek/deepseek-v4.1-flash",
+      ),
+    );
+    fireEvent.click(modelSelect);
+    const search = await screen.findByPlaceholderText("搜索模型…");
+
+    fireEvent.change(search, { target: { value: "OPENAI gpt" } });
+    expect(
+      screen.getByRole("option", { name: "openai / gpt-5.4" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", {
+        name: "anthropic / claude-sonnet",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", {
+        name: "com / deepseek/deepseek-v4.1-flash",
+      }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "claude" } });
+    expect(
+      screen.getByRole("option", { name: "anthropic / claude-sonnet" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "openai / gpt-5.4" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "openai gpt-5.4" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent("openai / gpt-5.4"),
+    );
+    expect(screen.queryByPlaceholderText("搜索模型…")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "思考档位" }),
+    ).toHaveTextContent("high");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
+        provider: "openai",
+        model: "gpt-5.4",
+        thinking: "high",
+        fallbackProvider: "",
+        fallbackModel: "",
+        fallbackThinking: "",
+        fallbackAfterConsecutiveFailures: 5,
+      }),
+    );
+  });
+
+  it("shows no matching models, closes on Escape, and resets search on reopen", async () => {
+    renderPage();
+    const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent(
+        "com / deepseek/deepseek-v4.1-flash",
+      ),
+    );
+    fireEvent.click(modelSelect);
+    const search = await screen.findByPlaceholderText("搜索模型…");
+    fireEvent.change(search, { target: { value: "not-a-model" } });
+    expect(screen.getByText("没有匹配的模型")).toBeInTheDocument();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(modelSelect).toHaveTextContent("com / deepseek/deepseek-v4.1-flash");
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByPlaceholderText("搜索模型…"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(modelSelect).toHaveTextContent("com / deepseek/deepseek-v4.1-flash");
+
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 220)));
+    fireEvent.click(modelSelect);
+    const reopenedSearch = await screen.findByPlaceholderText("搜索模型…");
+    expect(reopenedSearch).toHaveValue("");
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+
+  it("filters fallback model options and saves the selected fallback", async () => {
+    renderPage();
+    const fallbackSelect = await screen.findByRole("combobox", {
+      name: "备用模型",
+    });
+    expect(fallbackSelect).toHaveTextContent("不使用备用模型");
+    fireEvent.click(fallbackSelect);
+    const search = await screen.findByPlaceholderText("搜索模型…");
+
+    fireEvent.change(search, { target: { value: "ANTHROPIC" } });
+    expect(
+      screen.getByRole("option", { name: "anthropic / claude-sonnet" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "openai / gpt-5.4" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "不使用备用模型" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nothing" } });
+    expect(screen.getByText("没有匹配的模型")).toBeInTheDocument();
+    expect(fallbackSelect).toHaveTextContent("不使用备用模型");
+
+    fireEvent.change(search, { target: { value: "anthropic" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: "anthropic / claude-sonnet" }),
+    );
+    expect(fallbackSelect).toHaveTextContent("anthropic / claude-sonnet");
+    expect(
+      screen.getByRole("combobox", { name: "备用模型思考档位" }),
+    ).not.toBeDisabled();
+
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 220)));
+    fireEvent.click(fallbackSelect);
+    const reopenedSearch = await screen.findByPlaceholderText("搜索模型…");
+    expect(reopenedSearch).toHaveValue("");
+    expect(
+      screen.getByRole("option", { name: "openai / gpt-5.4" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "不使用备用模型" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(reopenedSearch, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() =>
+      expect(api.invoke).toHaveBeenCalledWith("save_collab_config", {
+        provider: "com",
+        model: "deepseek/deepseek-v4.1-flash",
+        thinking: "high",
+        fallbackProvider: "anthropic",
+        fallbackModel: "claude-sonnet",
+        fallbackThinking: "high",
+        fallbackAfterConsecutiveFailures: 5,
+      }),
+    );
+  });
+
   it("keeps the current model and thinking when loading the Pi model list fails", async () => {
     mockApi({}, { modelsError: new Error("pi failed") });
     renderPage();
@@ -1219,6 +1406,45 @@ describe("CollabAgentPage", () => {
         fallbackAfterConsecutiveFailures: 3,
       }),
     );
+  });
+
+  it("places both thinking selectors in one row before the fallback threshold", async () => {
+    renderPage();
+    const modelSelect = await screen.findByRole("combobox", { name: "模型" });
+    await waitFor(() =>
+      expect(modelSelect).toHaveTextContent(
+        "com / deepseek/deepseek-v4.1-flash",
+      ),
+    );
+    const primaryThinking = screen.getByRole("combobox", {
+      name: "思考档位",
+    });
+    const fallbackThinking = screen.getByRole("combobox", {
+      name: "备用模型思考档位",
+    });
+    const threshold = screen.getByRole("spinbutton", {
+      name: "连续失败切换阈值",
+    });
+
+    const thinkingRow = primaryThinking.parentElement?.parentElement;
+    expect(thinkingRow).not.toBeNull();
+    expect(thinkingRow).toBe(fallbackThinking.parentElement?.parentElement);
+    expect(thinkingRow).toHaveClass("grid", "md:grid-cols-2", "md:col-span-2");
+    expect(thinkingRow).not.toContainElement(threshold);
+    expect(
+      thinkingRow!.compareDocumentPosition(threshold) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const thresholdRow = threshold.closest(".md\\:col-span-2");
+    expect(thresholdRow).not.toBeNull();
+    expect(thresholdRow).not.toBe(thinkingRow);
+    expect(
+      thinkingRow!.compareDocumentPosition(thresholdRow!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("桥接器路径")).toBeInTheDocument();
+    expect(screen.getByText("状态目录")).toBeInTheDocument();
   });
 
   it("warns and ignores a fallback model identical to the primary model", async () => {
@@ -1938,7 +2164,7 @@ describe("CollabAgentPage", () => {
     expect(screen.queryByText("独占可写/执行")).not.toBeInTheDocument();
   });
 
-  it("places the main agent launch and copy buttons in the project group header immediately before the session summary", async () => {
+  it("aligns copy, launch and summary in fixed grid columns before the summary text", async () => {
     mockApi({
       workerCount: 3,
       workers: [
@@ -1964,16 +2190,30 @@ describe("CollabAgentPage", () => {
     await toggleFixedProject(/D:\/project/);
 
     const summary = await screen.findByText(/3 个会话/);
-    const header = summary.parentElement!;
-    const launch = within(header).getByRole("button", {
+    const actions = summary.parentElement!;
+    const home = within(actions).getByRole("button", {
+      name: "打开 project 的主页",
+    });
+    const launch = within(actions).getByRole("button", {
       name: "一键启动主代理会话",
     });
-    const copy = within(header).getByRole("button", {
+    const copy = within(actions).getByRole("button", {
       name: "复制主代理恢复命令",
     });
-    const actions = launch.parentElement!;
-    // 复制/启动按钮组紧邻摘要左侧，且都在摘要之前渲染。
-    expect(actions.nextElementSibling).toBe(summary);
+    // 整行占满、右侧操作区固定列贴右：打开主页/复制/启动/摘要在各项目行对齐。
+    expect(actions).toHaveClass("grid");
+    expect(actions).toHaveClass("shrink-0", "ms-auto");
+    expect(actions).toHaveClass("grid-cols-[2rem_2rem_2rem_9.5rem]");
+    expect(Array.from(actions.children)).toEqual([home, copy, launch, summary]);
+    expect(home).toHaveClass("w-8", "px-0");
+    expect(home).toHaveTextContent("");
+    expect(home.querySelector("svg")).toBeInTheDocument();
+    expect(copy).toHaveClass("w-8");
+    expect(launch).toHaveClass("w-8");
+    expect(summary).toHaveClass("w-full", "truncate", "text-end");
+    const row = actions.parentElement!;
+    expect(row).toHaveClass("flex", "h-9", "w-full", "justify-between");
+    expect(row.querySelector("h3")).toHaveClass("min-w-0", "flex-1");
     expect(
       launch.compareDocumentPosition(summary) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1989,7 +2229,7 @@ describe("CollabAgentPage", () => {
     ).toHaveLength(1);
 
     const rows = screen.getAllByRole("link", {
-      name: /查看 .* 的会话历史/,
+      name: /打开 .* 的固定会话/,
     });
     expect(rows).toHaveLength(3);
     for (const row of rows) {
@@ -2000,6 +2240,52 @@ describe("CollabAgentPage", () => {
         within(row).queryByRole("button", { name: "复制主代理恢复命令" }),
       ).not.toBeInTheDocument();
     }
+  });
+
+  it("keeps the same fixed action columns across project groups with different name widths", async () => {
+    mockApi({
+      workerCount: 2,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/aiswitch-plus",
+          sessionId: "session-short",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/downloads/a-very-long-project-name",
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "session-long",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+    const summaries = await screen.findAllByText(/1 个会话/);
+    expect(summaries).toHaveLength(2);
+    const grids = summaries.map((summary) => summary.parentElement!);
+    for (const grid of grids) {
+      expect(grid).toHaveClass("grid", "ms-auto");
+      expect(grid).toHaveClass("grid-cols-[2rem_2rem_2rem_9.5rem]");
+      const home = within(grid).getByRole("button", {
+        name: /打开 .* 的主页/,
+      });
+      const copy = within(grid).getByRole("button", {
+        name: "复制主代理恢复命令",
+      });
+      const launch = within(grid).getByRole("button", {
+        name: "一键启动主代理会话",
+      });
+      const summary = grid.children[3];
+      expect(Array.from(grid.children)).toEqual([home, copy, launch, summary]);
+      expect(home).toHaveClass("w-8");
+      expect(copy).toHaveClass("w-8");
+      expect(launch).toHaveClass("w-8");
+      expect(summary).toHaveClass("text-end", "truncate");
+      expect(grid.parentElement).toHaveClass("w-full", "justify-between");
+    }
+    expect(new Set(grids.map((grid) => grid.className)).size).toBe(1);
   });
 
   it("copies the main agent resume command from a fixed session row instead of the worker session", async () => {
@@ -2101,8 +2387,14 @@ describe("CollabAgentPage", () => {
       name: "复制主代理恢复命令",
     });
     const launch = screen.getByRole("button", { name: "一键启动主代理会话" });
+    const home = screen.getByRole("button", { name: "打开 project 的主页" });
     expect(copy).toBeDisabled();
     expect(launch).toBeDisabled();
+    expect(home).toBeDisabled();
+    expect(home).toHaveAttribute(
+      "title",
+      "缺少主代理会话 ID，无法恢复主代理会话",
+    );
     expect(copy).toHaveAttribute(
       "title",
       "缺少主代理会话 ID，无法恢复主代理会话",
@@ -2113,16 +2405,44 @@ describe("CollabAgentPage", () => {
     );
   });
 
-  it("opens the fixed worker's Pi session history from the whole row without a dedicated button", async () => {
+  it("opens the main-agent conversation from the title bar and home button, while worker rows open their own fixed session", async () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
+    const toggle = await screen.findByRole("button", {
+      name: /D:\/project/,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    const projectTitle = screen.getByRole("button", {
+      name: "打开 project 的主代理对话",
+    });
+    fireEvent.click(projectTitle);
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      project: "D:/project",
+      sessionId: "codex-main-session-1",
+      appId: "codex",
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    const home = screen.getByRole("button", {
+      name: "打开 project 的主页",
+    });
+    expect(home).toBeEnabled();
+    fireEvent.click(home);
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // 折叠箭头只切换展开，不触发打开会话。
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+
     expect(
       screen.queryByRole("button", { name: "查看会话历史" }),
     ).not.toBeInTheDocument();
     const row = await screen.findByRole("link", {
-      name: "查看 coder 的会话历史",
+      name: "打开 coder 的固定会话",
     });
     expect(row).toHaveAttribute("tabindex", "0");
     expect(row).toHaveClass("cursor-pointer");
@@ -2130,16 +2450,67 @@ describe("CollabAgentPage", () => {
     expect(onOpenSession).toHaveBeenLastCalledWith({
       project: "D:/project",
       sessionId: "session-1",
+      appId: "pi",
     });
+    expect(onOpenSession).toHaveBeenCalledTimes(3);
 
     fireEvent.keyDown(row, { key: "Enter" });
-    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(onOpenSession).toHaveBeenCalledTimes(4);
     fireEvent.keyDown(row, { key: " " });
-    expect(onOpenSession).toHaveBeenCalledTimes(3);
+    expect(onOpenSession).toHaveBeenCalledTimes(5);
     expect(onOpenSession).toHaveBeenLastCalledWith({
       project: "D:/project",
       sessionId: "session-1",
+      appId: "pi",
     });
+  });
+
+  it("opens each worker row with its own session even when the main agent session is missing", async () => {
+    mockApi({
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          mainSessionId: "",
+          sessionId: "worker-session-coder",
+        },
+        {
+          ...baseStatus.workers[0],
+          role: "explore",
+          accessMode: "read-only",
+          mainSessionId: "",
+          sessionId: "worker-session-explore",
+        },
+      ],
+    });
+    const onOpenSession = vi.fn();
+    renderPage({ onOpenSession });
+    await selectCategory("固定会话");
+    await toggleFixedProject(/D:\/project/);
+
+    const home = screen.getByRole("button", {
+      name: "打开 project 的主页",
+    });
+    expect(home).toBeDisabled();
+
+    const coderRow = screen.getByRole("link", {
+      name: "打开 coder 的固定会话",
+    });
+    const exploreRow = screen.getByRole("link", {
+      name: "打开 explore 的固定会话",
+    });
+    fireEvent.click(coderRow);
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      project: "D:/project",
+      sessionId: "worker-session-coder",
+      appId: "pi",
+    });
+    fireEvent.click(exploreRow);
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      project: "D:/project",
+      sessionId: "worker-session-explore",
+      appId: "pi",
+    });
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
   });
 
   it("does not open session history when clicking inline actions and keeps launch/copy working", async () => {
@@ -2149,7 +2520,7 @@ describe("CollabAgentPage", () => {
     await selectCategory("固定会话");
     await toggleFixedProject(/D:\/project/);
     const row = await screen.findByRole("link", {
-      name: "查看 coder 的会话历史",
+      name: "打开 coder 的固定会话",
     });
 
     fireEvent.click(screen.getByRole("button", { name: "复制主代理恢复命令" }));

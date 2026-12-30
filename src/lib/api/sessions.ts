@@ -48,6 +48,14 @@ export const sessionsApi = {
     return await invoke("list_sessions");
   },
 
+  /** 按来源和 ID 直接查找会话（包括会话历史中隐藏的子代理/协作 Worker 会话） */
+  async findSession(
+    providerId: string,
+    sessionId: string,
+  ): Promise<SessionMeta | null> {
+    return await invoke("find_session", { providerId, sessionId });
+  },
+
   /** 后台同步正文索引；立即返回当前进度，之后的进度走 session-index-status 事件 */
   async syncContentIndex(): Promise<SessionIndexStatus> {
     return await invoke("sync_session_index");

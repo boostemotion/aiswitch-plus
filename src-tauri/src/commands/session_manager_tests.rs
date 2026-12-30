@@ -223,3 +223,52 @@ fn custom_session_title_persists_survives_rescan_and_never_touches_source_files(
     assert_eq!(list_session_title_overrides_inner(&db).unwrap().len(), 1);
     assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
 }
+#[test]
+#[serial_test::serial]
+fn find_session_inner_returns_hidden_collab_worker_while_list_sessions_hides_it() {
+    let _home = crate::test_support::TestHome::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    let agent_dir = crate::pi_config::get_pi_agent_dir().expect("pi agent dir");
+    let session_file = agent_dir
+        .join("sessions")
+        .join("project")
+        .join("worker-session.jsonl");
+    std::fs::create_dir_all(session_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &session_file,
+        "{\"type\":\"session\",\"version\":3,\"id\":\"worker-session\",\"cwd\":\"/work\"}\n\
+         {\"type\":\"message\",\"id\":\"root\",\"parentId\":null,\"message\":{\"role\":\"user\",\"content\":\"worker hidden question\"}}\n",
+    )
+    .unwrap();
+    let collab_projects = crate::config::get_home_dir()
+        .join(".aiswitch-collab")
+        .join("projects");
+    std::fs::create_dir_all(&collab_projects).unwrap();
+    std::fs::write(
+        collab_projects.join("worker.json"),
+        r#"{"project":"/work","role":"coder","sessionId":"worker-session"}"#,
+    )
+    .unwrap();
+
+    let db = crate::database::Database::init().unwrap();
+    let listed = list_sessions_inner(&db);
+    assert!(
+        !listed.iter().any(|session| {
+            session.provider_id == "pi" && session.session_id == "worker-session"
+        }),
+        "hidden collab worker must stay out of the default history list"
+    );
+
+    let found = find_session_inner(&db, "pi", "worker-session")
+        .expect("lookup should not fail")
+        .expect("hidden worker session should resolve directly");
+    assert_eq!(found.provider_id, "pi");
+    assert_eq!(found.session_id, "worker-session");
+    assert!(found.source_path.as_deref().is_some_and(|path| path
+        .replace('\\', "/")
+        .ends_with("sessions/project/worker-session.jsonl")));
+    assert!(find_session_inner(&db, "pi", "missing-session")
+        .expect("missing lookup should not fail")
+        .is_none());
+    assert!(find_session_inner(&db, "  ", "worker-session").is_err());
+}

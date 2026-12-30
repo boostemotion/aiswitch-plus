@@ -121,6 +121,23 @@ describe("sessionsApi · 阅读页命令（P2 契约）", () => {
     core.invoke.mockReset();
   });
 
+  it("findSession 按 provider 和 sessionId 直接查询隐藏会话", async () => {
+    const session = {
+      providerId: "pi",
+      sessionId: "worker-target",
+      title: "Hidden Worker",
+      sourcePath: "/mock/pi/worker.jsonl",
+    };
+    core.invoke.mockResolvedValue(session);
+    await expect(
+      sessionsApi.findSession("pi", "worker-target"),
+    ).resolves.toEqual(session);
+    expect(core.invoke).toHaveBeenCalledWith("find_session", {
+      providerId: "pi",
+      sessionId: "worker-target",
+    });
+  });
+
   it("streamMessages：传 onChunk Channel，chunk 回调给调用方", async () => {
     const chunks: TranscriptChunk[] = [];
     core.invoke.mockImplementation(

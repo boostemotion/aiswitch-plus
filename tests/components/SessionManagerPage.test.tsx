@@ -1315,6 +1315,141 @@ describe("SessionManagerPage", () => {
     discovery.mockRestore();
   });
 
+  it("opens a hidden collab worker target directly while keeping it out of the history list", async () => {
+    const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
+      status: "available",
+    });
+    const source = "/mock/pi/sessions/project/worker-target.jsonl";
+    const now = Date.now();
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "codex-session-1",
+          title: "Alpha Session",
+          projectDir: "/mock/codex",
+          sourcePath: "/mock/codex/session-1.jsonl",
+          lastActiveAt: now - HOUR,
+        },
+        {
+          providerId: "pi",
+          sessionId: "worker-target",
+          collabWorker: true,
+          title: "Hidden Worker Session",
+          projectDir: "/mock/pi-project",
+          sourcePath: source,
+          lastActiveAt: now,
+        },
+      ],
+      {
+        [`pi:${source}`]: [
+          {
+            role: "user",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "worker progress question" }],
+          },
+          {
+            role: "assistant",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "worker progress reply" }],
+          },
+        ],
+      },
+    );
+    const onReturnToSource = vi.fn();
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "pi",
+        sessionId: "worker-target",
+        projectDir: "D:\\mock\\pi-project",
+        returnTo: "collab",
+      },
+      onReturnToSource,
+    });
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Hidden Worker Session",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("worker progress question")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText("worker progress reply")).length,
+    ).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "返回协作代理" }));
+    expect(onReturnToSource).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("button", { name: "Hidden Worker Session" }),
+    ).not.toBeInTheDocument();
+    discovery.mockRestore();
+  });
+
+  it("shows an explicit error when a hidden target session cannot be read", async () => {
+    const findSpy = vi
+      .spyOn(sessionsApi, "findSession")
+      .mockRejectedValueOnce(new Error("permission denied"));
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "codex",
+        sessionId: "worker-unreadable",
+        projectDir: "/mock/codex",
+      },
+      onReturnToSource: vi.fn(),
+    });
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        expect.stringContaining("无法读取目标会话"),
+      ),
+    );
+    expect(toastErrorMock).toHaveBeenCalledWith(
+      expect.stringContaining("permission denied"),
+    );
+    findSpy.mockRestore();
+  });
+
+  it("opens a main-agent session target in the reader with collaboration return", async () => {
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "codex",
+        sessionId: "codex-session-1",
+        projectDir: "/mock/codex",
+        returnTo: "collab",
+      },
+      onReturnToSource: vi.fn(),
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Alpha Session" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "返回协作代理" }),
+    ).toBeInTheDocument();
+  });
+
+  it("gives a clear fallback notice when a collab session target is not in visible history", async () => {
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "codex",
+        sessionId: "missing-main-session",
+        projectDir: "/mock/codex",
+        returnTo: "collab",
+      },
+      onReturnToSource: vi.fn(),
+    });
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        expect.stringContaining("未在当前会话历史中找到该会话"),
+      ),
+    );
+    expect(
+      screen.getByRole("region", { name: "会话列表" }),
+    ).toBeInTheDocument();
+  });
+
   it("launches the resume command in the preferred terminal on Windows", async () => {
     platform.windows = true;
     setSettings({ preferredTerminal: "powershell" });

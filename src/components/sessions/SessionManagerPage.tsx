@@ -230,6 +230,7 @@ export function SessionManagerPage({
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   const [readerKey, setReaderKey] = useState<string | null>(null);
+  const [targetSession, setTargetSession] = useState<SessionMeta | null>(null);
   const handledSessionTargetRef = useRef<typeof sessionTarget>(null);
   // 点了行下方某条摘录打开的：跳到那条消息，而不是最相关的那条
   const [readerJump, setReaderJump] = useState<{
@@ -434,14 +435,17 @@ export function SessionManagerPage({
     [groupMode, projectGroups, matches],
   );
 
-  const readerSession = useMemo(
-    () =>
-      readerKey
-        ? (sessions.find((session) => getSessionKey(session) === readerKey) ??
-          null)
-        : null,
-    [sessions, readerKey],
-  );
+  const readerSession = useMemo(() => {
+    if (!readerKey) return null;
+    const visible = sessions.find(
+      (session) => getSessionKey(session) === readerKey,
+    );
+    if (visible) return visible;
+    if (targetSession && getSessionKey(targetSession) === readerKey) {
+      return targetSession;
+    }
+    return null;
+  }, [sessions, readerKey, targetSession]);
   const readerIndex = readerSession
     ? orderedSessions.findIndex(
         (session) => getSessionKey(session) === readerKey,
@@ -455,7 +459,8 @@ export function SessionManagerPage({
     }
   }, [readerKey, readerSession, isLoading]);
 
-  // 从协作代理的固定会话卡片跳转：等列表加载后选中对应 Pi 会话并打开阅读页。
+  // 从协作代理的固定会话卡片跳转：优先在可见列表里匹配；Worker / 子代理
+  // 会话可能被历史列表隐藏，此时按 provider + sessionId 直接向后端取详情打开阅读页。
   useEffect(() => {
     if (
       !sessionTarget ||
@@ -479,12 +484,46 @@ export function SessionManagerPage({
         : undefined) ??
       candidates[0] ??
       null;
-    if (!matched) return;
+    if (matched) {
+      handledSessionTargetRef.current = sessionTarget;
+      setQuery("");
+      setReaderJump(null);
+      setTargetSession(null);
+      setReaderKey(getSessionKey(matched));
+      return;
+    }
+    if (!isSuccess) return;
     handledSessionTargetRef.current = sessionTarget;
     setQuery("");
     setReaderJump(null);
-    setReaderKey(getSessionKey(matched));
-  }, [isLoading, sessionTarget, sessions]);
+    void sessionsApi
+      .findSession(sessionTarget.appId, sessionTarget.sessionId)
+      .then((found) => {
+        if (handledSessionTargetRef.current !== sessionTarget) return;
+        if (!found) {
+          setTargetSession(null);
+          toast.error(
+            t("sessionManager.targetSessionNotFound", {
+              defaultValue:
+                "未在当前会话历史中找到该会话；如果这是主代理会话，请返回协作代理使用一键启动或复制恢复命令",
+            }),
+          );
+          return;
+        }
+        setTargetSession(found);
+        setReaderKey(getSessionKey(found));
+      })
+      .catch((error) => {
+        if (handledSessionTargetRef.current !== sessionTarget) return;
+        setTargetSession(null);
+        toast.error(
+          t("sessionManager.targetSessionReadFailed", {
+            defaultValue: "无法读取目标会话：{{error}}",
+            error: extractErrorMessage(error) || String(error),
+          }),
+        );
+      });
+  }, [isLoading, isSuccess, sessionTarget, sessions, t]);
 
   // 从正文命中打开的会话：阅读页带上查询词，并跳到摘录所在的那条消息
   const readerHit = readerSession ? contentHitOf(readerSession) : undefined;
@@ -689,6 +728,7 @@ export function SessionManagerPage({
 
   const openReader = (session: SessionMeta, messageIndex?: number) => {
     const key = getSessionKey(session);
+    setTargetSession(null);
     setReaderJump(messageIndex === undefined ? null : { key, messageIndex });
     setReaderKey(key);
     focusSoon(["session-reader-back"]);
@@ -700,6 +740,7 @@ export function SessionManagerPage({
       return;
     }
     const key = readerKey;
+    setTargetSession(null);
     setReaderKey(null);
     // 阅读页里翻过上一个 / 下一个时，原来那行可能已经滚出虚拟列表：先滚回去再把焦点放回去
     window.setTimeout(() => {

@@ -199,10 +199,25 @@ vi.mock("@/components/collab/CollabAgentPage", () => ({
       <button onClick={() => onCategoryChange?.("workers")}>set-workers</button>
       <button
         onClick={() =>
-          onOpenSession?.({ project: "D:/mock/project", sessionId: "s1" })
+          onOpenSession?.({
+            project: "D:/mock/project",
+            sessionId: "s1",
+            appId: "pi",
+          })
         }
       >
         open-fixed-session
+      </button>
+      <button
+        onClick={() =>
+          onOpenSession?.({
+            project: "D:/mock/project",
+            sessionId: "main-s1",
+            appId: "codex",
+          })
+        }
+      >
+        open-main-session
       </button>
     </div>
   ),
@@ -212,6 +227,9 @@ vi.mock("@/components/sessions/SessionManagerPage", () => ({
     <div data-testid="sessions-page">
       <span data-testid="session-target">
         {sessionTarget?.sessionId ?? "list"}
+      </span>
+      <span data-testid="session-target-app">
+        {sessionTarget?.appId ?? "none"}
       </span>
       {sessionTarget ? (
         <button onClick={() => onReturnToSource?.()}>back-to-source</button>
@@ -1264,10 +1282,23 @@ describe("App integration with MSW", () => {
     fireEvent.click(screen.getByRole("button", { name: "open-fixed-session" }));
     expect(await screen.findByTestId("sessions-page")).toBeInTheDocument();
     expect(screen.getByTestId("session-target")).toHaveTextContent("s1");
+    expect(screen.getByTestId("session-target-app")).toHaveTextContent("pi");
 
     fireEvent.click(screen.getByRole("button", { name: "back-to-source" }));
     expect(await screen.findByTestId("collab-page")).toBeInTheDocument();
     expect(screen.getByTestId("collab-category")).toHaveTextContent("workers");
+  });
+
+  it("routes fixed-session main-agent opens to the sessions page with the main agent app id", async () => {
+    localStorage.setItem("cc-switch-last-view", "collab");
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    expect(await screen.findByTestId("collab-page")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "open-main-session" }));
+    expect(await screen.findByTestId("sessions-page")).toBeInTheDocument();
+    expect(screen.getByTestId("session-target")).toHaveTextContent("main-s1");
+    expect(screen.getByTestId("session-target-app")).toHaveTextContent("codex");
   });
 
   it("keeps the sessions page without a collab return target when opened directly", async () => {

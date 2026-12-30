@@ -15,6 +15,7 @@ import {
   Play,
   ChevronDown,
   FolderOpen,
+  House,
   Pencil,
   Plus,
   RefreshCw,
@@ -37,6 +38,10 @@ import {
 import { PageTabs } from "@/components/ui/page-tabs";
 import { HelpTip } from "@/components/ui/help-tip";
 import { SearchField } from "@/components/ui/search-field";
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from "@/components/ui/searchable-select";
 import {
   buildSessionResumeCommand,
   formatRelativeTime,
@@ -204,7 +209,11 @@ export function CollabAgentPage({
   initialExpandedQueueProjects,
   onExpandedQueueProjectsChange,
 }: {
-  onOpenSession?: (target: { project: string; sessionId: string }) => void;
+  onOpenSession?: (target: {
+    project: string;
+    sessionId: string;
+    appId?: string;
+  }) => void;
   initialCategory?: CollabCategory;
   onCategoryChange?: (category: CollabCategory) => void;
   initialExpandedProjects?: string[] | null;
@@ -651,6 +660,29 @@ export function CollabAgentPage({
     setSelectedFallbackProvider(match.provider);
     setSelectedFallbackModel(match.model);
   };
+  const modelSelectOptions: SearchableSelectOption[] = modelOptions.map(
+    (option) => ({
+      value: modelOptionValue(option.provider, option.model),
+      label: `${option.provider} / ${option.model}`,
+      keywords: [option.provider, option.model],
+    }),
+  );
+  const fallbackSelectOptions: SearchableSelectOption[] = [
+    {
+      value: NO_FALLBACK_VALUE,
+      label: t("collab.fallbackNone", {
+        defaultValue: "不使用备用模型",
+      }),
+      keywords: [t("collab.fallbackNone", { defaultValue: "不使用备用模型" })],
+    },
+    ...modelSelectOptions,
+  ];
+  const searchModelsPlaceholder = t("collab.searchModels", {
+    defaultValue: "搜索模型…",
+  });
+  const noMatchingModelsText = t("collab.noMatchingModels", {
+    defaultValue: "没有匹配的模型",
+  });
   const workerStatusLabel = (status?: string) => {
     switch (status) {
       case "queued":
@@ -799,14 +831,45 @@ export function CollabAgentPage({
   };
 
   const BUILTIN_READONLY_ROLE_NAMES = new Set(["explore", "reviewer"]);
-  const mainSessionCommandOf = (worker: CollabWorkerSummary) => {
-    const agent = (worker.mainAgent || worker.wakeAgent || "").toLowerCase();
+  const mainSessionTargetOf = (worker?: CollabWorkerSummary | null) => {
+    if (!worker) return null;
+    const agent = (worker.mainAgent || worker.wakeAgent || "")
+      .trim()
+      .toLowerCase();
     const sessionId = (worker.mainSessionId || "").trim();
     if (!sessionId || !/^[A-Za-z0-9._:-]+$/.test(sessionId)) return null;
-    if (agent === "codex") return `codex resume ${sessionId}`;
-    if (agent === "claude") return `claude --resume ${sessionId}`;
-    if (agent === "opencode") return `opencode -s ${sessionId}`;
-    return null;
+    if (agent !== "codex" && agent !== "claude" && agent !== "opencode") {
+      return null;
+    }
+    return { appId: agent, sessionId };
+  };
+  // Fixed Pi Worker rows open their own Pi session (which is hidden from the
+  // history list), not the project's main-agent conversation.
+  const workerSessionTargetOf = (worker: CollabWorkerSummary) => {
+    const sessionId = (worker.sessionId || "").trim();
+    if (!sessionId || !/^[A-Za-z0-9._:-]+$/.test(sessionId)) return null;
+    return { appId: "pi", sessionId };
+  };
+  const openWorkerSessionConversation = (
+    worker: CollabWorkerSummary,
+    project: string,
+  ) => {
+    const target = workerSessionTargetOf(worker);
+    if (!target || !onOpenSession) return;
+    const projectDir =
+      project === UNKNOWN_PROJECT_KEY ? "" : (worker.project ?? project);
+    onOpenSession({
+      project: projectDir,
+      sessionId: target.sessionId,
+      appId: target.appId,
+    });
+  };
+  const mainSessionCommandOf = (worker: CollabWorkerSummary) => {
+    const target = mainSessionTargetOf(worker);
+    if (!target) return null;
+    if (target.appId === "codex") return `codex resume ${target.sessionId}`;
+    if (target.appId === "claude") return `claude --resume ${target.sessionId}`;
+    return `opencode -s ${target.sessionId}`;
   };
   const portableMainSessionCommandOf = (worker: CollabWorkerSummary) => {
     const command = mainSessionCommandOf(worker);
@@ -884,6 +947,29 @@ export function CollabAgentPage({
       );
     }
   };
+  const openMainSessionConversation = (
+    worker: CollabWorkerSummary | undefined,
+    project: string,
+  ) => {
+    const target = mainSessionTargetOf(worker);
+    if (!target) {
+      toast.error(
+        t("collab.openMainSessionUnavailable", {
+          defaultValue: "无法打开主代理对话：缺少有效的主代理会话 ID",
+        }),
+      );
+      return;
+    }
+    if (!onOpenSession) return;
+    const projectDir =
+      project === UNKNOWN_PROJECT_KEY ? "" : (worker?.project ?? project);
+    onOpenSession({
+      project: projectDir,
+      sessionId: target.sessionId,
+      appId: target.appId,
+    });
+  };
+
   // 内置只读角色以当前角色定义为准：旧 state 里错误的 exclusive 不得盖过定义。
   const effectiveWorkerAccessMode = (worker: CollabWorkerSummary) => {
     const role = worker.role || "coder";
@@ -1127,39 +1213,20 @@ export function CollabAgentPage({
                     <div className="text-xs text-fg-3">
                       {t("collab.model", { defaultValue: "模型" })}
                     </div>
-                    <Select
+                    <SearchableSelect
                       value={selectedModelValue}
+                      options={modelSelectOptions}
                       onValueChange={handleModelChange}
-                    >
-                      <SelectTrigger
-                        aria-label={t("collab.model", {
-                          defaultValue: "模型",
-                        })}
-                        className="w-full"
-                      >
-                        <SelectValue
-                          placeholder={t("collab.chooseModel", {
-                            defaultValue: "选择模型",
-                          })}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {modelOptions.map((option) => (
-                          <SelectItem
-                            key={modelOptionValue(
-                              option.provider,
-                              option.model,
-                            )}
-                            value={modelOptionValue(
-                              option.provider,
-                              option.model,
-                            )}
-                          >
-                            {option.provider} / {option.model}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      aria-label={t("collab.model", {
+                        defaultValue: "模型",
+                      })}
+                      placeholder={t("collab.chooseModel", {
+                        defaultValue: "选择模型",
+                      })}
+                      searchPlaceholder={searchModelsPlaceholder}
+                      emptyText={noMatchingModelsText}
+                      className="w-full"
+                    />
                   </div>
                   <div className="min-w-0 space-y-1.5">
                     <div className="text-xs text-fg-3">
@@ -1167,44 +1234,20 @@ export function CollabAgentPage({
                         defaultValue: "备用模型",
                       })}
                     </div>
-                    <Select
+                    <SearchableSelect
                       value={selectedFallbackValue}
+                      options={fallbackSelectOptions}
                       onValueChange={handleFallbackChange}
-                    >
-                      <SelectTrigger
-                        aria-label={t("collab.fallbackModel", {
-                          defaultValue: "备用模型",
-                        })}
-                        className="w-full"
-                      >
-                        <SelectValue
-                          placeholder={t("collab.fallbackNone", {
-                            defaultValue: "不使用备用模型",
-                          })}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NO_FALLBACK_VALUE}>
-                          {t("collab.fallbackNone", {
-                            defaultValue: "不使用备用模型",
-                          })}
-                        </SelectItem>
-                        {modelOptions.map((option) => (
-                          <SelectItem
-                            key={`fallback-${modelOptionValue(
-                              option.provider,
-                              option.model,
-                            )}`}
-                            value={modelOptionValue(
-                              option.provider,
-                              option.model,
-                            )}
-                          >
-                            {option.provider} / {option.model}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      aria-label={t("collab.fallbackModel", {
+                        defaultValue: "备用模型",
+                      })}
+                      placeholder={t("collab.fallbackNone", {
+                        defaultValue: "不使用备用模型",
+                      })}
+                      searchPlaceholder={searchModelsPlaceholder}
+                      emptyText={noMatchingModelsText}
+                      className="w-full"
+                    />
                     {fallbackSameAsPrimary && (
                       <div className="text-xs text-warning-text">
                         {t("collab.fallbackSameAsPrimary", {
@@ -1213,89 +1256,93 @@ export function CollabAgentPage({
                       </div>
                     )}
                   </div>
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="text-xs text-fg-3">
-                      {t("collab.fallbackThreshold", {
-                        defaultValue: "连续失败切换阈值",
-                      })}
-                    </div>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={20}
-                      step={1}
-                      aria-label={t("collab.fallbackThreshold", {
-                        defaultValue: "连续失败切换阈值",
-                      })}
-                      value={fallbackThreshold}
-                      onChange={(event) =>
-                        setFallbackThreshold(event.target.value)
-                      }
-                      className="w-full"
-                    />
-                    <div className="text-caption text-fg-3">
-                      {t("collab.fallbackThresholdHint", {
-                        defaultValue:
-                          "主模型连续失败达到阈值后才切换备用模型，成功一次即清零计数",
-                      })}
-                    </div>
-                  </div>
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="text-xs text-fg-3">
-                      {t("collab.thinking", { defaultValue: "思考档位" })}
-                    </div>
-                    <Select
-                      value={selectedThinking}
-                      onValueChange={setSelectedThinking}
-                    >
-                      <SelectTrigger
-                        aria-label={t("collab.thinking", {
-                          defaultValue: "思考档位",
-                        })}
-                        className="w-full"
+                  <div className="grid min-w-0 gap-4 md:col-span-2 md:grid-cols-2">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="text-xs text-fg-3">
+                        {t("collab.thinking", { defaultValue: "思考档位" })}
+                      </div>
+                      <Select
+                        value={selectedThinking}
+                        onValueChange={setSelectedThinking}
                       >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {PI_THINKING_LEVELS.map((level) => (
-                          <SelectItem key={level} value={level}>
-                            {t(`pi.form.thinkingLevels.${level}`, {
-                              defaultValue: level,
-                            })}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="text-xs text-fg-3">
-                      {t("collab.fallbackThinking", {
-                        defaultValue: "备用模型思考档位",
-                      })}
+                        <SelectTrigger
+                          aria-label={t("collab.thinking", {
+                            defaultValue: "思考档位",
+                          })}
+                          className="w-full"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PI_THINKING_LEVELS.map((level) => (
+                            <SelectItem key={level} value={level}>
+                              {t(`pi.form.thinkingLevels.${level}`, {
+                                defaultValue: level,
+                              })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
-                    <Select
-                      value={selectedFallbackThinking}
-                      onValueChange={setSelectedFallbackThinking}
-                      disabled={!selectedFallbackModel}
-                    >
-                      <SelectTrigger
-                        aria-label={t("collab.fallbackThinking", {
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="text-xs text-fg-3">
+                        {t("collab.fallbackThinking", {
                           defaultValue: "备用模型思考档位",
                         })}
-                        className="w-full"
+                      </div>
+                      <Select
+                        value={selectedFallbackThinking}
+                        onValueChange={setSelectedFallbackThinking}
+                        disabled={!selectedFallbackModel}
                       >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {PI_THINKING_LEVELS.map((level) => (
-                          <SelectItem key={level} value={level}>
-                            {t(`pi.form.thinkingLevels.${level}`, {
-                              defaultValue: level,
-                            })}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                        <SelectTrigger
+                          aria-label={t("collab.fallbackThinking", {
+                            defaultValue: "备用模型思考档位",
+                          })}
+                          className="w-full"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PI_THINKING_LEVELS.map((level) => (
+                            <SelectItem key={level} value={level}>
+                              {t(`pi.form.thinkingLevels.${level}`, {
+                                defaultValue: level,
+                              })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className="min-w-0 md:col-span-2 md:grid md:grid-cols-2 md:gap-4">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="text-xs text-fg-3">
+                        {t("collab.fallbackThreshold", {
+                          defaultValue: "连续失败切换阈值",
+                        })}
+                      </div>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={20}
+                        step={1}
+                        aria-label={t("collab.fallbackThreshold", {
+                          defaultValue: "连续失败切换阈值",
+                        })}
+                        value={fallbackThreshold}
+                        onChange={(event) =>
+                          setFallbackThreshold(event.target.value)
+                        }
+                        className="w-full"
+                      />
+                      <div className="text-caption text-fg-3">
+                        {t("collab.fallbackThresholdHint", {
+                          defaultValue:
+                            "主模型连续失败达到阈值后才切换备用模型，成功一次即清零计数",
+                        })}
+                      </div>
+                    </div>
                   </div>
                   <Info
                     label={t("collab.bridgePath", {
@@ -1882,6 +1929,8 @@ export function CollabAgentPage({
                           projectGroup.workers.find((worker) =>
                             Boolean(mainSessionCommandOf(worker)),
                           ) ?? projectGroup.workers[0];
+                        const headerMainSessionTarget =
+                          mainSessionTargetOf(headerWorker);
                         const headerMainSessionCommand = headerWorker
                           ? mainSessionCommandOf(headerWorker)
                           : null;
@@ -1895,32 +1944,67 @@ export function CollabAgentPage({
                                 defaultValue:
                                   "缺少主代理会话 ID，无法恢复主代理会话",
                               });
+                        const openHeaderMainSession = () =>
+                          openMainSessionConversation(
+                            headerWorker,
+                            projectGroup.key,
+                          );
                         return (
                           <div key={projectGroup.key}>
-                            <div className="flex h-9 items-center gap-3 bg-subtle pe-3 ps-2.5">
-                              <h3 className="m-0 flex min-w-0 flex-1 text-body font-semibold text-fg-1">
+                            <div className="flex h-9 w-full items-center justify-between gap-2 bg-subtle pe-3 ps-2.5">
+                              <h3 className="m-0 flex min-w-0 flex-1 items-center gap-0.5 text-body font-semibold text-fg-1">
                                 <button
                                   type="button"
                                   aria-expanded={projectOpen}
                                   aria-controls={projectContentId}
-                                  onClick={() =>
-                                    toggleProjectGroup(projectGroup.key)
-                                  }
+                                  aria-label={t("collab.toggleProject", {
+                                    defaultValue: "展开或收起 {{project}}",
+                                    project: projectGroup.key,
+                                  })}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    toggleProjectGroup(projectGroup.key);
+                                  }}
                                   title={
                                     projectGroup.key === UNKNOWN_PROJECT_KEY
                                       ? undefined
                                       : projectGroup.key
                                   }
-                                  className="flex h-7 w-full min-w-0 max-w-full items-center gap-2.5 rounded-control pe-2 ps-1.5 text-left font-semibold transition-colors hover:bg-selected"
+                                  className="flex h-7 w-6 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-selected"
                                 >
                                   <ChevronDown
                                     aria-hidden="true"
                                     strokeWidth={2}
                                     className={cn(
-                                      "h-4 w-4 shrink-0 text-fg-2 transition-transform duration-150",
+                                      "h-4 w-4 shrink-0 transition-transform duration-150",
                                       !projectOpen && "-rotate-90",
                                     )}
                                   />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={t(
+                                    "collab.openProjectMainSession",
+                                    {
+                                      defaultValue:
+                                        "打开 {{project}} 的主代理对话",
+                                      project: projectGroup.label,
+                                    },
+                                  )}
+                                  title={
+                                    headerMainSessionTarget
+                                      ? t("collab.openMainSessionHint", {
+                                          defaultValue:
+                                            "在会话历史中打开该项目的主代理对话",
+                                        })
+                                      : headerMainSessionMissingReason
+                                  }
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    openHeaderMainSession();
+                                  }}
+                                  className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-1.5 text-left font-semibold transition-colors hover:bg-selected"
+                                >
                                   <span className="shrink-0 whitespace-nowrap">
                                     {projectGroup.label}
                                   </span>
@@ -1931,11 +2015,36 @@ export function CollabAgentPage({
                                   )}
                                 </button>
                               </h3>
-                              <div className="flex shrink-0 items-center gap-0.5">
+                              {/* 整行右侧固定列：打开主页 / 复制 / 启动 / 摘要，所有项目行共享右边界的固定竖列。 */}
+                              <div className="ms-auto grid shrink-0 grid-cols-[2rem_2rem_2rem_9.5rem] items-center gap-1">
                                 <Button
                                   variant="ghost"
                                   size="compact"
-                                  className="px-2"
+                                  className="w-8 px-0"
+                                  aria-label={t("collab.openHomeForProject", {
+                                    defaultValue: "打开 {{project}} 的主页",
+                                    project: projectGroup.label,
+                                  })}
+                                  title={
+                                    headerMainSessionTarget
+                                      ? t("collab.openMainSessionHint", {
+                                          defaultValue:
+                                            "在会话历史中打开该项目的主代理对话",
+                                        })
+                                      : headerMainSessionMissingReason
+                                  }
+                                  disabled={!headerMainSessionTarget}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    openHeaderMainSession();
+                                  }}
+                                >
+                                  <House className="size-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="compact"
+                                  className="w-8 px-0"
                                   aria-label={t(
                                     "collab.copyMainSessionCommand",
                                     {
@@ -1962,7 +2071,7 @@ export function CollabAgentPage({
                                 <Button
                                   variant="ghost"
                                   size="compact"
-                                  className="px-2"
+                                  className="w-8 px-0"
                                   aria-label={t("collab.launchMainSession", {
                                     defaultValue: "一键启动主代理会话",
                                   })}
@@ -1993,27 +2102,27 @@ export function CollabAgentPage({
                                 >
                                   <Play className="size-4" />
                                 </Button>
+                                <span
+                                  className="min-w-0 w-full truncate whitespace-nowrap text-end text-caption tabular-nums text-fg-2"
+                                  title={
+                                    projectGroup.key === UNKNOWN_PROJECT_KEY
+                                      ? undefined
+                                      : projectGroup.key
+                                  }
+                                >
+                                  {t("collab.workerProjectGroupMeta", {
+                                    defaultValue: "{{count}} 个会话 · {{time}}",
+                                    count: projectGroup.workersCount,
+                                    time:
+                                      projectGroup.latestTime > 0
+                                        ? formatRelativeTime(
+                                            projectGroup.latestTime,
+                                            t,
+                                          )
+                                        : "-",
+                                  })}
+                                </span>
                               </div>
-                              <span
-                                className="min-w-0 max-w-[45%] shrink truncate whitespace-nowrap text-caption tabular-nums text-fg-2"
-                                title={
-                                  projectGroup.key === UNKNOWN_PROJECT_KEY
-                                    ? undefined
-                                    : projectGroup.key
-                                }
-                              >
-                                {t("collab.workerProjectGroupMeta", {
-                                  defaultValue: "{{count}} 个会话 · {{time}}",
-                                  count: projectGroup.workersCount,
-                                  time:
-                                    projectGroup.latestTime > 0
-                                      ? formatRelativeTime(
-                                          projectGroup.latestTime,
-                                          t,
-                                        )
-                                      : "-",
-                                })}
-                              </span>
                             </div>
                             {projectOpen && (
                               <div
@@ -2033,13 +2142,15 @@ export function CollabAgentPage({
                                   const lastActiveMs = worker.lastUsedAt
                                     ? Date.parse(worker.lastUsedAt)
                                     : NaN;
-                                  const openWorkerSession = onOpenSession
-                                    ? () =>
-                                        onOpenSession({
-                                          project: worker.project,
-                                          sessionId: worker.sessionId,
-                                        })
-                                    : undefined;
+                                  const openWorkerSession =
+                                    onOpenSession &&
+                                    workerSessionTargetOf(worker)
+                                      ? () =>
+                                          openWorkerSessionConversation(
+                                            worker,
+                                            projectGroup.key,
+                                          )
+                                      : undefined;
                                   return (
                                     <div
                                       key={
@@ -2057,11 +2168,14 @@ export function CollabAgentPage({
                                       }
                                       aria-label={
                                         openWorkerSession
-                                          ? t("collab.openSessionRowLabel", {
-                                              defaultValue:
-                                                "查看 {{role}} 的会话历史",
-                                              role: worker.role || "coder",
-                                            })
+                                          ? t(
+                                              "collab.openWorkerSessionRowLabel",
+                                              {
+                                                defaultValue:
+                                                  "打开 {{role}} 的固定会话",
+                                                role: worker.role || "coder",
+                                              },
+                                            )
                                           : undefined
                                       }
                                       onClick={openWorkerSession}

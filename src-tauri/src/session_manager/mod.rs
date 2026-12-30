@@ -194,7 +194,7 @@ fn is_hidden_history_session(session: &SessionMeta, collab_worker_ids: &HashSet<
     session.provider_id == "pi" && collab_worker_ids.contains(&session.session_id)
 }
 
-pub(crate) fn scan_sessions_with_status() -> SessionScan {
+fn scan_sessions_with_status_filtered(include_hidden: bool) -> SessionScan {
     use providers::utils::ScanStatus;
     let mut scan = SessionScan {
         sessions: Vec::new(),
@@ -226,10 +226,12 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
             }
         }
     });
-    let collab_ids = collab_worker_session_ids();
-    if !collab_ids.is_empty() {
-        scan.sessions
-            .retain(|meta| !is_hidden_history_session(meta, &collab_ids));
+    if !include_hidden {
+        let collab_ids = collab_worker_session_ids();
+        if !collab_ids.is_empty() {
+            scan.sessions
+                .retain(|meta| !is_hidden_history_session(meta, &collab_ids));
+        }
     }
     scan.sessions.sort_by(|a, b| {
         let a_ts = a.last_active_at.or(a.created_at).unwrap_or(0);
@@ -237,6 +239,16 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         b_ts.cmp(&a_ts)
     });
     scan
+}
+
+pub(crate) fn scan_sessions_with_status() -> SessionScan {
+    scan_sessions_with_status_filtered(false)
+}
+
+/// Lookup-only scan that keeps sessions hidden from the history list (for
+/// example collab worker sessions) so a direct target can still be opened.
+pub(crate) fn scan_sessions_with_status_including_hidden() -> SessionScan {
+    scan_sessions_with_status_filtered(true)
 }
 
 pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<SessionMessage>, String> {
