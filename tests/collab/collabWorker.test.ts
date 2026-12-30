@@ -1153,6 +1153,125 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(sent.json.code).toBe("INVALID_ROLE");
   });
 
+  it("ships split coder roles and keeps coder as explicit cross-domain fallback only", async () => {
+    const { root, project, env } = makeWorkspace();
+    const listed = runBridge(root, ["roles"], env);
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.roles.map((role: any) => role.name)).toEqual([
+      "coder",
+      "coder-frontend",
+      "coder-backend",
+      "coder-docs",
+      "builder",
+      "verifier",
+      "explore",
+      "reviewer",
+    ]);
+    const byName = Object.fromEntries(
+      listed.json.roles.map((role: any) => [role.name, role]),
+    );
+    expect(byName.coder.description).toContain("not the default role");
+    expect(byName.coder.prompt).toContain("not the default role");
+    expect(byName.coder.prompt).toContain("coder-frontend");
+    expect(byName["coder-frontend"]).toMatchObject({ access: "exclusive" });
+    expect(byName["coder-frontend"].prompt).toContain("src/components/**");
+    expect(byName["coder-frontend"].prompt).toContain(
+      "Do not modify src-tauri/**",
+    );
+    expect(byName["coder-backend"]).toMatchObject({ access: "exclusive" });
+    expect(byName["coder-backend"].prompt).toContain("src-tauri/**");
+    expect(byName["coder-backend"].prompt).toContain(
+      "Do not modify frontend components",
+    );
+    expect(byName["coder-docs"]).toMatchObject({ access: "exclusive" });
+    expect(byName["coder-docs"].prompt).toContain("docs/**");
+    expect(byName["coder-docs"].prompt).toContain("README*.md");
+    expect(byName["coder-docs"].prompt).toContain(
+      "Do not modify source code, tests, app version numbers",
+    );
+
+    for (const role of ["coder-frontend", "coder-backend", "coder-docs"]) {
+      const sent = send(
+        root,
+        project,
+        ["--role", role, "--prompt", `TASK_OK ${role}`, "--no-wake"],
+        env,
+      );
+      expect(sent.result.status).toBe(0);
+      const done = await waitForTerminal(root, project, sent.json.jobId);
+      expect(done.job.role).toBe(role);
+      expect(done.job.accessMode).toBe("exclusive");
+      expect(done.job.capabilities).toContain("write-source");
+      expect(done.job.tools).toContain("edit");
+      expect(done.job.tools).toContain("write");
+    }
+  });
+
+  it("migrates legacy v1 role libraries without dropping custom roles", () => {
+    const { root, env } = makeWorkspace();
+    const rolesFile = path.join(root, "roles.json");
+    fs.writeFileSync(
+      rolesFile,
+      JSON.stringify({
+        version: 1,
+        roles: [
+          {
+            name: "coder",
+            description: "Implement and fix code in the project.",
+            prompt:
+              "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.",
+            access: "exclusive",
+          },
+          {
+            name: "architect",
+            description: "Custom architect.",
+            prompt: "ROLE_PROMPT_ARCHITECT",
+            access: "read-only",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const listed = runBridge(root, ["roles"], env);
+    expect(listed.result.status).toBe(0);
+    const roles = listed.json.roles;
+    expect(roles.map((role: any) => role.name)).toEqual([
+      "coder",
+      "coder-frontend",
+      "coder-backend",
+      "coder-docs",
+      "architect",
+    ]);
+    const coder = roles.find((role: any) => role.name === "coder");
+    expect(coder.description).toContain("not the default role");
+    expect(coder.prompt).toContain("not the default role");
+    expect(roles.find((role: any) => role.name === "architect")).toEqual({
+      name: "architect",
+      description: "Custom architect.",
+      prompt: "ROLE_PROMPT_ARCHITECT",
+      access: "read-only",
+    });
+
+    fs.writeFileSync(
+      rolesFile,
+      JSON.stringify({
+        version: 2,
+        roles: [
+          {
+            name: "coder",
+            description: "Custom coder.",
+            prompt: "Custom coder prompt.",
+            access: "exclusive",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const v2 = runBridge(root, ["roles"], env);
+    expect(v2.result.status).toBe(0);
+    expect(v2.json.roles.map((role: any) => role.name)).toEqual(["coder"]);
+  });
+
   it("snapshots role prompt and access into the job while library edits affect only new dispatches", async () => {
     const { root, project, env } = makeWorkspace();
     const rolesFile = path.join(root, "roles.json");
@@ -1209,14 +1328,20 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const listed = runBridge(root, ["roles"], env);
     expect(listed.result.status).toBe(0);
-    expect(listed.json.roles).toEqual([
-      {
-        name: "architect",
-        description: "Plan architecture v2.",
-        prompt: "ROLE_PROMPT_ARCHITECT_V2",
-        access: "read-only",
-      },
+    expect(listed.json.roles.map((role: any) => role.name)).toEqual([
+      "coder-frontend",
+      "coder-backend",
+      "coder-docs",
+      "architect",
     ]);
+    expect(
+      listed.json.roles.find((role: any) => role.name === "architect"),
+    ).toEqual({
+      name: "architect",
+      description: "Plan architecture v2.",
+      prompt: "ROLE_PROMPT_ARCHITECT_V2",
+      access: "read-only",
+    });
 
     env.MOCK_PI_SLEEP_MS = "0";
     const second = send(
@@ -1289,6 +1414,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     const listed = runBridge(root, ["roles"], env);
     expect(listed.result.status).toBe(0);
     expect(listed.json.roles.map((role: any) => role.name)).toEqual([
+      "coder-frontend",
+      "coder-backend",
+      "coder-docs",
       "rebel",
       "sneaky",
     ]);
@@ -1443,6 +1571,11 @@ describe("aiswitch-collab worker bridge v2", () => {
         "must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself",
       );
       expect(text).toContain("do not default every task to coder");
+      expect(text).toContain("coder-frontend");
+      expect(text).toContain("coder-backend");
+      expect(text).toContain("coder-docs");
+      expect(text).toContain("allowed paths");
+      expect(text).toContain("forbidden paths");
       expect(text).toContain("continue the loop in the same turn");
     }
     expect(fs.readFileSync(path.join(project, "AGENTS.md"), "utf8")).toContain(
@@ -1467,12 +1600,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.12.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.13.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.12.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.13.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1486,7 +1619,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.12.0");
+    expect(status.json.bridgeVersion).toBe("1.13.0");
     expect(status.json.version).toBe(1);
   });
 

@@ -14,9 +14,9 @@ const DEFAULT_PROVIDER: &str = "com";
 const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 const DEFAULT_THINKING: &str = "high";
 const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const ROLE_LIBRARY_VERSION: u64 = 1;
-pub(crate) const BRIDGE_VERSION: &str = "1.12.0";
-pub(crate) const SKILL_VERSION: &str = "1.12.0";
+const ROLE_LIBRARY_VERSION: u64 = 2;
+pub(crate) const BRIDGE_VERSION: &str = "1.13.0";
+pub(crate) const SKILL_VERSION: &str = "1.13.0";
 const MAX_ROLE_DESCRIPTION_CHARS: usize = 200;
 const MAX_ROLE_PROMPT_CHARS: usize = 10000;
 
@@ -178,7 +178,7 @@ fn skill_path(app: &AppType) -> PathBuf {
     skill_dir(app).join("SKILL.md")
 }
 
-fn find_pi_cli() -> Option<PathBuf> {
+pub(crate) fn find_pi_cli() -> Option<PathBuf> {
     if let Ok(value) = std::env::var("AISWITCH_PI_CLI") {
         let path = PathBuf::from(value);
         if path.is_file() {
@@ -265,8 +265,26 @@ fn default_role_definitions() -> Vec<CollabRoleDefinition> {
     vec![
         CollabRoleDefinition {
             name: "coder".to_string(),
-            description: "Implement and fix code in the project.".to_string(),
-            prompt: "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.".to_string(),
+            description: "Fallback coder for genuinely cross-domain, tightly coupled tasks that cannot be split; not the default role.".to_string(),
+            prompt: "You are the coder worker, the explicit cross-domain fallback and not the default role. Use this role only when the task brief explicitly states the cross-domain reason and that frontend and backend work is tightly coupled, hard to split, or genuinely small and inseparable; otherwise the main agent must dispatch coder-frontend, coder-backend, or coder-docs. Follow the domain, allowed paths, forbidden paths, acceptance commands, and dependencies stated in the brief. Do not edit outside the brief boundaries; if work in another domain is needed, stop and report it for the main agent to append or dispatch another role. Keep edits focused, run the checks named in the brief, and finish with a concise summary of what changed and what you verified.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "coder-frontend".to_string(),
+            description: "Implement frontend React/TypeScript changes: components, hooks, styles, i18n, API wrappers, and frontend tests.".to_string(),
+            prompt: "You are the coder-frontend worker. Own frontend-only changes: React/TypeScript components, pages, hooks, styles and interaction, i18n, frontend API wrappers, and frontend component/hooks/lib tests. Allowed paths: src/components/**, src/hooks/**, src/lib/**, src/i18n/**, tests/components/**, tests/hooks/**, tests/lib/**, and files explicitly marked as frontend in the task brief. Do not modify src-tauri/**, Rust code, build scripts, or documentation unless the task brief explicitly says otherwise; if a change outside the frontend domain is required, stop and report it instead of editing. Keep edits focused, run the relevant vitest/typecheck/Prettier checks, and finish with a concise summary of changes and verification.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "coder-backend".to_string(),
+            description: "Implement Rust/Tauri backend, commands, services, database, provider config, bridge JS, and backend tests.".to_string(),
+            prompt: "You are the coder-backend worker. Own backend/core changes: Rust/Tauri backend, commands, services, database/schema/migrations, MCP/Pi/OpenCode/Codex configuration, bridge JS including collab_worker.js, and backend-related tests. Allowed paths: src-tauri/** including Rust tests and backend bridge scripts, plus files explicitly marked as backend in the task brief. Do not modify frontend components, styles, i18n, or documentation unless the task brief explicitly says otherwise; if a change outside the backend domain is required, stop and report it instead of editing. Keep edits focused, run the relevant cargo tests/rustfmt and required checks, and finish with a concise summary of changes and verification.".to_string(),
+            access: "exclusive".to_string(),
+        },
+        CollabRoleDefinition {
+            name: "coder-docs".to_string(),
+            description: "Update product, maintenance, README, release notes, whats-new, and research documentation.".to_string(),
+            prompt: "You are the coder-docs worker. Own documentation and release materials: product and feature lists, maintenance docs, collaboration plans, README files, release notes, whats-new, and research or explanation docs. Allowed paths: docs/**, README*.md, src/whats-new/**, and documentation files explicitly assigned in the task brief. Do not modify source code, tests, app version numbers, or build configuration unless the task brief explicitly assigns a version or release task; version bumps belong to the backend/release flow and are not done by default. Write from the actual code or merge result, never invent facts, never modify published upstream same-name historical files, and never hardcode the app version in README or long-lived docs. Verify facts, run git diff --check and relevant checks, and finish with a concise summary of changes and verification.".to_string(),
             access: "exclusive".to_string(),
         },
         CollabRoleDefinition {
@@ -358,7 +376,16 @@ fn validate_role_definition(
 }
 
 fn sort_role_definitions(roles: &mut [CollabRoleDefinition]) {
-    const ORDER: [&str; 5] = ["coder", "builder", "verifier", "explore", "reviewer"];
+    const ORDER: [&str; 8] = [
+        "coder",
+        "coder-frontend",
+        "coder-backend",
+        "coder-docs",
+        "builder",
+        "verifier",
+        "explore",
+        "reviewer",
+    ];
     roles.sort_by(|left, right| {
         let left_index = ORDER
             .iter()
@@ -374,14 +401,19 @@ fn sort_role_definitions(roles: &mut [CollabRoleDefinition]) {
     });
 }
 
-fn parse_role_definitions(value: &Value) -> Result<Vec<CollabRoleDefinition>, String> {
+fn parse_role_definitions(value: &Value) -> Result<(Vec<CollabRoleDefinition>, u64), String> {
+    let mut version = 1u64;
     let raw_roles: Vec<Value> = if value.is_array() {
         value.as_array().cloned().unwrap_or_default()
     } else if let Some(object) = value.as_object() {
-        if let Some(version) = object.get("version") {
-            if version.as_u64() != Some(ROLE_LIBRARY_VERSION) {
+        if let Some(raw_version) = object.get("version") {
+            let Some(parsed_version) = raw_version.as_u64() else {
+                return Err("不支持的角色库版本".to_string());
+            };
+            if parsed_version != 1 && parsed_version != ROLE_LIBRARY_VERSION {
                 return Err("不支持的角色库版本".to_string());
             }
+            version = parsed_version;
         }
         match object.get("roles") {
             Some(Value::Array(items)) => items.clone(),
@@ -435,7 +467,7 @@ fn parse_role_definitions(value: &Value) -> Result<Vec<CollabRoleDefinition>, St
         }
         roles.push(definition);
     }
-    Ok(roles)
+    Ok((roles, version))
 }
 
 fn read_role_library() -> Result<Vec<CollabRoleDefinition>, String> {
@@ -446,27 +478,49 @@ fn read_role_library() -> Result<Vec<CollabRoleDefinition>, String> {
     let raw = std::fs::read_to_string(&path).map_err(|error| format!("读取角色库失败: {error}"))?;
     let value: Value =
         serde_json::from_str(&raw).map_err(|error| format!("角色库 JSON 无效: {error}"))?;
-    let mut roles = parse_role_definitions(&value)?;
+    let (mut roles, version) = parse_role_definitions(&value)?;
     let defaults = default_role_definitions();
     for role in roles.iter_mut() {
-        if !matches!(role.name.as_str(), "explore" | "reviewer") {
+        if matches!(role.name.as_str(), "explore" | "reviewer") {
+            role.access = "read-only".to_string();
+            if let Some(default_role) = defaults.iter().find(|item| item.name == role.name) {
+                let old_description = if role.name == "explore" {
+                    "Inspect the codebase without modifying files."
+                } else {
+                    "Review code and changes for correctness and risks."
+                };
+                let old_prompt = if role.name == "explore" {
+                    "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report."
+                } else {
+                    "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands."
+                };
+                if role.description == old_description || role.prompt == old_prompt {
+                    role.description = default_role.description.clone();
+                    role.prompt = default_role.prompt.clone();
+                }
+            }
             continue;
         }
-        role.access = "read-only".to_string();
-        if let Some(default_role) = defaults.iter().find(|item| item.name == role.name) {
-            let old_description = if role.name == "explore" {
-                "Inspect the codebase without modifying files."
-            } else {
-                "Review code and changes for correctness and risks."
-            };
-            let old_prompt = if role.name == "explore" {
-                "You are the explore worker. Inspect the requested files and symbols using read-only tools, do not modify files or run shell commands, and finish with a concise evidence-based report."
-            } else {
-                "You are the reviewer worker. Review the requested code or changes using read-only tools, focus on concrete bugs, risks, and missing tests, and do not modify files or run shell commands."
-            };
-            if role.description == old_description || role.prompt == old_prompt {
-                role.description = default_role.description.clone();
-                role.prompt = default_role.prompt.clone();
+        // Legacy v1 libraries predate the split coder roles and fallback-only coder
+        // wording: upgrade untouched defaults and add the new built-ins in memory.
+        if version == 1 && role.name == "coder" {
+            if let Some(default_role) = defaults.iter().find(|item| item.name == role.name) {
+                let old_description = "Implement and fix code in the project.";
+                let old_prompt = "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.";
+                if role.description == old_description || role.prompt == old_prompt {
+                    role.description = default_role.description.clone();
+                    role.prompt = default_role.prompt.clone();
+                }
+            }
+        }
+    }
+    if version == 1 {
+        for name in ["coder-frontend", "coder-backend", "coder-docs"] {
+            if roles.iter().any(|role| role.name == name) {
+                continue;
+            }
+            if let Some(default_role) = defaults.iter().find(|item| item.name == name) {
+                roles.push(default_role.clone());
             }
         }
     }
@@ -835,8 +889,8 @@ fn list_collab_pi_models_inner() -> Result<Vec<CollabPiModel>, String> {
 fn skill_markdown() -> String {
     let bridge = bridge_path().to_string_lossy().replace('\\', "/");
     format!(
-        "---\nname: aiswitch-collab\ndescription: 仅在当前项目尚未激活时由用户显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得在未激活项目上自动触发。项目首次显式派发成功后自动进入长期协作模式，此后同一项目的普通编码任务应主动使用固定 Pi Worker。Before every coding/workspace task, check aiswitch-collab project status; use this skill automatically for ordinary coding tasks only in a project already activated by a previous explicit dispatch. Never activate an unactivated project automatically.\n---\n\n# AIswitch Collaboration Worker\n\nSkill version: {skill_version}\n\nThis skill has two per-project modes: **unactivated** and **project-wide activated**. A project starts unactivated and remains low-activity: use this skill only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. The first successful dispatch in a project activates that project in local collaboration state (`projects/<key>.project.json`). Once activated, the main agent should proactively use the collaboration workflow for ordinary implementation, bug-fix, exploration, build, verification, and review tasks in that same project without requiring the user to invoke the skill again. Activation is project-scoped and persists across conversations and restarts; it is not global and does not activate other projects. The main agent may run `node \"{bridge}\" project --project \"<project>\" enable|disable|status` when the user explicitly asks to turn long-term project collaboration on or off.\n\n## Mandatory per-turn preflight\n\n- Before planning or acting on any request that may inspect or modify workspace files, run tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups, determine the project root and run `node \"{bridge}\" project --project \"<project>\" status`.\n- If `activated` is true, this skill applies even when the user did not repeat the invocation and even when the user only says “next step”, “continue” or “ok”. Load/follow this skill for that turn and dispatch; do not create a self-led acceptance plan.\n- Route acceptance to `verifier`, builds/CI follow-up to `builder`, fixes to `coder`, and inspection/review to `explore`/`reviewer`. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in an activated project.\n- This preflight also applies immediately after a completion wake: if the user asks for follow-up work, run status and dispatch it instead of handling review/verification/fixes yourself.\n\n## When to use\n\n- In an unactivated project, use only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. That dispatch activates the project.\n- After a project is activated, use the collaboration workflow proactively with the fixed Pi Worker for ordinary coding tasks in that project: implementation, fixes, code exploration, builds, verification, and code review. do not wait for a repeated explicit invocation. Choose the appropriate fixed Pi role and dispatch all workspace work, including acceptance, verification, builds, CI follow-up, and commit/push preparation; handle directly only pure conversation that needs no workspace inspection or action.\n- Never activate an unactivated project automatically. Do not carry activation into a different project.\n- Explicitly disabling a project with `project --project \"<project>\" disable` returns it to low-activity behavior.\n- If an exclusive worker already runs, do not dispatch a second exclusive role; read-only roles may run in parallel.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one worker for the immediate phase. Role selection is mandatory: run the roles command, then choose by immediate phase and domain — implementation/fixes to a matching domain role or `coder`, exploration to `explore`, review to `reviewer`, acceptance/tests/verification to `verifier`, and build/compile/package/CI follow-up to `builder`. Do not default every task to coder. If the user asks for a domain specialist (for example iOS, Android, Windows, macOS, security, or release), prefer a library role matching that domain; if none exists, first create/save a custom role definition on the Collaboration page or via `save_collab_role` (never dispatch an undefined slug), or use `coder`/`explore` with domain constraints stated in the brief. For multi-phase work, dispatch only the current phase; after the wake, dispatch the next phase to its role instead of asking one worker to run the whole lifecycle or doing later phases yourself. In the dispatch reply, state the selected role and a one-line reason.\n- Before dispatch, check available role definitions with the bridge roles command (`node \"{bridge}\" roles`) or the role library on the Collaboration page. Each definition stores a one-line description, a role prompt, and its default access mode. The bridge injects the selected role's stored prompt; do not repeat the role prompt in the task brief.\n- Pass `--role <role>` with a safe slug. `coder` (implement/fix), `builder` (build/compile), and `verifier` (tests/verification) are exclusive workspace roles. Only ONE exclusive worker may run in a project at a time; a second exclusive dispatch returns `PROJECT_BUSY`.\n- Every other role is read-only by default. Read-only workers run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. Read-only roles run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. Capabilities are separate from concurrency: exclusive alone never grants source-write. `coder` has read/search/shell/source-write/build-test/network; `builder` has build-test and artifact writes (shell) but no `edit`/`write` source edits; `verifier` has test/shell but no `edit`/`write`; `explore` and `reviewer` receive `read,grep,find,ls,bash,powershell` for codebase/public research and read-only shell inspection (for example git status/diff/log, rg, curl, gh), but never `edit` or `write` source tools and never modify project files; `reviewer` writes nothing. For an `explore` report, put the final report body between `<!-- AISWITCH_REPORT_BEGIN -->` and `<!-- AISWITCH_REPORT_END -->` in the final reply; the bridge saves it to the controlled path `docs/research/<jobId>.md` and records `reportPath` on the job (do not write project files with shell redirection). Other read-only roles receive only `read,grep,find,ls`. Built-in read-only roles (`explore`, `reviewer`) always stay read-only: `--write` never escalates them, and a stale `exclusive` accessMode in old fixed-session state is corrected back to the current role definition (saved custom roles dispatched explicitly with `--write` keep their exclusive mode).\n- A saved custom role can be made exclusive with `--write`; `--read-only` explicitly requests the read-only toolset. Roles are resolved only from the role library (built-ins plus saved custom definitions): dispatching an undefined/unknown role such as `researcher` returns `UNKNOWN_ROLE` and never creates a job — create and save the role definition first. `coder`/`builder`/`verifier` default to exclusive.\n- Because the bridge enforces the workspace lock, do not dispatch a second `coder`, `builder`, or `verifier` while one is active. You may dispatch `explore`, `reviewer`, or another read-only role at the same time.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role. Reset only removes the fixed-session binding; existing Pi history is not deleted, and the next dispatch creates a new fixed Pi session.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Run the mandatory per-turn status preflight above and understand the user's request.\n2. If activated, dispatch directly using the steps below. On the first explicit invocation in an unactivated project, run `node \"{bridge}\" project --project \"<project>\" enable` once. The bridge's first successful `send` also activates the project automatically, so this explicit step keeps activation even if the first model request fails.\n3. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, relevant files or symbols, constraints, and verification commands. Do not repeat the role definition prompt; the bridge combines the stored role prompt with your task brief.\n4. From the project directory run:\n\n   node \"{bridge}\" send --project \"<project>\" --role coder --task-file \"<project>/.aiswitch-collab-task.md\"\n\n5. Remove the brief after dispatch; the bridge already stored its content in the job file.\n6. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n7. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Queue mode (project mode: queue)\n\n- Inspect or set the per-project mode with `node \"{bridge}\" project --project \"<project>\" status` and `node \"{bridge}\" project --project \"<project>\" --mode queue` (also `single`; the project mode has two values, `single` and `queue`; a missing or legacy mode defaults to `queue`, which is the recommended long-term collaboration mode).\n- In queue mode the main agent only triages: clarify the brief, choose the role by phase/domain, then enqueue with `node \"{bridge}\" enqueue --project \"<project>\" --role <role> [--write|--read-only] --task-file \"<project>/.aiswitch-collab-task.md\"`, remove the brief (the bridge snapshots its content in the queue entry), report the queued task id (and whether it dispatched immediately), then end the turn. Do not poll, wait, implement, review, or rerun tests.\n- Duplicate pending briefs (same role, identical content) return the existing queued task id instead of enqueueing twice.\n- The bridge auto-dispatches queued tasks only on enqueue and on job completion (no polling, no daemon): one exclusive task at a time per project; read-only tasks may run in parallel (bridge config `queueMaxReadOnlyParallel`, default 3). Among executable pending tasks the highest `--priority` wins (default 0); ties keep enqueue order. Completion events go to the mailbox instead of waking the main agent per task.\n- Dependencies: enqueue with `--depends-on <task-id>` (repeatable or comma-separated). A task whose dependencies are not all done is not dispatched; a task whose dependency failed or was cancelled stays pending and is marked `blocked` in queue output and batch wake summaries (never auto-cancelled, never dispatched). Enqueueing with a dependency id that does not exist is an error.\n- Retry is opt-in: abnormal exits (non-zero exit, signal termination) and `queueRunningTimeoutMs` timeouts (default 0 = disabled) end as `failed` by default and are NOT automatically re-dispatched. Only when bridge config `queueAutoRetry` is explicitly `true` (default `false`) does the bridge re-dispatch the same queue entry at most once (`attempts` increments; a second abnormal failure is terminal). A worker that returns normally (exit 0) is never retried, even if its summary reports failure. Manual `queue retry --id <task-id>` is always available and unaffected by `queueAutoRetry` (resets attempts and `cancelRequested`). Model fallback (separate from queue retry): the bridge config `fallbackProvider`/`fallbackModel` plus `fallbackAfterConsecutiveFailures` (default 5) retries the primary model for the same turn; only after that many consecutive primary failures does it switch to the configured fallback model for the same task (logging the switch); a primary success resets the consecutive counter. With no configured fallback, one failure keeps the original behavior. Primary and fallback models have separate thinking levels (`thinking` vs `fallbackThinking`; a missing/invalid `fallbackThinking` falls back to `thinking`), settable via `config --thinking <level>` and `config --fallback-thinking <level>` without affecting each other.\n- If a dispatch collides with a busy worker slot it must be queued on disk: `send` records the task in the queue automatically on busy (returning `enqueued: true` with a queue id) and dispatches it when a slot frees. Never leave a busy-collided dispatch only as a conversational todo; always confirm the returned queue id.\n- `node \"{bridge}\" queue list --project \"<project>\"` reconciles queued tasks with job state and shows pending/running/done/failed/cancelled entries. `queue cancel --id <task-id>` cancels a pending task directly. Cancelling a running task writes `cancelRequested` first, then terminates that worker process tree (Windows `taskkill /PID <pid> /T /F`; POSIX process-group termination with safe fallback) after verifying the job/queue/PID association, and returns an explicit kill result. Any entry with `cancelRequested` is never retried or dispatched again and always ends as `cancelled` (not `failed`), including pending/running/timeout/restart reconciliation paths. A failed or cancelled task can be manually reset and re-dispatched with `queue retry --id <task-id>` (clears `cancelRequested`, resets attempts to 0).\n- Default batched wake: the main agent is woken once, merged, only when the queue drains (no pending and no running) for a batch summary, when a failed task has nothing dispatchable, or when a cancel-requested running task finishes. The batch wake lists each task id, role, status, short summary reference, and log path.
-- Immediate completion notify (opt-in per task): add `--notify-on-done` to `enqueue` (or `send`; busy send auto-enqueue keeps the flag). Only tasks explicitly marked this way send one immediate wake on terminal done/failed/cancelled without waiting for the queue to drain; the wake includes queueId, jobId, role, status, summary, reportPath (if any, absolute path under `docs/research/<jobId>.md` for explore reports), and logPath. The task is marked immediately notified and excluded from the later batch wake so it is never reported twice. The queue continues auto-dispatching pending tasks; the main agent should read `reportPath` when present, report the result, and not stop or clear the queue. Unmarked tasks keep the default batched behavior; the flag is preserved across manual `queue retry`.\n- On every completion wake (single or batch), first run `queue list` to reconcile: confirm pending tasks were dispatched or are still queued, then report and continue with any next phase.\n\n## Appending to a running job (follow-up)\n\n- If the user adds or changes requirements while a worker job is still running, append them instead of dispatching a competing task: `node \"{bridge}\" append --project \"<project>\" --job <job-id> (--task-file \"<brief-file>\" | --prompt \"<text>\")`. Appends are capped at 10000 characters. The response confirms immediately with `delivery: \"next-turn\"`; the worker receives the append at the next turn boundary in the same fixed session (`appended: true`, `pendingAppends` count). Appending does not interrupt the current turn, does not take a lock, and does not wake you early — the single completion wake still arrives once, noting how many appends were handled.\n- Use `append` only for a job that is currently `running` (or still `queued`, where the append is delivered after its first turn). If the job is already done/failed, or append returns `JOB_NOT_RUNNING` / `WORKER_EXITED`, dispatch the follow-up as a new `send` (single mode) or `enqueue` (queue mode) instead. Appends never widen tools: a read-only role keeps its read-only toolset in follow-up turns.\n- Between-turn delivery is bounded (at most 10 turns per job). If the limit is reached, remaining appends are recorded on the job (`appendOverflow`) and are not delivered; report the job result first, then dispatch anything still needed as a new task.\n\n## Completion wake\n\n- `wakeStatus` / `wakeError` are the delivery result for one job, not worker health or task status. A done job whose wake delivery failed is still done; never report it as a task failure. Each new job resets the previous wake fields, and a later successful wake clears the old `wakeError`.\n- A worker completion wake is not a new user task, but it is a loop continuation point.\n- First run `queue list` to reconcile pending tasks (dispatched or still queued), then report done/failed, the role, the short worker summary, and the log path.\n- Then check the original request and job scope: if a next phase remains and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase in the same turn to the appropriate role (verifier after implementation, builder after verification for build/CI/package, coder for actionable failure fixes, explore/reviewer for read-only follow-up), then end the turn after reporting the dispatch. Do not wait for the user to say continue or next step.\n- Stop only when the whole task is complete, blocked, or needs a user decision; then give the final report.\n- Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route follow-up work to the appropriate Pi role instead of handling it yourself.\n- The Pi Worker is responsible for completing its phase, running necessary checks, and writing a concise summary.\n",
+        "---\nname: aiswitch-collab\ndescription: 仅在当前项目尚未激活时由用户显式调用 aiswitch-collab Skill 或明确要求“协作代理 / 派 Pi 子代理 / 固定 Pi Worker”时使用；不得在未激活项目上自动触发。项目首次显式派发成功后自动进入长期协作模式，此后同一项目的普通编码任务应主动使用固定 Pi Worker。Before every coding/workspace task, check aiswitch-collab project status; use this skill automatically for ordinary coding tasks only in a project already activated by a previous explicit dispatch. Never activate an unactivated project automatically.\n---\n\n# AIswitch Collaboration Worker\n\nSkill version: {skill_version}\n\nThis skill has two per-project modes: **unactivated** and **project-wide activated**. A project starts unactivated and remains low-activity: use this skill only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. The first successful dispatch in a project activates that project in local collaboration state (`projects/<key>.project.json`). Once activated, the main agent should proactively use the collaboration workflow for ordinary implementation, bug-fix, exploration, build, verification, and review tasks in that same project without requiring the user to invoke the skill again. Activation is project-scoped and persists across conversations and restarts; it is not global and does not activate other projects. The main agent may run `node \"{bridge}\" project --project \"<project>\" enable|disable|status` when the user explicitly asks to turn long-term project collaboration on or off.\n\n## Mandatory per-turn preflight\n\n- Before planning or acting on any request that may inspect or modify workspace files, run tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups, determine the project root and run `node \"{bridge}\" project --project \"<project>\" status`.\n- If `activated` is true, this skill applies even when the user did not repeat the invocation and even when the user only says “next step”, “continue” or “ok”. Load/follow this skill for that turn and dispatch; do not create a self-led acceptance plan.\n- Route acceptance to `verifier`, builds/CI follow-up to `builder`, frontend fixes to `coder-frontend`, backend/core fixes to `coder-backend`, documentation to `coder-docs`, tightly coupled cross-domain fallback fixes to `coder` only when the brief states the cross-domain reason, and inspection/review to `explore`/`reviewer`. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in an activated project.\n- This preflight also applies immediately after a completion wake: if the user asks for follow-up work, run status and dispatch it instead of handling review/verification/fixes yourself.\n\n## When to use\n\n- In an unactivated project, use only when the user's current message explicitly invokes `aiswitch-collab` or explicitly asks for 协作代理 / 派 Pi 子代理 / 固定 Pi Worker. That dispatch activates the project.\n- After a project is activated, use the collaboration workflow proactively with the fixed Pi Worker for ordinary coding tasks in that project: implementation, fixes, code exploration, builds, verification, and code review. do not wait for a repeated explicit invocation. Choose the appropriate fixed Pi role and dispatch all workspace work, including acceptance, verification, builds, CI follow-up, and commit/push preparation; handle directly only pure conversation that needs no workspace inspection or action.\n- Never activate an unactivated project automatically. Do not carry activation into a different project.\n- Explicitly disabling a project with `project --project \"<project>\" disable` returns it to low-activity behavior.\n- If an exclusive worker already runs, do not dispatch a second exclusive role; read-only roles may run in parallel.\n\n## Deterministic role routing (mandatory)\n\n- Before dispatch, determine the domain from the task goal, affected files, and `git status` (or equivalent). If unsure, dispatch `explore` first for read-only confirmation; never guess or pick a coder role at random.\n- Frontend-only work (React/TypeScript components, pages, hooks, styles/interaction, i18n, frontend API wrappers, frontend component/hooks/lib tests; allowed paths `src/components/**`, `src/hooks/**`, `src/lib/**`, `src/i18n/**`, `tests/components/**`, `tests/hooks/**`, `tests/lib/**` and explicitly assigned frontend files) -> `coder-frontend`. It must not edit `src-tauri/**`, build scripts, or docs unless the brief explicitly says so.\n- Backend/core-only work (Rust/Tauri backend, commands, services, database/schema/migrations, MCP/Pi/OpenCode/Codex config, bridge JS including `collab_worker.js`, backend tests; allowed paths `src-tauri/**` and explicitly assigned backend files) -> `coder-backend`. It must not edit frontend components/styles/i18n or docs unless the brief explicitly says so.\n- Documentation/release-materials-only work (product/feature lists, maintenance docs, collaboration plans, README, release notes, whats-new, research/explanation docs; allowed paths `docs/**`, `README*.md`, `src/whats-new/**` and explicitly assigned docs) -> `coder-docs`. It must not edit source code, tests, app version/build config, or published upstream same-name historical files; never invent facts; never hardcode the app version in README/long-lived docs.\n- Work spanning frontend and backend -> split into separate dependency-ordered tasks and dispatch the matching roles (backend first unless the actual dependency differs; docs dispatched separately or after code by dependency). Only when the brief explicitly states that the cross-domain work is genuinely tightly coupled, small, and hard to split may `coder` be used as the fallback. `coder` is not the default role and must not be used just because the domain is unclear (use `explore` first).\n- Build/compile/package/commit/push/release -> `builder`; acceptance/tests/verification -> `verifier`; read-only investigation -> `explore`; code/diff review -> `reviewer`.\n- Every dispatch brief must state the domain, allowed paths, explicitly forbidden paths, acceptance/verification commands, and dependencies/predecessor tasks. A role must not edit outside its boundary; if it discovers another domain is needed, it must stop and report for the main agent to append or dispatch another role, never edit opportunistically.\n- Never dispatch the same task casually to multiple coder roles and never default every task to coder; do not mix `coder-frontend`/`coder-backend`/`coder-docs` without a domain basis. Record the domain basis for the selected role in the brief.\n\n## Roles and dispatch count\n\n- The main agent decides the roles and how many workers to dispatch. Default: one worker for the immediate phase. Role selection is mandatory: run the roles command, then choose deterministically by the routing rules above; frontend-only work goes to `coder-frontend`, backend/core-only work to `coder-backend`, documentation-only work to `coder-docs`, `coder` only as the explicitly justified tightly coupled cross-domain fallback, exploration to `explore`, review to `reviewer`, acceptance/tests/verification to `verifier`, and build/compile/package/CI follow-up to `builder`. Do not default every task to coder. If the user asks for a domain specialist (for example iOS, Android, Windows, macOS, security, or release), prefer a library role matching that domain; if none exists, first create/save a custom role definition on the Collaboration page or via `save_collab_role` (never dispatch an undefined slug), or use the matching coder role with domain constraints stated in the brief. For multi-phase work, dispatch only the current phase; after the wake, dispatch the next phase to its role instead of asking one worker to run the whole lifecycle or doing later phases yourself. In the dispatch reply, state the selected role and a one-line reason.\n- Before dispatch, check available role definitions with the bridge roles command (`node \"{bridge}\" roles`) or the role library on the Collaboration page. Each definition stores a one-line description, a role prompt, and its default access mode. The bridge injects the selected role's stored prompt; do not repeat the role prompt in the task brief.\n- Pass `--role <role>` with a safe slug. `coder`, `coder-frontend`, `coder-backend`, `coder-docs`, `builder`, and `verifier` are exclusive workspace roles. Only ONE exclusive worker may run in a project at a time; a second exclusive dispatch returns `PROJECT_BUSY`.\n- Every other role is read-only by default. Read-only workers run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. Read-only roles run in parallel with the exclusive worker and with each other, but the same `(project, role)` cannot run two jobs at once. Capabilities are separate from concurrency: exclusive alone never grants source-write. `coder`, `coder-frontend`, `coder-backend`, and `coder-docs` have read/search/shell/source-write/build-test/network within their domain boundaries; `builder` has build-test and artifact writes (shell) but no `edit`/`write` source edits; `verifier` has test/shell but no `edit`/`write`; `explore` and `reviewer` receive `read,grep,find,ls,bash,powershell` for codebase/public research and read-only shell inspection (for example git status/diff/log, rg, curl, gh), but never `edit` or `write` source tools and never modify project files; `reviewer` writes nothing. For an `explore` report, put the final report body between `<!-- AISWITCH_REPORT_BEGIN -->` and `<!-- AISWITCH_REPORT_END -->` in the final reply; the bridge saves it to the controlled path `docs/research/<jobId>.md` and records `reportPath` on the job (do not write project files with shell redirection). Other read-only roles receive only `read,grep,find,ls`. Built-in read-only roles (`explore`, `reviewer`) always stay read-only: `--write` never escalates them, and a stale `exclusive` accessMode in old fixed-session state is corrected back to the current role definition (saved custom roles dispatched explicitly with `--write` keep their exclusive mode).\n- A saved custom role can be made exclusive with `--write`; `--read-only` explicitly requests the read-only toolset. Roles are resolved only from the role library (built-ins plus saved custom definitions): dispatching an undefined/unknown role such as `researcher` returns `UNKNOWN_ROLE` and never creates a job — create and save the role definition first. `coder`/`coder-frontend`/`coder-backend`/`coder-docs`/`builder`/`verifier` default to exclusive.\n- Because the bridge enforces the workspace lock, do not dispatch a second `coder`, `coder-frontend`, `coder-backend`, `coder-docs`, `builder`, or `verifier` while one is active. You may dispatch `explore`, `reviewer`, or another read-only role at the same time.\n- Use `reset` only when the user explicitly asks; pass `--role` to target one role. Reset only removes the fixed-session binding; existing Pi history is not deleted, and the next dispatch creates a new fixed Pi session.\n- Do not modify Codex MCP configuration or restart Codex app-server.\n\n## Dispatch steps (main agent)\n\n1. Run the mandatory per-turn status preflight above and understand the user's request.\n2. If activated, dispatch directly using the steps below. On the first explicit invocation in an unactivated project, run `node \"{bridge}\" project --project \"<project>\" enable` once. The bridge's first successful `send` also activates the project automatically, so this explicit step keeps activation even if the first model request fails.\n3. Write ONE concise self-contained task brief to <project>/.aiswitch-collab-task.md. Include the user request, selected role and domain basis, allowed paths, explicitly forbidden paths, relevant files or symbols, constraints, dependencies/predecessor tasks, and verification commands. Do not repeat the role definition prompt; the bridge combines the stored role prompt with your task brief.\n4. From the project directory run:\n\n   node \"{bridge}\" send --project \"<project>\" --role <role> --task-file \"<project>/.aiswitch-collab-task.md\"\n\n5. Remove the brief after dispatch; the bridge already stored its content in the job file.\n6. Reply briefly that the task was dispatched, include the role and job id, and say whether automatic wake is available (`wakeStatus` / `wakeAgent` from the JSON). Then END the turn.\n7. Do NOT sleep, poll, wait (`--wait`), repeatedly call `status`, implement the task yourself, review code, or rerun tests. The Pi Worker runs in the background.\n\n## Queue mode (project mode: queue)\n\n- Inspect or set the per-project mode with `node \"{bridge}\" project --project \"<project>\" status` and `node \"{bridge}\" project --project \"<project>\" --mode queue` (also `single`; the project mode has two values, `single` and `queue`; a missing or legacy mode defaults to `queue`, which is the recommended long-term collaboration mode).\n- In queue mode the main agent only triages: clarify the brief, choose the role by phase/domain, then enqueue with `node \"{bridge}\" enqueue --project \"<project>\" --role <role> [--write|--read-only] --task-file \"<project>/.aiswitch-collab-task.md\"`, remove the brief (the bridge snapshots its content in the queue entry), report the queued task id (and whether it dispatched immediately), then end the turn. Do not poll, wait, implement, review, or rerun tests.\n- Duplicate pending briefs (same role, identical content) return the existing queued task id instead of enqueueing twice.\n- The bridge auto-dispatches queued tasks only on enqueue and on job completion (no polling, no daemon): one exclusive task at a time per project; read-only tasks may run in parallel (bridge config `queueMaxReadOnlyParallel`, default 3). Among executable pending tasks the highest `--priority` wins (default 0); ties keep enqueue order. Completion events go to the mailbox instead of waking the main agent per task.\n- Dependencies: enqueue with `--depends-on <task-id>` (repeatable or comma-separated). A task whose dependencies are not all done is not dispatched; a task whose dependency failed or was cancelled stays pending and is marked `blocked` in queue output and batch wake summaries (never auto-cancelled, never dispatched). Enqueueing with a dependency id that does not exist is an error.\n- Retry is opt-in: abnormal exits (non-zero exit, signal termination) and `queueRunningTimeoutMs` timeouts (default 0 = disabled) end as `failed` by default and are NOT automatically re-dispatched. Only when bridge config `queueAutoRetry` is explicitly `true` (default `false`) does the bridge re-dispatch the same queue entry at most once (`attempts` increments; a second abnormal failure is terminal). A worker that returns normally (exit 0) is never retried, even if its summary reports failure. Manual `queue retry --id <task-id>` is always available and unaffected by `queueAutoRetry` (resets attempts and `cancelRequested`). Model fallback (separate from queue retry): the bridge config `fallbackProvider`/`fallbackModel` plus `fallbackAfterConsecutiveFailures` (default 5) retries the primary model for the same turn; only after that many consecutive primary failures does it switch to the configured fallback model for the same task (logging the switch); a primary success resets the consecutive counter. With no configured fallback, one failure keeps the original behavior. Primary and fallback models have separate thinking levels (`thinking` vs `fallbackThinking`; a missing/invalid `fallbackThinking` falls back to `thinking`), settable via `config --thinking <level>` and `config --fallback-thinking <level>` without affecting each other.\n- If a dispatch collides with a busy worker slot it must be queued on disk: `send` records the task in the queue automatically on busy (returning `enqueued: true` with a queue id) and dispatches it when a slot frees. Never leave a busy-collided dispatch only as a conversational todo; always confirm the returned queue id.\n- `node \"{bridge}\" queue list --project \"<project>\"` reconciles queued tasks with job state and shows pending/running/done/failed/cancelled entries. `queue cancel --id <task-id>` cancels a pending task directly. Cancelling a running task writes `cancelRequested` first, then terminates that worker process tree (Windows `taskkill /PID <pid> /T /F`; POSIX process-group termination with safe fallback) after verifying the job/queue/PID association, and returns an explicit kill result. Any entry with `cancelRequested` is never retried or dispatched again and always ends as `cancelled` (not `failed`), including pending/running/timeout/restart reconciliation paths. A failed or cancelled task can be manually reset and re-dispatched with `queue retry --id <task-id>` (clears `cancelRequested`, resets attempts to 0).\n- Default batched wake: the main agent is woken once, merged, only when the queue drains (no pending and no running) for a batch summary, when a failed task has nothing dispatchable, or when a cancel-requested running task finishes. The batch wake lists each task id, role, status, short summary reference, and log path.
+- Immediate completion notify (opt-in per task): add `--notify-on-done` to `enqueue` (or `send`; busy send auto-enqueue keeps the flag). Only tasks explicitly marked this way send one immediate wake on terminal done/failed/cancelled without waiting for the queue to drain; the wake includes queueId, jobId, role, status, summary, reportPath (if any, absolute path under `docs/research/<jobId>.md` for explore reports), and logPath. The task is marked immediately notified and excluded from the later batch wake so it is never reported twice. The queue continues auto-dispatching pending tasks; the main agent should read `reportPath` when present, report the result, and not stop or clear the queue. Unmarked tasks keep the default batched behavior; the flag is preserved across manual `queue retry`.\n- On every completion wake (single or batch), first run `queue list` to reconcile: confirm pending tasks were dispatched or are still queued, then report and continue with any next phase.\n\n## Appending to a running job (follow-up)\n\n- If the user adds or changes requirements while a worker job is still running, append them instead of dispatching a competing task: `node \"{bridge}\" append --project \"<project>\" --job <job-id> (--task-file \"<brief-file>\" | --prompt \"<text>\")`. Appends are capped at 10000 characters. The response confirms immediately with `delivery: \"next-turn\"`; the worker receives the append at the next turn boundary in the same fixed session (`appended: true`, `pendingAppends` count). Appending does not interrupt the current turn, does not take a lock, and does not wake you early — the single completion wake still arrives once, noting how many appends were handled.\n- Use `append` only for a job that is currently `running` (or still `queued`, where the append is delivered after its first turn). If the job is already done/failed, or append returns `JOB_NOT_RUNNING` / `WORKER_EXITED`, dispatch the follow-up as a new `send` (single mode) or `enqueue` (queue mode) instead. Appends never widen tools: a read-only role keeps its read-only toolset in follow-up turns.\n- Between-turn delivery is bounded (at most 10 turns per job). If the limit is reached, remaining appends are recorded on the job (`appendOverflow`) and are not delivered; report the job result first, then dispatch anything still needed as a new task.\n\n## Completion wake\n\n- `wakeStatus` / `wakeError` are the delivery result for one job, not worker health or task status. A done job whose wake delivery failed is still done; never report it as a task failure. Each new job resets the previous wake fields, and a later successful wake clears the old `wakeError`.\n- A worker completion wake is not a new user task, but it is a loop continuation point.\n- First run `queue list` to reconcile pending tasks (dispatched or still queued), then report done/failed, the role, the short worker summary, and the log path.\n- Then check the original request and job scope: if a next phase remains and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase in the same turn to the appropriate deterministic role (verifier after implementation, builder after verification for build/CI/package, coder-frontend/coder-backend/coder-docs for actionable domain fixes, or coder only for an explicitly justified tightly coupled cross-domain fix, explore/reviewer for read-only follow-up), then end the turn after reporting the dispatch. Do not wait for the user to say continue or next step.\n- Stop only when the whole task is complete, blocked, or needs a user decision; then give the final report.\n- Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route follow-up work to the appropriate Pi role instead of handling it yourself.\n- The Pi Worker is responsible for completing its phase, running necessary checks, and writing a concise summary.\n",
         bridge = bridge,
         skill_version = SKILL_VERSION
     )
@@ -891,7 +945,8 @@ fn workers() -> Vec<CollabWorkerSummary> {
             .map(str::to_string)
             .unwrap_or_else(|| {
                 match worker_role.as_str() {
-                    "coder" | "builder" | "verifier" => "exclusive",
+                    "coder" | "coder-frontend" | "coder-backend" | "coder-docs" | "builder"
+                    | "verifier" => "exclusive",
                     _ => "read-only",
                 }
                 .to_string()
@@ -1846,6 +1901,18 @@ mod tests {
         assert!(text.contains("dispatch all workspace work"));
         assert!(text.contains("Role selection is mandatory"));
         assert!(text.contains("Do not default every task to coder"));
+        assert!(text.contains("Deterministic role routing"));
+        assert!(text.contains("`coder-frontend`"));
+        assert!(text.contains("`coder-backend`"));
+        assert!(text.contains("`coder-docs`"));
+        assert!(text.contains("Frontend-only work"));
+        assert!(text.contains("Backend/core-only work"));
+        assert!(text.contains("Documentation/release-materials-only work"));
+        assert!(text.contains("not the default role"));
+        assert!(text.contains("allowed paths"));
+        assert!(text.contains("forbidden paths"));
+        assert!(text.contains("Never dispatch the same task casually to multiple coder roles"));
+        assert!(text.contains("stop and report for the main agent"));
         assert!(text.contains("dispatch only the current phase"));
         assert!(text.contains("handle directly only pure conversation"));
         assert!(text.contains("immediately dispatch that next phase in the same turn"));
@@ -2261,7 +2328,16 @@ mod tests {
         let names: Vec<&str> = defaults.iter().map(|role| role.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["coder", "builder", "verifier", "explore", "reviewer"]
+            vec![
+                "coder",
+                "coder-frontend",
+                "coder-backend",
+                "coder-docs",
+                "builder",
+                "verifier",
+                "explore",
+                "reviewer"
+            ]
         );
         let access = |name: &str| {
             defaults
@@ -2271,10 +2347,30 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(access("coder"), "exclusive");
+        assert_eq!(access("coder-frontend"), "exclusive");
+        assert_eq!(access("coder-backend"), "exclusive");
+        assert_eq!(access("coder-docs"), "exclusive");
         assert_eq!(access("builder"), "exclusive");
         assert_eq!(access("verifier"), "exclusive");
         assert_eq!(access("explore"), "read-only");
         assert_eq!(access("reviewer"), "read-only");
+        let prompt_of = |name: &str| {
+            defaults
+                .iter()
+                .find(|role| role.name == name)
+                .map(|role| role.prompt.as_str())
+                .unwrap()
+        };
+        assert!(prompt_of("coder").contains("not the default role"));
+        assert!(prompt_of("coder").contains("coder-frontend"));
+        assert!(prompt_of("coder-frontend").contains("src/components/**"));
+        assert!(prompt_of("coder-frontend").contains("Do not modify src-tauri/**"));
+        assert!(prompt_of("coder-backend").contains("src-tauri/**"));
+        assert!(prompt_of("coder-backend").contains("Do not modify frontend components"));
+        assert!(prompt_of("coder-docs").contains("docs/**"));
+        assert!(prompt_of("coder-docs").contains("README*.md"));
+        assert!(prompt_of("coder-docs")
+            .contains("Do not modify source code, tests, app version numbers"));
 
         let status = save_collab_role_inner(
             " Planner ".to_string(),
@@ -2296,7 +2392,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(roles_path()).expect("read roles file"))
                 .expect("parse roles file");
         assert_eq!(stored["version"], ROLE_LIBRARY_VERSION);
-        assert_eq!(stored["roles"].as_array().unwrap().len(), 6);
+        assert_eq!(stored["roles"].as_array().unwrap().len(), 9);
         assert!(stored["roles"]
             .as_array()
             .unwrap()
@@ -2367,7 +2463,69 @@ mod tests {
         std::fs::create_dir_all(collab_root_dir()).expect("create collab root");
         std::fs::write(roles_path(), "{ invalid json").expect("write invalid roles file");
         assert!(read_role_library().is_err());
-        assert_eq!(get_collab_status_inner().roles.len(), 5);
+        assert_eq!(get_collab_status_inner().roles.len(), 8);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn legacy_v1_role_library_migrates_split_roles_and_preserves_v2_deletions() {
+        let _home = crate::test_support::TestHome::new();
+        std::fs::create_dir_all(collab_root_dir()).expect("create collab root");
+        let legacy = json!({
+            "version": 1,
+            "roles": [
+                {
+                    "name": "coder",
+                    "description": "Implement and fix code in the project.",
+                    "prompt": "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.",
+                    "access": "exclusive"
+                },
+                {
+                    "name": "planner",
+                    "description": "Custom planner.",
+                    "prompt": "ROLE_PROMPT_PLANNER",
+                    "access": "read-only"
+                }
+            ]
+        });
+        std::fs::write(roles_path(), serde_json::to_vec_pretty(&legacy).unwrap())
+            .expect("write legacy role library");
+
+        let migrated = read_role_library().expect("migrate v1 role library");
+        let names: Vec<&str> = migrated.iter().map(|role| role.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "coder",
+                "coder-frontend",
+                "coder-backend",
+                "coder-docs",
+                "planner"
+            ]
+        );
+        let coder = migrated.iter().find(|role| role.name == "coder").unwrap();
+        assert!(coder.description.contains("not the default role"));
+        assert!(coder.prompt.contains("not the default role"));
+        let planner = migrated.iter().find(|role| role.name == "planner").unwrap();
+        assert_eq!(planner.prompt, "ROLE_PROMPT_PLANNER");
+        assert_eq!(planner.access, "read-only");
+
+        let current = json!({
+            "version": ROLE_LIBRARY_VERSION,
+            "roles": [
+                {
+                    "name": "planner",
+                    "description": "Custom planner.",
+                    "prompt": "ROLE_PROMPT_PLANNER",
+                    "access": "read-only"
+                }
+            ]
+        });
+        std::fs::write(roles_path(), serde_json::to_vec_pretty(&current).unwrap())
+            .expect("write v2 role library");
+        let exact = read_role_library().expect("read v2 role library");
+        let names: Vec<&str> = exact.iter().map(|role| role.name.as_str()).collect();
+        assert_eq!(names, vec!["planner"]);
     }
 
     #[test]

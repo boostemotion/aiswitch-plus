@@ -29,9 +29,21 @@ const DEFAULT_ROLE = "coder";
 const READ_ONLY_TOOLS = "read,grep,find,ls";
 // 只读研究/审查角色允许只读 shell 搜索与查看（不允许 edit/write 项目文件）。
 const READ_ONLY_SHELL_TOOLS = "read,grep,find,ls,bash,powershell";
-const EXCLUSIVE_ROLES = new Set(["coder", "builder", "verifier"]);
-const ROLE_LIBRARY_VERSION = 1;
-const BRIDGE_VERSION = "1.12.0";
+const EXCLUSIVE_ROLES = new Set([
+  "coder",
+  "coder-frontend",
+  "coder-backend",
+  "coder-docs",
+  "builder",
+  "verifier",
+]);
+const ROLE_LIBRARY_VERSION = 2;
+const NEW_BUILTIN_ROLE_NAMES = [
+  "coder-frontend",
+  "coder-backend",
+  "coder-docs",
+];
+const BRIDGE_VERSION = "1.13.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -40,9 +52,34 @@ const MAX_ROLE_PROMPT_CHARS = 10000;
 const DEFAULT_ROLE_DEFINITIONS = [
   {
     name: "coder",
-    description: "Implement and fix code in the project.",
+    description:
+      "Fallback coder for genuinely cross-domain, tightly coupled tasks that cannot be split; not the default role.",
     prompt:
-      "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.",
+      "You are the coder worker, the explicit cross-domain fallback and not the default role. Use this role only when the task brief explicitly states the cross-domain reason and that frontend and backend work is tightly coupled, hard to split, or genuinely small and inseparable; otherwise the main agent must dispatch coder-frontend, coder-backend, or coder-docs. Follow the domain, allowed paths, forbidden paths, acceptance commands, and dependencies stated in the brief. Do not edit outside the brief boundaries; if work in another domain is needed, stop and report it for the main agent to append or dispatch another role. Keep edits focused, run the checks named in the brief, and finish with a concise summary of what changed and what you verified.",
+    access: "exclusive",
+  },
+  {
+    name: "coder-frontend",
+    description:
+      "Implement frontend React/TypeScript changes: components, hooks, styles, i18n, API wrappers, and frontend tests.",
+    prompt:
+      "You are the coder-frontend worker. Own frontend-only changes: React/TypeScript components, pages, hooks, styles and interaction, i18n, frontend API wrappers, and frontend component/hooks/lib tests. Allowed paths: src/components/**, src/hooks/**, src/lib/**, src/i18n/**, tests/components/**, tests/hooks/**, tests/lib/**, and files explicitly marked as frontend in the task brief. Do not modify src-tauri/**, Rust code, build scripts, or documentation unless the task brief explicitly says otherwise; if a change outside the frontend domain is required, stop and report it instead of editing. Keep edits focused, run the relevant vitest/typecheck/Prettier checks, and finish with a concise summary of changes and verification.",
+    access: "exclusive",
+  },
+  {
+    name: "coder-backend",
+    description:
+      "Implement Rust/Tauri backend, commands, services, database, provider config, bridge JS, and backend tests.",
+    prompt:
+      "You are the coder-backend worker. Own backend/core changes: Rust/Tauri backend, commands, services, database/schema/migrations, MCP/Pi/OpenCode/Codex configuration, bridge JS including collab_worker.js, and backend-related tests. Allowed paths: src-tauri/** including Rust tests and backend bridge scripts, plus files explicitly marked as backend in the task brief. Do not modify frontend components, styles, i18n, or documentation unless the task brief explicitly says otherwise; if a change outside the backend domain is required, stop and report it instead of editing. Keep edits focused, run the relevant cargo tests/rustfmt and required checks, and finish with a concise summary of changes and verification.",
+    access: "exclusive",
+  },
+  {
+    name: "coder-docs",
+    description:
+      "Update product, maintenance, README, release notes, whats-new, and research documentation.",
+    prompt:
+      "You are the coder-docs worker. Own documentation and release materials: product and feature lists, maintenance docs, collaboration plans, README files, release notes, whats-new, and research or explanation docs. Allowed paths: docs/**, README*.md, src/whats-new/**, and documentation files explicitly assigned in the task brief. Do not modify source code, tests, app version numbers, or build configuration unless the task brief explicitly assigns a version or release task; version bumps belong to the backend/release flow and are not done by default. Write from the actual code or merge result, never invent facts, never modify published upstream same-name historical files, and never hardcode the app version in README or long-lived docs. Verify facts, run git diff --check and relevant checks, and finish with a concise summary of changes and verification.",
     access: "exclusive",
   },
   {
@@ -177,7 +214,7 @@ function parseRole(value, fallback = DEFAULT_ROLE) {
   if (!valid) {
     return {
       ok: false,
-      error: `Invalid role: ${value}. Use a safe slug like coder, builder, or verifier.`,
+      error: `Invalid role: ${value}. Use a safe slug like coder-frontend, coder-backend, coder-docs, coder, builder, or verifier.`,
     };
   }
   return { ok: true, role: raw };
@@ -220,6 +257,11 @@ function validateRoleDefinition(entry) {
 }
 
 const OLD_BUILTIN_PROMPTS = {
+  coder: {
+    description: "Implement and fix code in the project.",
+    prompt:
+      "You are the coder worker. Implement the requested changes, keep edits focused, run the necessary checks, and finish with a concise summary of what changed and what you verified.",
+  },
   explore: {
     description: "Inspect the codebase without modifying files.",
     prompt:
@@ -234,6 +276,30 @@ const OLD_BUILTIN_PROMPTS = {
 
 const BUILTIN_ROLE_CAPABILITIES = {
   coder: ["read", "search", "shell", "write-source", "build-test", "network"],
+  "coder-frontend": [
+    "read",
+    "search",
+    "shell",
+    "write-source",
+    "build-test",
+    "network",
+  ],
+  "coder-backend": [
+    "read",
+    "search",
+    "shell",
+    "write-source",
+    "build-test",
+    "network",
+  ],
+  "coder-docs": [
+    "read",
+    "search",
+    "shell",
+    "write-source",
+    "build-test",
+    "network",
+  ],
   builder: [
     "read",
     "search",
@@ -290,13 +356,12 @@ function loadRoleLibrary() {
   try {
     const parsed = JSON.parse(fs.readFileSync(rolesPath, "utf8"));
     let rawRoles;
+    let version = 1;
     if (Array.isArray(parsed)) {
       rawRoles = parsed;
     } else if (parsed && typeof parsed === "object") {
-      if (
-        parsed.version !== undefined &&
-        Number(parsed.version) !== ROLE_LIBRARY_VERSION
-      ) {
+      version = parsed.version === undefined ? 1 : Number(parsed.version);
+      if (version !== 1 && version !== ROLE_LIBRARY_VERSION) {
         return defaults;
       }
       if (Array.isArray(parsed.roles)) {
@@ -332,7 +397,28 @@ function loadRoleLibrary() {
           };
         }
       }
+      // Legacy v1 libraries predate the split coder roles and fallback-only coder
+      // wording: upgrade untouched defaults and add the new built-ins in memory.
+      if (
+        version === 1 &&
+        definition.name === "coder" &&
+        defaultDefinition &&
+        (definition.description === OLD_BUILTIN_PROMPTS.coder.description ||
+          definition.prompt === OLD_BUILTIN_PROMPTS.coder.prompt)
+      ) {
+        definition = { ...defaultDefinition };
+      }
       library.set(definition.name, definition);
+    }
+    if (version === 1) {
+      for (const name of NEW_BUILTIN_ROLE_NAMES) {
+        if (!library.has(name)) {
+          const defaultDefinition = defaults.get(name);
+          if (defaultDefinition) {
+            library.set(name, { ...defaultDefinition });
+          }
+        }
+      }
     }
     return library;
   } catch {
@@ -341,7 +427,16 @@ function loadRoleLibrary() {
 }
 
 function roleDefinitions() {
-  const order = ["coder", "builder", "verifier", "explore", "reviewer"];
+  const order = [
+    "coder",
+    "coder-frontend",
+    "coder-backend",
+    "coder-docs",
+    "builder",
+    "verifier",
+    "explore",
+    "reviewer",
+  ];
   return Array.from(loadRoleLibrary().values()).sort((left, right) => {
     const leftIndex = order.indexOf(left.name);
     const rightIndex = order.indexOf(right.name);
@@ -375,7 +470,7 @@ function unknownRoleError(role) {
   return {
     ok: false,
     code: "UNKNOWN_ROLE",
-    error: `Unknown role '${role}'. Built-in roles are coder, builder, verifier, explore, reviewer; custom roles must be saved in the role library first (see the Collaboration page or roles command).`,
+    error: `Unknown role '${role}'. Built-in roles are coder, coder-frontend, coder-backend, coder-docs, builder, verifier, explore, reviewer; custom roles must be saved in the role library first (see the Collaboration page or roles command).`,
   };
 }
 
@@ -1959,7 +2054,7 @@ function collabInstructionBlock(project) {
     "This project is activated for AIswitch Collaboration. Before planning or acting on any task that may inspect or modify workspace files, run code/tests/builds, review diffs, follow up CI, prepare commits/pushes, or decide implementation follow-ups:",
     "",
     `1. Run \`${statusCommand}\`. If \`activated\` is false, ignore this managed block.`,
-    "2. If activated is true, load and follow the `aiswitch-collab` Skill for this turn (read its SKILL.md if the full text is not already in context), check the bridge role library if needed, and dispatch workspace work to the appropriate fixed Pi Worker role. Choose the role by immediate phase and domain (implementation/fixes to a matching domain role or coder, tests/acceptance to verifier, build/CI/package to builder, inspection to explore, diff review to reviewer); do not default every task to coder. For multi-phase work, dispatch only the current phase and dispatch the next phase after the wake.",
+    "2. If activated is true, load and follow the `aiswitch-collab` Skill for this turn (read its SKILL.md if the full text is not already in context), check the bridge role library if needed, and dispatch workspace work to the appropriate fixed Pi Worker role. First determine the domain from the goal, affected files, and git status (use explore first when unsure). Routing is deterministic: frontend-only -> coder-frontend; backend/Rust/bridge-only -> coder-backend; docs/README/release materials-only -> coder-docs; frontend+backend -> split into separate dependency-ordered tasks for the matching roles, and use coder only when the brief explicitly states the tightly coupled cross-domain reason. Tests/acceptance -> verifier, build/CI/package -> builder, inspection -> explore, diff review -> reviewer; do not default every task to coder. Every brief must state the domain, allowed paths, forbidden paths, acceptance/verification commands, and dependencies/predecessor tasks; a role that finds it needs another domain must stop and report instead of editing outside its boundary. For multi-phase work, dispatch only the current phase and dispatch the next phase after the wake.",
     "3. The main agent must not implement, fix, test, build, review diffs, investigate CI, commit, or push itself in this project. This includes acceptance checks after a worker completes.",
     "4. This applies even when the Skill was not invoked again, immediately after a worker completion wake, and when the user only says “next step”, “continue”, or “ok”.",
     "5. After dispatch, report the role, job id, and wake status, then end the turn. Do not poll or wait.",
@@ -2255,7 +2350,7 @@ function buildWakePrompt({ job, summary, logPath }) {
     "Continue the collaboration loop in this same turn: first report done/failed, the role, and this short summary to the user.",
     "Then check the original user request and this job scope: if a next phase remains (for example acceptance/tests after implementation, build/CI/package after verification, or a fix for an actionable failure) and no user-only decision, credential, or device/human action is required, immediately dispatch that next phase to the appropriate fixed Pi Worker role using the bridge, then end the turn after reporting the dispatch. Do not ask the user to say continue or next step.",
     "If the whole task is complete, blocked, or needs a user decision, give the final report and stop.",
-    "Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route any such follow-up work to coder, builder, verifier, explore, or reviewer as appropriate. Do not treat this event as a new user request.",
+    "Do not read source or diffs, do not review the implementation yourself, do not rerun tests yourself, and do not modify files yourself; route any such follow-up work to coder-frontend, coder-backend, coder-docs, builder, verifier, explore, or reviewer as appropriate (coder only for an explicitly justified tightly coupled cross-domain task). Do not treat this event as a new user request.",
   ].join("\n");
 }
 
@@ -4102,10 +4197,10 @@ function usage() {
   console.log("  roles  List available role definitions");
   console.log("  --version / version  Print the bridge version as JSON");
   console.log(
-    "  --role defaults to coder; built-ins: coder, builder, verifier, explore, reviewer. Unknown custom roles return UNKNOWN_ROLE until saved in the role library.",
+    "  --role defaults to coder only for legacy compatibility; main agents must choose a role explicitly. Built-ins: coder, coder-frontend, coder-backend, coder-docs, builder, verifier, explore, reviewer. Custom roles must be saved in the role library first.",
   );
   console.log(
-    "  coder/builder/verifier are exclusive; explore/reviewer are read-only with read-only shell search (no edit/write); other saved roles default to read-only unless saved exclusive or --write.",
+    "  coder/coder-frontend/coder-backend/coder-docs/builder/verifier are exclusive; explore/reviewer are read-only with read-only shell search (no edit/write); other saved roles default to read-only unless saved exclusive or --write.",
   );
   console.log(
     "  --wait is for debugging/tests only; the skill must not use it.",
