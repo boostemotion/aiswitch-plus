@@ -307,7 +307,8 @@
       "notifications": "Benachrichtigungen",
       "rtk": "RTK",
       "pluginStorage": "Plugin-Verzeichnis verschieben",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi-Erweiterungen"
     },
     "browsePlaceholderGemini": "z. B. /home/<your-username>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht.",
     "consequenceOpencode": "Wird endgültig aus der OpenCode-SQLite-Datenbank gelöscht und nicht in den Papierkorb verschoben.",
     "consequenceOpencodeMixed": "Legacy-Dateisitzungen werden in den Papierkorb verschoben; OpenCode-SQLite-Sitzungen werden endgültig gelöscht.",
-    "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben"
+    "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben",
+    "targetSessionNotFound": "Diese Sitzung wurde im aktuellen Sitzungsverlauf nicht gefunden. Wenn es sich um eine Hauptagent-Sitzung handelt, kehren Sie zur Zusammenarbeit zurück und starten Sie sie per Klick oder kopieren Sie den Wiederaufnahmebefehl.",
+    "targetSessionReadFailed": "Zielsitzung konnte nicht gelesen werden: {{error}}"
   },
   "usageScript": {
     "title": "Nutzungsabfrage konfigurieren",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "Startseite öffnen",
+    "openHomeForProject": "Startseite von {{project}} öffnen",
+    "openProjectMainSession": "Hauptagent-Unterhaltung von {{project}} öffnen",
+    "openMainSessionHint": "Die Hauptagent-Unterhaltung dieses Projekts im Sitzungsverlauf öffnen",
+    "openMainSessionRowLabel": "Hauptagent-Unterhaltung von {{role}} öffnen",
+    "openMainSessionUnavailable": "Hauptagent-Unterhaltung kann nicht geöffnet werden: keine gültige Hauptagent-Sitzungs-ID",
+    "toggleProject": "{{project}} aus- oder einklappen",
+    "searchModels": "Modelle suchen…",
+    "noMatchingModels": "Keine passenden Modelle",
+    "openWorkerSessionRowLabel": "{{role}} feste Sitzung öffnen"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ hat keine Dateien geändert.",
     "templateLabels": {
       "sequential-thinking": "Sequenzielles Denken"
-    }
+    },
+    "update": {
+      "checking": "Suche nach Aktualisierungen…",
+      "available": "Update verfügbar {{latest}} (aktuell {{current}})",
+      "upToDate": "Aktuell ({{version}})",
+      "unknown": "Update-Prüfung nicht verfügbar",
+      "unknownLatest": "Neueste {{latest}} (aktuelle Version unbekannt)",
+      "action": "Aktualisieren",
+      "actionFor": "{{name}} auf {{version}} aktualisieren",
+      "updating": "Wird aktualisiert...",
+      "success": "{{name}} auf {{version}} aktualisiert",
+      "failed": "Aktualisierung von {{name}} fehlgeschlagen: {{error}}",
+      "unknownWithCurrent": "Neueste {{latest}} (aktuell {{current}})",
+      "unknownCurrent": "Update-Prüfung nicht verfügbar (aktuell {{current}})",
+      "availableShort": "Update {{latest}}",
+      "upToDateShort": "Aktuell",
+      "unknownShort": "Nicht verfügbar",
+      "refresh": "Updates prüfen",
+      "refreshing": "Prüfe...",
+      "refreshHint": "Versionen und Updates für npm-installierte MCP-Server erneut prüfen",
+      "refreshFailed": "Update-Prüfung fehlgeschlagen",
+      "updatableCount": "{{count}} Update(s)",
+      "updatingShort": "Aktualisiere",
+      "notNpm": "Kein npm-installierter MCP"
+    },
+    "versionColumn": "Version"
   },
   "notifications": {
     "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
@@ -5974,5 +6012,33 @@
     "openReleases": "Releases-Seite öffnen",
     "openConfigDir": "Konfigurationsordner öffnen",
     "quit": "Beenden"
+  },
+  "piPackages": {
+    "title": "Pi-Erweiterungen",
+    "description": "Verwalte npm-Erweiterungspakete aus der Pi settings.json. Aktualisiert wird nur das ausgewählte Paket.",
+    "readOnlyHint": "Nur npm-Pakete ohne feste Version können aktualisiert werden. Die Pi settings.json wird nicht geändert.",
+    "warning": "Schließe laufende Pi-Sitzungen vor dem Aktualisieren. Starte Pi danach neu, damit die neue Version wirksam wird.",
+    "refresh": "Nach Updates suchen",
+    "refreshing": "Prüfe…",
+    "updatableCount": "{{count}} Update(s) verfügbar",
+    "loading": "Pi-Erweiterungen werden geladen…",
+    "loadFailed": "Pi-Erweiterungen konnten nicht geladen werden",
+    "retry": "Erneut versuchen",
+    "empty": "Keine Pakete in der Pi settings.json",
+    "nameColumn": "Paket",
+    "versionColumn": "Installierte Version",
+    "statusColumn": "Status",
+    "actionsColumn": "Aktionen",
+    "update": "Aktualisieren",
+    "updating": "Aktualisiere…",
+    "upToDate": "Aktuell",
+    "available": "Update verfügbar {{version}}",
+    "pinned": "Fixiert ({{range}})",
+    "unsupported": "Nicht unterstützt",
+    "notInstalled": "Nicht installiert",
+    "unknown": "Nicht prüfbar",
+    "updateSuccess": "{{name}} auf {{version}} aktualisiert",
+    "backupSaved": "Sicherung gespeichert: {{path}}",
+    "updateFailed": "{{name}} konnte nicht aktualisiert werden"
   }
 }

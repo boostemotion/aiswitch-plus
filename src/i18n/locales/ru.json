@@ -307,7 +307,8 @@
       "notifications": "Уведомления",
       "rtk": "RTK",
       "pluginStorage": "Перенос каталога плагинов",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Расширения Pi"
     },
     "browsePlaceholderGemini": "например, /home/<your-username>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "Файловые сеансы будут перемещены в корзину, а сеансы OpenCode в SQLite удалены безвозвратно.",
     "consequenceOpencode": "Удаляется безвозвратно из базы OpenCode SQLite и не попадает в корзину.",
     "consequenceOpencodeMixed": "Старые файловые сеансы перемещаются в корзину; сеансы OpenCode SQLite удаляются безвозвратно.",
-    "openclawDeleteHint": "Удалите эту сессию в OpenClaw, чтобы база данных и архивы оставались согласованными"
+    "openclawDeleteHint": "Удалите эту сессию в OpenClaw, чтобы база данных и архивы оставались согласованными",
+    "targetSessionNotFound": "Сеанс не найден в текущей истории сеансов. Если это сеанс главного агента, вернитесь в раздел совместной работы и используйте запуск одним щелчком или копирование команды восстановления.",
+    "targetSessionReadFailed": "Не удалось прочитать целевой сеанс: {{error}}"
   },
   "usageScript": {
     "title": "Настройка запроса статистики",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "Открыть главную",
+    "openHomeForProject": "Открыть главную {{project}}",
+    "openProjectMainSession": "Открыть диалог главного агента {{project}}",
+    "openMainSessionHint": "Открыть диалог главного агента этого проекта в истории сеансов",
+    "openMainSessionRowLabel": "Открыть диалог главного агента {{role}}",
+    "openMainSessionUnavailable": "Не удалось открыть диалог главного агента: нет действительного ID сеанса главного агента",
+    "toggleProject": "Развернуть или свернуть {{project}}",
+    "searchModels": "Поиск моделей…",
+    "noMatchingModels": "Нет подходящих моделей",
+    "openWorkerSessionRowLabel": "Открыть фиксированную сессию {{role}}"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ не изменил ни одного файла.",
     "templateLabels": {
       "sequential-thinking": "Последовательное мышление"
-    }
+    },
+    "update": {
+      "checking": "Проверка обновлений…",
+      "available": "Доступно обновление {{latest}} (текущая {{current}})",
+      "upToDate": "Актуальная версия ({{version}})",
+      "unknown": "Проверка обновлений недоступна",
+      "unknownLatest": "Последняя {{latest}} (текущая версия неизвестна)",
+      "action": "Обновить",
+      "actionFor": "Обновить {{name}} до {{version}}",
+      "updating": "Обновление...",
+      "success": "{{name}} обновлен до {{version}}",
+      "failed": "Не удалось обновить {{name}}: {{error}}",
+      "unknownWithCurrent": "Последняя {{latest}} (текущая {{current}})",
+      "unknownCurrent": "Проверка обновлений недоступна (текущая {{current}})",
+      "availableShort": "Обновление {{latest}}",
+      "upToDateShort": "Актуально",
+      "unknownShort": "Недоступно",
+      "refresh": "Проверить обновления",
+      "refreshing": "Проверка...",
+      "refreshHint": "Повторно проверить версии и обновления MCP-серверов, установленных через npm",
+      "refreshFailed": "Не удалось проверить обновления",
+      "updatableCount": "Обновлений: {{count}}",
+      "updatingShort": "Обновление",
+      "notNpm": "MCP установлен не через npm"
+    },
+    "versionColumn": "Версия"
   },
   "notifications": {
     "officialProviderExists": "Этот официальный провайдер уже существует — добавлять его повторно не нужно",
@@ -5975,5 +6013,33 @@
     "openReleases": "Открыть страницу релизов",
     "openConfigDir": "Открыть папку конфигурации",
     "quit": "Выйти"
+  },
+  "piPackages": {
+    "title": "Расширения Pi",
+    "description": "Управление npm-расширениями из Pi settings.json. Обновляется только выбранный пакет.",
+    "readOnlyHint": "Обновлять можно только npm-пакеты без зафиксированной версии. Файл Pi settings.json не изменяется.",
+    "warning": "Перед обновлением закройте запущенные сеансы Pi. После обновления перезапустите Pi, чтобы изменения вступили в силу.",
+    "refresh": "Проверить обновления",
+    "refreshing": "Проверка…",
+    "updatableCount": "Доступно обновлений: {{count}}",
+    "loading": "Загрузка расширений Pi…",
+    "loadFailed": "Не удалось загрузить расширения Pi",
+    "retry": "Повторить",
+    "empty": "В Pi settings.json нет packages",
+    "nameColumn": "Пакет",
+    "versionColumn": "Установленная версия",
+    "statusColumn": "Статус",
+    "actionsColumn": "Действия",
+    "update": "Обновить",
+    "updating": "Обновление…",
+    "upToDate": "Актуально",
+    "available": "Доступно обновление {{version}}",
+    "pinned": "Закреплено ({{range}})",
+    "unsupported": "Не поддерживается",
+    "notInstalled": "Не установлено",
+    "unknown": "Не удалось проверить",
+    "updateSuccess": "{{name}} обновлён до {{version}}",
+    "backupSaved": "Резервная копия сохранена: {{path}}",
+    "updateFailed": "Не удалось обновить {{name}}"
   }
 }

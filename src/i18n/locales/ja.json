@@ -307,7 +307,8 @@
       "notifications": "通知",
       "rtk": "RTK",
       "pluginStorage": "プラグインディレクトリの移行",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi 拡張"
     },
     "browsePlaceholderGemini": "例: /home/<your-username>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "ファイルセッションはゴミ箱へ移動し、OpenCode の SQLite セッションは完全に削除されます。",
     "consequenceOpencode": "OpenCode の SQLite データベースから完全に削除され、ゴミ箱には入りません。",
     "consequenceOpencodeMixed": "旧形式のファイルセッションはゴミ箱へ移動し、OpenCode SQLite セッションは完全に削除されます。",
-    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください"
+    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください",
+    "targetSessionNotFound": "現在のセッション履歴にこのセッションが見つかりません。メインエージェントのセッションの場合は協業ページに戻り、ワンクリック起動または復元コマンドのコピーを使用してください",
+    "targetSessionReadFailed": "対象セッションを読み込めません：{{error}}"
   },
   "usageScript": {
     "title": "利用状況を設定",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "ホームを開く",
+    "openHomeForProject": "{{project}} のホームを開く",
+    "openProjectMainSession": "{{project}} のメインエージェント会話を開く",
+    "openMainSessionHint": "セッション履歴でこのプロジェクトのメインエージェント会話を開く",
+    "openMainSessionRowLabel": "{{role}} のメインエージェント会話を開く",
+    "openMainSessionUnavailable": "メインエージェント会話を開けません：有効なメインエージェントセッション ID がありません",
+    "toggleProject": "{{project}} を展開または折りたたむ",
+    "searchModels": "モデルを検索…",
+    "noMatchingModels": "一致するモデルがありません",
+    "openWorkerSessionRowLabel": "{{role}} の固定セッションを開く"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ はファイルを変更していません。",
     "templateLabels": {
       "sequential-thinking": "逐次思考"
-    }
+    },
+    "update": {
+      "checking": "更新を確認中…",
+      "available": "更新あり {{latest}}（現在 {{current}}）",
+      "upToDate": "最新です（{{version}}）",
+      "unknown": "更新を確認できません",
+      "unknownLatest": "最新 {{latest}}（現在のバージョンは不明）",
+      "action": "更新",
+      "actionFor": "{{name}} を {{version}} に更新",
+      "updating": "更新中...",
+      "success": "{{name}} を {{version}} に更新しました",
+      "failed": "{{name}} の更新に失敗しました：{{error}}",
+      "unknownWithCurrent": "最新 {{latest}}（現在 {{current}}）",
+      "unknownCurrent": "更新を確認できません（現在 {{current}}）",
+      "availableShort": "更新 {{latest}}",
+      "upToDateShort": "最新です",
+      "unknownShort": "確認不可",
+      "refresh": "更新を確認",
+      "refreshing": "確認中...",
+      "refreshHint": "npm 導入 MCP サーバーのバージョンと更新を再確認",
+      "refreshFailed": "更新確認に失敗しました",
+      "updatableCount": "更新可能 {{count}} 件",
+      "updatingShort": "更新中",
+      "notNpm": "npm 導入ではない MCP"
+    },
+    "versionColumn": "バージョン"
   },
   "notifications": {
     "officialProviderExists": "この公式プロバイダーは既に存在します。再度追加する必要はありません",
@@ -5975,5 +6013,33 @@
     "openReleases": "リリースページを開く",
     "openConfigDir": "設定フォルダを開く",
     "quit": "終了"
+  },
+  "piPackages": {
+    "title": "Pi 拡張",
+    "description": "Pi の settings.json に宣言された npm 拡張パッケージを管理します。選択したパッケージだけを更新します。",
+    "readOnlyHint": "バージョン固定されていない npm パッケージのみ更新できます。Pi の settings.json は変更しません。",
+    "warning": "更新前に実行中の Pi セッションを閉じてください。更新後は Pi を再起動すると反映されます。",
+    "refresh": "更新を確認",
+    "refreshing": "確認中…",
+    "updatableCount": "{{count}} 件更新可能",
+    "loading": "Pi 拡張を読み込み中…",
+    "loadFailed": "Pi 拡張の読み込みに失敗しました",
+    "retry": "再試行",
+    "empty": "Pi settings.json に packages がありません",
+    "nameColumn": "パッケージ",
+    "versionColumn": "インストール済み",
+    "statusColumn": "状態",
+    "actionsColumn": "操作",
+    "update": "更新",
+    "updating": "更新中…",
+    "upToDate": "最新です",
+    "available": "更新あり {{version}}",
+    "pinned": "固定済み（{{range}}）",
+    "unsupported": "非対応",
+    "notInstalled": "未インストール",
+    "unknown": "確認できません",
+    "updateSuccess": "{{name}} を {{version}} に更新しました",
+    "backupSaved": "バックアップを保存しました：{{path}}",
+    "updateFailed": "{{name}} の更新に失敗しました"
   }
 }

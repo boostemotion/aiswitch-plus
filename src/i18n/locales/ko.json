@@ -307,7 +307,8 @@
       "notifications": "알림",
       "rtk": "RTK",
       "pluginStorage": "플러그인 디렉터리 마이그레이션",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi 확장"
     },
     "browsePlaceholderGemini": "예: /home/<사용자 이름>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다.",
     "consequenceOpencode": "OpenCode SQLite 데이터베이스에서 영구 삭제되며 휴지통에 들어가지 않습니다.",
     "consequenceOpencodeMixed": "기존 파일 세션은 휴지통으로 이동하고 OpenCode SQLite 세션은 영구 삭제됩니다.",
-    "openclawDeleteHint": "데이터베이스와 보관 파일이 일치하도록 OpenClaw에서 이 세션을 삭제하세요."
+    "openclawDeleteHint": "데이터베이스와 보관 파일이 일치하도록 OpenClaw에서 이 세션을 삭제하세요.",
+    "targetSessionNotFound": "현재 세션 기록에서 이 세션을 찾을 수 없습니다. 메인 에이전트 세션이라면 협업 페이지로 돌아가 원클릭 실행 또는 복구 명령 복사를 사용하세요",
+    "targetSessionReadFailed": "대상 세션을 읽을 수 없습니다: {{error}}"
   },
   "usageScript": {
     "title": "사용량 조회 설정",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "홈 열기",
+    "openHomeForProject": "{{project}} 홈 열기",
+    "openProjectMainSession": "{{project}} 메인 에이전트 대화 열기",
+    "openMainSessionHint": "세션 기록에서 이 프로젝트의 메인 에이전트 대화 열기",
+    "openMainSessionRowLabel": "{{role}} 메인 에이전트 대화 열기",
+    "openMainSessionUnavailable": "메인 에이전트 대화를 열 수 없음: 유효한 메인 에이전트 세션 ID가 없습니다",
+    "toggleProject": "{{project}} 펼치기 또는 접기",
+    "searchModels": "모델 검색…",
+    "noMatchingModels": "일치하는 모델이 없습니다",
+    "openWorkerSessionRowLabel": "{{role}} 고정 세션 열기"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+는 파일을 변경하지 않았습니다.",
     "templateLabels": {
       "sequential-thinking": "순차적 사고"
-    }
+    },
+    "update": {
+      "checking": "업데이트 확인 중…",
+      "available": "업데이트 가능 {{latest}} (현재 {{current}})",
+      "upToDate": "최신 버전 ({{version}})",
+      "unknown": "업데이트를 확인할 수 없음",
+      "unknownLatest": "최신 {{latest}} (현재 버전 알 수 없음)",
+      "action": "업데이트",
+      "actionFor": "{{name}}을(를) {{version}}으로 업데이트",
+      "updating": "업데이트 중...",
+      "success": "{{name}}이(가) {{version}}(으)로 업데이트됨",
+      "failed": "{{name}} 업데이트 실패: {{error}}",
+      "unknownWithCurrent": "최신 {{latest}} (현재 {{current}})",
+      "unknownCurrent": "업데이트를 확인할 수 없음 (현재 {{current}})",
+      "availableShort": "업데이트 {{latest}}",
+      "upToDateShort": "최신",
+      "unknownShort": "확인 불가",
+      "refresh": "업데이트 확인",
+      "refreshing": "확인 중...",
+      "refreshHint": "npm으로 설치된 MCP 서버의 버전과 업데이트 다시 확인",
+      "refreshFailed": "업데이트 확인 실패",
+      "updatableCount": "업데이트 가능 {{count}}개",
+      "updatingShort": "업데이트 중",
+      "notNpm": "npm 설치 MCP 아님"
+    },
+    "versionColumn": "버전"
   },
   "notifications": {
     "officialProviderExists": "이 공식 공급자는 이미 존재합니다. 다시 추가할 필요가 없습니다",
@@ -5975,5 +6013,33 @@
     "openReleases": "릴리스 페이지 열기",
     "openConfigDir": "설정 폴더 열기",
     "quit": "종료"
+  },
+  "piPackages": {
+    "title": "Pi 확장",
+    "description": "Pi settings.json에 선언된 npm 확장 패키지를 관리합니다. 선택한 패키지만 업데이트합니다.",
+    "readOnlyHint": "버전이 고정되지 않은 npm 패키지만 업데이트할 수 있습니다. Pi settings.json은 수정하지 않습니다.",
+    "warning": "업데이트 전에 실행 중인 Pi 세션을 닫으세요. 업데이트 후 Pi를 다시 시작해야 적용됩니다.",
+    "refresh": "업데이트 확인",
+    "refreshing": "확인 중…",
+    "updatableCount": "{{count}}개 업데이트 가능",
+    "loading": "Pi 확장을 불러오는 중…",
+    "loadFailed": "Pi 확장을 불러오지 못했습니다",
+    "retry": "다시 시도",
+    "empty": "Pi settings.json에 packages가 없습니다",
+    "nameColumn": "패키지",
+    "versionColumn": "설치된 버전",
+    "statusColumn": "상태",
+    "actionsColumn": "작업",
+    "update": "업데이트",
+    "updating": "업데이트 중…",
+    "upToDate": "최신 상태",
+    "available": "업데이트 가능 {{version}}",
+    "pinned": "버전 고정됨({{range}})",
+    "unsupported": "지원하지 않음",
+    "notInstalled": "설치되지 않음",
+    "unknown": "확인할 수 없음",
+    "updateSuccess": "{{name}}을(를) {{version}}으로 업데이트했습니다",
+    "backupSaved": "백업 저장됨: {{path}}",
+    "updateFailed": "{{name}} 업데이트 실패"
   }
 }

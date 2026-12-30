@@ -307,7 +307,8 @@
       "notifications": "通知监控",
       "rtk": "RTK",
       "pluginStorage": "插件目录迁移",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi 扩展"
     },
     "browsePlaceholderGemini": "例如：/home/<你的用户名>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。",
     "consequenceOpencode": "从 OpenCode SQLite 数据库永久删除，不会进入废纸篓。",
     "consequenceOpencodeMixed": "旧版文件会话会移入废纸篓；OpenCode SQLite 会话会被永久删除。",
-    "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致"
+    "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
+    "targetSessionNotFound": "未在当前会话历史中找到该会话；如果这是主代理会话，请返回协作代理使用一键启动或复制恢复命令",
+    "targetSessionReadFailed": "无法读取目标会话：{{error}}"
   },
   "usageScript": {
     "title": "配置用量查询",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "只读并行",
     "accessExclusive": "独占可写/执行",
     "replaceSessionHint": "解除当前会话绑定；旧 Pi 历史不会删除，下次派发会创建一条新会话。",
-    "replaceSession": "更换固定会话"
+    "replaceSession": "更换固定会话",
+    "openHome": "打开主页",
+    "openHomeForProject": "打开 {{project}} 的主页",
+    "openProjectMainSession": "打开 {{project}} 的主代理对话",
+    "openMainSessionHint": "在会话历史中打开该项目的主代理对话",
+    "openMainSessionRowLabel": "打开 {{role}} 的主代理对话",
+    "openMainSessionUnavailable": "无法打开主代理对话：缺少有效的主代理会话 ID",
+    "toggleProject": "展开或收起 {{project}}",
+    "searchModels": "搜索模型…",
+    "noMatchingModels": "没有匹配的模型",
+    "openWorkerSessionRowLabel": "打开 {{role}} 的固定会话"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ 没有改动任何文件。",
     "templateLabels": {
       "sequential-thinking": "顺序思考"
-    }
+    },
+    "update": {
+      "checking": "检测更新中…",
+      "available": "有更新 {{latest}}（当前 {{current}}）",
+      "upToDate": "已是最新（{{version}}）",
+      "unknown": "无法检测更新",
+      "unknownLatest": "最新 {{latest}}（当前版本未知）",
+      "action": "更新",
+      "actionFor": "更新 {{name}} 到 {{version}}",
+      "updating": "更新中...",
+      "success": "{{name}} 已更新到 {{version}}",
+      "failed": "更新 {{name}} 失败：{{error}}",
+      "unknownWithCurrent": "最新 {{latest}}（当前 {{current}}）",
+      "unknownCurrent": "无法检测更新（当前 {{current}}）",
+      "availableShort": "有更新 {{latest}}",
+      "upToDateShort": "已是最新",
+      "unknownShort": "无法检测",
+      "refresh": "检查更新",
+      "refreshing": "检查中...",
+      "refreshHint": "重新检测 npm 安装 MCP 的版本与更新",
+      "refreshFailed": "检查更新失败",
+      "updatableCount": "可更新 {{count}} 个",
+      "updatingShort": "更新中",
+      "notNpm": "非 npm 安装的 MCP"
+    },
+    "versionColumn": "版本"
   },
   "notifications": {
     "officialProviderExists": "该官方供应商已存在，无需重复添加",
@@ -5975,5 +6013,33 @@
     "openReleases": "打开发布页",
     "openConfigDir": "打开配置目录",
     "quit": "退出"
+  },
+  "piPackages": {
+    "title": "Pi 扩展",
+    "description": "管理 Pi settings.json 中声明的 npm 扩展包。仅更新你明确选择的单个包。",
+    "readOnlyHint": "仅支持更新未固定版本的 npm 包，不会修改 Pi settings.json。",
+    "warning": "更新前请关闭正在运行的 Pi 会话；更新完成后重启 Pi 以生效。",
+    "refresh": "检查更新",
+    "refreshing": "检测中…",
+    "updatableCount": "可更新 {{count}} 个",
+    "loading": "正在加载 Pi 扩展…",
+    "loadFailed": "加载 Pi 扩展失败",
+    "retry": "重试",
+    "empty": "Pi settings.json 中没有 packages",
+    "nameColumn": "扩展包",
+    "versionColumn": "已安装版本",
+    "statusColumn": "状态",
+    "actionsColumn": "操作",
+    "update": "更新",
+    "updating": "更新中…",
+    "upToDate": "已是最新",
+    "available": "有新版本 {{version}}",
+    "pinned": "已固定（{{range}}）",
+    "unsupported": "不支持",
+    "notInstalled": "未安装",
+    "unknown": "无法检测",
+    "updateSuccess": "已将 {{name}} 更新到 {{version}}",
+    "backupSaved": "备份已保存：{{path}}",
+    "updateFailed": "更新 {{name}} 失败"
   }
 }

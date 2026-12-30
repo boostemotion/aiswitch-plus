@@ -307,7 +307,8 @@
       "notifications": "Bildirimler",
       "rtk": "RTK",
       "pluginStorage": "Eklenti dizini taşıma",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi uzantıları"
     },
     "browsePlaceholderGemini": "ör., /home/<your-username>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "Dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir.",
     "consequenceOpencode": "OpenCode SQLite veritabanından kalıcı olarak silinir; çöp kutusuna taşınmaz.",
     "consequenceOpencodeMixed": "Eski dosya oturumları çöp kutusuna taşınır; OpenCode SQLite oturumları kalıcı olarak silinir.",
-    "openclawDeleteHint": "Veritabanının ve arşivlerin tutarlı kalması için bu oturumu OpenClaw içinde silin"
+    "openclawDeleteHint": "Veritabanının ve arşivlerin tutarlı kalması için bu oturumu OpenClaw içinde silin",
+    "targetSessionNotFound": "Bu oturum geçerli oturum geçmişinde bulunamadı. Ana ajan oturumuysa İşbirliği sayfasına dönüp tek tıkla başlatma veya devam komutunu kopyalama seçeneğini kullanın.",
+    "targetSessionReadFailed": "Hedef oturum okunamadı: {{error}}"
   },
   "usageScript": {
     "title": "Kullanım Sorgusunu Yapılandır",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "Ana sayfayı aç",
+    "openHomeForProject": "{{project}} ana sayfasını aç",
+    "openProjectMainSession": "{{project}} ana ajan sohbetini aç",
+    "openMainSessionHint": "Bu projenin ana ajan sohbetini oturum geçmişinde aç",
+    "openMainSessionRowLabel": "{{role}} ana ajan sohbetini aç",
+    "openMainSessionUnavailable": "Ana ajan sohbeti açılamıyor: geçerli ana ajan oturum kimliği yok",
+    "toggleProject": "{{project}} grubunu aç veya kapat",
+    "searchModels": "Modelleri ara…",
+    "noMatchingModels": "Eşleşen model yok",
+    "openWorkerSessionRowLabel": "{{role}} sabit oturumunu aç"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ hiçbir dosyayı değiştirmedi.",
     "templateLabels": {
       "sequential-thinking": "Sıralı düşünme"
-    }
+    },
+    "update": {
+      "checking": "Güncellemeler kontrol ediliyor…",
+      "available": "Güncelleme mevcut {{latest}} (mevcut {{current}})",
+      "upToDate": "Güncel ({{version}})",
+      "unknown": "Güncelleme kontrolü kullanılamıyor",
+      "unknownLatest": "En son {{latest}} (mevcut sürüm bilinmiyor)",
+      "action": "Güncelle",
+      "actionFor": "{{name}} paketini {{version}} sürümüne güncelle",
+      "updating": "Güncelleniyor...",
+      "success": "{{name}} {{version}} sürümüne güncellendi",
+      "failed": "{{name}} güncellenemedi: {{error}}",
+      "unknownWithCurrent": "En son {{latest}} (mevcut {{current}})",
+      "unknownCurrent": "Güncelleme kontrolü kullanılamıyor (mevcut {{current}})",
+      "availableShort": "Güncelleme {{latest}}",
+      "upToDateShort": "Güncel",
+      "unknownShort": "Kullanılamıyor",
+      "refresh": "Güncellemeleri denetle",
+      "refreshing": "Denetleniyor...",
+      "refreshHint": "npm ile yüklenen MCP sunucularının sürümlerini ve güncellemelerini yeniden denetle",
+      "refreshFailed": "Güncelleme denetimi başarısız",
+      "updatableCount": "{{count}} güncelleme",
+      "updatingShort": "Güncelleniyor",
+      "notNpm": "npm ile yüklenmemiş MCP"
+    },
+    "versionColumn": "Sürüm"
   },
   "notifications": {
     "officialProviderExists": "Bu resmi sağlayıcı zaten mevcut; yeniden eklemenize gerek yok",
@@ -5975,5 +6013,33 @@
     "openReleases": "Sürümler sayfasını aç",
     "openConfigDir": "Yapılandırma klasörünü aç",
     "quit": "Çık"
+  },
+  "piPackages": {
+    "title": "Pi uzantıları",
+    "description": "Pi settings.json içinde tanımlanan npm uzantı paketlerini yönetin. Yalnızca seçtiğiniz paket güncellenir.",
+    "readOnlyHint": "Yalnızca sürümü sabitlenmemiş npm paketleri güncellenebilir. Pi settings.json değiştirilmez.",
+    "warning": "Güncellemeden önce çalışan Pi oturumlarını kapatın. Yeni sürümün etkili olması için güncellemeden sonra Pi'yi yeniden başlatın.",
+    "refresh": "Güncellemeleri kontrol et",
+    "refreshing": "Kontrol ediliyor…",
+    "updatableCount": "{{count}} güncelleme mevcut",
+    "loading": "Pi uzantıları yükleniyor…",
+    "loadFailed": "Pi uzantıları yüklenemedi",
+    "retry": "Yeniden dene",
+    "empty": "Pi settings.json içinde packages yok",
+    "nameColumn": "Paket",
+    "versionColumn": "Kurulu sürüm",
+    "statusColumn": "Durum",
+    "actionsColumn": "İşlemler",
+    "update": "Güncelle",
+    "updating": "Güncelleniyor…",
+    "upToDate": "Güncel",
+    "available": "Güncelleme mevcut {{version}}",
+    "pinned": "Sabitlenmiş ({{range}})",
+    "unsupported": "Desteklenmiyor",
+    "notInstalled": "Kurulu değil",
+    "unknown": "Kontrol edilemedi",
+    "updateSuccess": "{{name}} {{version}} sürümüne güncellendi",
+    "backupSaved": "Yedek kaydedildi: {{path}}",
+    "updateFailed": "{{name}} güncellenemedi"
   }
 }

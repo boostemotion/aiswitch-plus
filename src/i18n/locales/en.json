@@ -307,7 +307,8 @@
       "notifications": "Notifications",
       "rtk": "RTK",
       "pluginStorage": "Plugin directory migration",
-      "billionContext": "Billion-context"
+      "billionContext": "Billion-context",
+      "piPackages": "Pi extensions"
     },
     "browsePlaceholderGemini": "e.g., /home/<your-username>/.gemini",
     "general": {
@@ -1687,7 +1688,9 @@
     "deleteLeadMixed": "File-based sessions move to the trash; OpenCode SQLite sessions are permanently deleted.",
     "consequenceOpencode": "Permanently deleted from the OpenCode SQLite database; it does not enter the trash.",
     "consequenceOpencodeMixed": "Legacy file sessions move to the trash; OpenCode SQLite sessions are permanently deleted.",
-    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent"
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
+    "targetSessionNotFound": "This session was not found in the current session history. If it is a main-agent session, return to Collaboration and use one-click launch or copy the resume command.",
+    "targetSessionReadFailed": "Failed to read the target session: {{error}}"
   },
   "usageScript": {
     "title": "Configure Usage Query",
@@ -2480,7 +2483,17 @@
     "accessReadOnly": "Read-only · parallel",
     "accessExclusive": "Exclusive · write/execute",
     "replaceSessionHint": "Unbind the current session; old Pi history is kept and the next dispatch creates a new session.",
-    "replaceSession": "Replace fixed session"
+    "replaceSession": "Replace fixed session",
+    "openHome": "Open home",
+    "openHomeForProject": "Open {{project}} home",
+    "openProjectMainSession": "Open {{project}} main-agent conversation",
+    "openMainSessionHint": "Open this project’s main-agent conversation in session history",
+    "openMainSessionRowLabel": "Open {{role}} main-agent conversation",
+    "openMainSessionUnavailable": "Cannot open the main-agent conversation: no valid main-agent session ID",
+    "toggleProject": "Expand or collapse {{project}}",
+    "searchModels": "Search models...",
+    "noMatchingModels": "No matching models",
+    "openWorkerSessionRowLabel": "Open {{role}} fixed session"
   },
   "omp": {
     "empty": {
@@ -3482,7 +3495,32 @@
     "noFilesChanged": "AIswitch+ didn't change any files.",
     "templateLabels": {
       "sequential-thinking": "Sequential thinking"
-    }
+    },
+    "update": {
+      "checking": "Checking for updates…",
+      "available": "Update available {{latest}} (current {{current}})",
+      "upToDate": "Up to date ({{version}})",
+      "unknown": "Update check unavailable",
+      "unknownLatest": "Latest {{latest}} (current version unknown)",
+      "action": "Update",
+      "actionFor": "Update {{name}} to {{version}}",
+      "updating": "Updating...",
+      "success": "{{name}} updated to {{version}}",
+      "failed": "Failed to update {{name}}: {{error}}",
+      "unknownWithCurrent": "Latest {{latest}} (current {{current}})",
+      "unknownCurrent": "Update check unavailable (current {{current}})",
+      "availableShort": "Update {{latest}}",
+      "upToDateShort": "Up to date",
+      "unknownShort": "Unavailable",
+      "refresh": "Check updates",
+      "refreshing": "Checking...",
+      "refreshHint": "Recheck versions and updates for npm-installed MCP servers",
+      "refreshFailed": "Update check failed",
+      "updatableCount": "{{count}} update(s)",
+      "updatingShort": "Updating",
+      "notNpm": "Not npm-installed MCP"
+    },
+    "versionColumn": "Version"
   },
   "notifications": {
     "officialProviderExists": "This official provider already exists — no need to add it again",
@@ -5975,5 +6013,33 @@
     "openReleases": "Open releases page",
     "openConfigDir": "Open config folder",
     "quit": "Quit"
+  },
+  "piPackages": {
+    "title": "Pi extensions",
+    "description": "Manage npm extension packages declared in Pi settings.json. Updates run only for the package you choose.",
+    "readOnlyHint": "Only npm packages without a pinned version can be updated. Pi settings.json is not modified.",
+    "warning": "Close running Pi sessions before updating. Restart Pi after updating for the new version to take effect.",
+    "refresh": "Check for updates",
+    "refreshing": "Checking...",
+    "updatableCount": "{{count}} update(s) available",
+    "loading": "Loading Pi extensions...",
+    "loadFailed": "Failed to load Pi extensions",
+    "retry": "Retry",
+    "empty": "No packages declared in Pi settings.json",
+    "nameColumn": "Package",
+    "versionColumn": "Installed version",
+    "statusColumn": "Status",
+    "actionsColumn": "Actions",
+    "update": "Update",
+    "updating": "Updating...",
+    "upToDate": "Up to date",
+    "available": "Update available {{version}}",
+    "pinned": "Pinned ({{range}})",
+    "unsupported": "Not supported",
+    "notInstalled": "Not installed",
+    "unknown": "Unable to check",
+    "updateSuccess": "Updated {{name}} to {{version}}",
+    "backupSaved": "Backup saved: {{path}}",
+    "updateFailed": "Failed to update {{name}}"
   }
 }
