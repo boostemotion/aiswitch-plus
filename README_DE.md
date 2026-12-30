@@ -1,6 +1,6 @@
 # AIswitch+ v4
 
-Dieser Fork basiert auf der aktuellen CC-Switch-Oberfläche und ergänzt Datenmigration, ZIP-Verlaufstransfer, Sitzungspapierkorb, YOLO, Abschlussmeldungen und Plugin-Verwaltung. Stack und MiniMax Code übernehmen die Upstream-Implementierung.
+Dieser Fork basiert auf der aktuellen CC-Switch-Oberfläche und ergänzt eigene Module (kollaborative feste Pi-Worker mit Rollen und deterministischem Routing, Pi-Erweiterungsverwaltung, Update-Prüfung für npm-basierte MCP-Server, lokale Umbenennung und Ausblenden von Untersitzungen im Sitzungsverlauf, RTK, Billion-context u. a.). Stack und MiniMax Code folgen der Upstream-Implementierung. Die tatsächliche Version steht in `package.json` und den Releases.
 
 [Funktionsumfang und Grenzen (Chinesisch)](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows-Build (Chinesisch)](docs/maintenance/windows-build-zh.md) · [AIswitch+-Releases](https://github.com/boostemotion/aiswitch-plus/releases)
 

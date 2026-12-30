@@ -3,7 +3,7 @@
 ## 基线与维护方向
 
 - 官方仓库：<https://github.com/farion1231/cc-switch>
-- 更新日期：2026-12-29。
+- 更新日期：2026-12-30。
 - 当前底座：官方 `v4.0.65` 主线（上游 `c4c6674d5`，含 `v4.0.65` 发布提交 `77f5b1a18`/`ce808d425` 与发布后 1 个提交；自 `v4.0.64` 基线 `0a3490bcb` 起共 27 个提交）；此前底座为 `v4.0.64`（`0a3490bcb`，自 `v4.0.61` 基线 `22b5befb9` 起共 113 个提交）、此前底座依次为 `v4.0.61`（`22b5befb9`，自 `v4.0.58` `0b7e5cba5` 起 84 个提交）、`v4.0.58`（`0b7e5cba5`）、`v4.0.53`（`8f0a0e4d0`）、`v4.0.52`、`v4.0.47`、`v4.0.43`、`v4.0.40`、`v4.0.26`、`v4.0.24`，更早为 `4.0.21`。
 - 开发分支：`main`。
 - 旧实现参考：AIswitch+ `4aa13c6d8cb89f78ca818617090c1d63208f3955`。
@@ -15,9 +15,11 @@
 
 合并官方 `v4.0.65`（`77f5b1a18` 版本提交、`ce808d425` 发布说明）及 `upstream/main` 发布后 1 个提交 `c4c6674d5`，自 `4.0.64` 基线 `0a3490bcb` 起共 27 个上游提交。重点包括 Grok Build Desktop（账号、MCP/插件同步与用量）、用量统计导出 Excel/CSV 与未定价请求快速定价、隐私过滤自定义规则、配额卡一卡多额度行展示、Claude Code 中途系统消息兼容与代理跟随系统代理、Step Code 官方脚本安装识别、Antigravity 直接思考档位与上游流式开关等。
 
-fork 自身版本保持 `4.0.65+3`（显示/tag `4.0.65.3` / `v4.0.65.3`）：其数值高于上游 `4.0.65`，且此前 fork 已发布 `4.0.65.3`，合并上游同号基线无需回退或重复加号。`src/lib/upstreamUpdate.ts` 上游基线常量更新为 `4.0.65`。上游 `v4.0.65` 的 `docs/release-notes/v4.0.65-*.md` 与 `src/whats-new/4.0.65.json` 原样保留；fork 自身 `4.0.65` 说明另存为 `docs/release-notes/v4.0.65-fork-zh.md`，`4.0.65.1`–`4.0.65.2` fork 发布资料保持原样；后续文档阶段已按当前 fork 行为补齐 `v4.0.65.3-zh.md` 与 `src/whats-new/4.0.65.3.json`（含上游 4.0.65 合并摘要与会话历史重命名等变更），上游 `v4.0.65` 同名资料仍未改动。
+合并阶段 fork 自身版本保持 `4.0.65+3`（显示/tag `4.0.65.3` / `v4.0.65.3`），其数值高于上游 `4.0.65`，且此前 fork 已发布 `4.0.65.3`，合并上游同号基线无需回退或重复加号；随后本轮发布前版本升至 `4.0.65+4`（显示/tag `4.0.65.4` / `v4.0.65.4`）。`src/lib/upstreamUpdate.ts` 上游基线常量更新为 `4.0.65`。上游 `v4.0.65` 的 `docs/release-notes/v4.0.65-*.md` 与 `src/whats-new/4.0.65.json` 原样保留；fork 自身 `4.0.65` 说明另存为 `docs/release-notes/v4.0.65-fork-zh.md`，`4.0.65.1`–`4.0.65.2` fork 发布资料保持原样；后续文档阶段已按当前 fork 行为补齐 `v4.0.65.3-zh.md` 与 `src/whats-new/4.0.65.3.json`（含上游 4.0.65 合并摘要与会话历史重命名等变更），上游 `v4.0.65` 同名资料仍未改动。
 
-冲突处理：版本四文件保留 fork 名称/标识并以 `4.0.65+3` 定版；语言包按三方结构化合并，接收上游新增键并统一 `AIswitch+` 品牌；`tray.rs` 接收上游 `problem_desktop_not_synced` 问题文案并保留 fork 品牌；`AppsPage.tsx` 合并上游检测失败重试按钮与安装触发元素传参，保留 fork Windows 程序位置选择；上游对已移除的插件管理器 `services/plugin_manager/*` 与 `PluginsPage` 的改动继续按 fork 决定保持删除；协作代理（桥接器/Skill 1.12.0、主备思考档位、备用模型、版本比较防降级、队列/固定会话/角色、固定会话分组标题行主代理操作）、OpenCode `setCacheKey` 与模型嵌套 reasoning effort 解析修复、会话历史本地自定义标题/重命名及隐藏子代理/协作 Worker 子会话、双通道更新及上游基线显示均完整保留。会话历史重命名只写本地表 `session_title_overrides`（`SCHEMA_VERSION = 34`，按 `provider_id` + `session_id` 唯一，迁移自动建表），不修改原始会话文件。Windows 实机验收与安装包构建尚未进行。
+冲突处理：版本四文件保留 fork 名称/标识（合并时以 `4.0.65+3` 定版，当前版本为 `4.0.65+4`，显示 `4.0.65.4`）；语言包按三方结构化合并，接收上游新增键并统一 `AIswitch+` 品牌；`tray.rs` 接收上游 `problem_desktop_not_synced` 问题文案并保留 fork 品牌；`AppsPage.tsx` 合并上游检测失败重试按钮与安装触发元素传参，保留 fork Windows 程序位置选择；上游对已移除的插件管理器 `services/plugin_manager/*` 与 `PluginsPage` 的改动继续按 fork 决定保持删除；协作代理（桥接器/Skill 1.13.0、角色细分与确定性路由、主备思考档位、备用模型、版本比较防降级、队列/固定会话/角色、固定会话标题/主页打开主代理且 Worker 行打开自身会话、模型下拉搜索与表单对齐）、设置 → Pi 扩展管理（单包更新/备份恢复）、MCP 批量版本检测与更新、Windows Codex npm 可选依赖修复与修复计划、配置复制名称/图标与默认不选源应用、OpenCode `setCacheKey` 与模型嵌套 reasoning effort 解析修复、会话历史本地自定义标题/重命名及隐藏子代理/协作 Worker 子会话、双通道更新及上游基线显示均完整保留。会话历史重命名只写本地表 `session_title_overrides`（`SCHEMA_VERSION = 34`，按 `provider_id` + `session_id` 唯一，迁移自动建表），不修改原始会话文件。
+
+4.0.65.4 轮次已生成 Windows 本地 NSIS 安装包 `AIswitch+_4.0.65.4_x64-setup.exe`；发布前实机验收、正式发布与发布资料同步仍待人工确认。上游基线保持 CC Switch `4.0.65`；本版 fork 发布说明见 `docs/release-notes/v4.0.65.4-zh.md`，whats-new 见 `src/whats-new/4.0.65.4.json`。
 
 ## 2026-12-28 跟进 4.0.64
 

@@ -1,6 +1,6 @@
 # AIswitch+ v4
 
-CC Switch の新版をベースに、データ移行・履歴 ZIP 入出力・セッションごみ箱・YOLO・完了通知・プラグイン管理を追加しています。Stack と MiniMax Code は上流実装を継承します。
+CC Switch の新版をベースに、AIswitch+ 独自の強化（協業エージェントの固定 Pi Worker とロール分担・確定的ルーティング、Pi 拡張管理、npm 製 MCP の更新確認、セッション履歴のローカル名前変更と子セッション非表示、RTK、Billion-context など）を独立モジュールで追加しています。その他の機能と Stack / MiniMax Code は上流実装を継承します。実際のバージョンは `package.json` と Releases を参照してください。
 
 [機能と制限（中文）](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows ビルド（中文）](docs/maintenance/windows-build-zh.md) · [AIswitch+ リリース](https://github.com/boostemotion/aiswitch-plus/releases)
 
