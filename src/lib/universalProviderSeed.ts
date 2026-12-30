@@ -254,13 +254,15 @@ export function buildUniversalProviderSeed(
     id: `seed-${provider.id}`,
     name: provider.name,
     providerType: "custom_gateway",
+    // A copied provider is meant to be sent to another app; don't preselect the
+    // source app (or any target) so a stray click cannot sync it back to itself.
     apps: {
-      claude: appId === "claude",
-      codex: appId === "codex",
-      gemini: appId === "gemini",
-      pi: appId === "pi",
-      opencode: appId === "opencode",
-      hermes: appId === "hermes",
+      claude: false,
+      codex: false,
+      gemini: false,
+      pi: false,
+      opencode: false,
+      hermes: false,
     },
     baseUrl,
     apiKey,

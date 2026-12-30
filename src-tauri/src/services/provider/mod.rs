@@ -5657,6 +5657,92 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn sync_universal_to_apps_copies_name_and_icon_to_all_target_apps() {
+        with_test_home(|state, _home| {
+            let unrelated = Provider {
+                id: "local-claude".into(),
+                name: "Keep Me".into(),
+                settings_config: json!({ "env": { "KEEP": "1" } }),
+                website_url: None,
+                category: Some("custom".into()),
+                created_at: Some(3),
+                sort_index: Some(2),
+                notes: None,
+                meta: None,
+                icon: Some("claude".into()),
+                icon_color: Some("#000001".into()),
+                in_failover_queue: false,
+            };
+            state
+                .db
+                .save_provider(&AppType::Claude, &unrelated)
+                .unwrap();
+
+            let mut universal = UniversalProvider::new(
+                "copy-identity".into(),
+                "My Relay".into(),
+                "custom_gateway".into(),
+                "https://relay.example/v1".into(),
+                "sk-test".into(),
+            );
+            universal.apps.claude = true;
+            universal.apps.codex = true;
+            universal.apps.gemini = true;
+            universal.apps.pi = true;
+            universal.apps.opencode = true;
+            universal.apps.hermes = true;
+            universal.icon = Some("openai".into());
+            universal.icon_color = Some("#123456".into());
+            state.db.save_universal_provider(&universal).unwrap();
+
+            ProviderService::sync_universal_to_apps(state, "copy-identity").unwrap();
+            let apps = [
+                AppType::Claude,
+                AppType::Codex,
+                AppType::Gemini,
+                AppType::Pi,
+                AppType::OpenCode,
+                AppType::Hermes,
+            ];
+            for app in &apps {
+                let id = format!("universal-{app}-copy-identity");
+                let child = state
+                    .db
+                    .get_provider_by_id(&id, app)
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("missing copied provider for {app}"));
+                assert_eq!(child.name, "My Relay", "{app}");
+                assert_eq!(child.icon.as_deref(), Some("openai"), "{app}");
+                assert_eq!(child.icon_color.as_deref(), Some("#123456"), "{app}");
+            }
+
+            universal.name = "Renamed Relay".into();
+            universal.icon = Some("claude".into());
+            universal.icon_color = Some("#abcdef".into());
+            state.db.save_universal_provider(&universal).unwrap();
+            ProviderService::sync_universal_to_apps(state, "copy-identity").unwrap();
+            for app in &apps {
+                let id = format!("universal-{app}-copy-identity");
+                let child = state.db.get_provider_by_id(&id, app).unwrap().unwrap();
+                assert_eq!(child.name, "Renamed Relay", "{app}");
+                assert_eq!(child.icon.as_deref(), Some("claude"), "{app}");
+                assert_eq!(child.icon_color.as_deref(), Some("#abcdef"), "{app}");
+            }
+
+            let kept = state
+                .db
+                .get_provider_by_id("local-claude", &AppType::Claude)
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.name, "Keep Me");
+            assert_eq!(kept.icon.as_deref(), Some("claude"));
+            assert_eq!(kept.icon_color.as_deref(), Some("#000001"));
+            assert_eq!(kept.settings_config, json!({ "env": { "KEEP": "1" } }));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn sync_universal_to_apps_reprojects_current_child_to_live() {
         with_test_home(|state, _home| {
             let mut universal = UniversalProvider::new(

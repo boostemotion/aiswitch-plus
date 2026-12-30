@@ -50,6 +50,8 @@ export function UniversalProviderFormModal({
   const [showApiKey, setShowApiKey] = useState(false);
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [notes, setNotes] = useState("");
+  const [icon, setIcon] = useState<string | undefined>(undefined);
+  const [iconColor, setIconColor] = useState<string | undefined>(undefined);
 
   // 应用启用状态
   const [claudeEnabled, setClaudeEnabled] = useState(true);
@@ -80,6 +82,8 @@ export function UniversalProviderFormModal({
       setApiKey(provided.apiKey);
       setWebsiteUrl(provided.websiteUrl || "");
       setNotes(provided.notes || "");
+      setIcon(provided.icon);
+      setIconColor(provided.iconColor);
       setClaudeEnabled(Boolean(provided.apps.claude));
       setCodexEnabled(Boolean(provided.apps.codex));
       setGeminiEnabled(Boolean(provided.apps.gemini));
@@ -102,6 +106,8 @@ export function UniversalProviderFormModal({
       setApiKey("");
       setWebsiteUrl(defaultPreset.websiteUrl || "");
       setNotes("");
+      setIcon(defaultPreset.icon);
+      setIconColor(defaultPreset.iconColor);
       setClaudeEnabled(defaultPreset.defaultApps.claude);
       setCodexEnabled(defaultPreset.defaultApps.codex);
       setGeminiEnabled(defaultPreset.defaultApps.gemini);
@@ -117,7 +123,14 @@ export function UniversalProviderFormModal({
     (preset: UniversalProviderPreset) => {
       setSelectedPreset(preset);
       if (!isEditMode) {
-        setName(preset.name);
+        // When copying from an existing provider, keep its identity even if the
+        // user switches the protocol preset; only fresh providers take the preset
+        // name and icon.
+        if (!initialProvider) {
+          setName(preset.name);
+          setIcon(preset.icon);
+          setIconColor(preset.iconColor);
+        }
         setClaudeEnabled(preset.defaultApps.claude);
         setCodexEnabled(preset.defaultApps.codex);
         setGeminiEnabled(preset.defaultApps.gemini);
@@ -127,7 +140,7 @@ export function UniversalProviderFormModal({
         setModels(deepClone(preset.defaultModels));
       }
     },
-    [isEditMode],
+    [isEditMode, initialProvider],
   );
 
   // 更新模型配置
@@ -269,9 +282,17 @@ requires_openai_auth = true`;
     };
   }, [hermesEnabled, name, baseUrl, apiKey, models.hermes]);
 
+  const hasSelectedApp =
+    claudeEnabled ||
+    codexEnabled ||
+    geminiEnabled ||
+    piEnabled ||
+    opencodeEnabled ||
+    hermesEnabled;
+
   // 提交表单
   const handleSubmit = useCallback(() => {
-    if (!name.trim() || !baseUrl.trim() || !apiKey.trim()) {
+    if (!name.trim() || !baseUrl.trim() || !apiKey.trim() || !hasSelectedApp) {
       return;
     }
 
@@ -283,6 +304,8 @@ requires_openai_auth = true`;
           apiKey: apiKey.trim(),
           websiteUrl: websiteUrl.trim() || undefined,
           notes: notes.trim() || undefined,
+          icon,
+          iconColor,
           apps: {
             claude: claudeEnabled,
             codex: codexEnabled,
@@ -301,8 +324,11 @@ requires_openai_auth = true`;
           name.trim(),
         );
 
-    // 如果是新建，更新应用启用状态和模型
+    // 如果是新建，更新应用启用状态和模型，并保留来源的 name/icon
     if (!editingProvider) {
+      provider.name = name.trim();
+      provider.icon = icon;
+      provider.iconColor = iconColor;
       provider.apps = {
         claude: claudeEnabled,
         codex: codexEnabled,
@@ -333,13 +359,14 @@ requires_openai_auth = true`;
     hermesEnabled,
     models,
     selectedPreset,
+    hasSelectedApp,
     onSave,
     onClose,
   ]);
 
   // 构建 provider 对象的辅助函数
   const buildProvider = useCallback((): UniversalProvider | null => {
-    if (!name.trim() || !baseUrl.trim() || !apiKey.trim()) {
+    if (!name.trim() || !baseUrl.trim() || !apiKey.trim() || !hasSelectedApp) {
       return null;
     }
 
@@ -351,6 +378,8 @@ requires_openai_auth = true`;
           apiKey: apiKey.trim(),
           websiteUrl: websiteUrl.trim() || undefined,
           notes: notes.trim() || undefined,
+          icon,
+          iconColor,
           apps: {
             claude: claudeEnabled,
             codex: codexEnabled,
@@ -369,8 +398,11 @@ requires_openai_auth = true`;
           name.trim(),
         );
 
-    // 如果是新建，更新应用启用状态和模型
+    // 如果是新建，更新应用启用状态和模型，并保留来源的 name/icon
     if (!editingProvider) {
+      provider.name = name.trim();
+      provider.icon = icon;
+      provider.iconColor = iconColor;
       provider.apps = {
         claude: claudeEnabled,
         codex: codexEnabled,
@@ -400,6 +432,7 @@ requires_openai_auth = true`;
     hermesEnabled,
     models,
     selectedPreset,
+    hasSelectedApp,
   ]);
 
   // 打开保存并同步确认弹窗
@@ -429,7 +462,9 @@ requires_openai_auth = true`;
       {isEditMode && onSaveAndSync ? (
         <Button
           onClick={handleSaveAndSyncClick}
-          disabled={!name.trim() || !baseUrl.trim() || !apiKey.trim()}
+          disabled={
+            !name.trim() || !baseUrl.trim() || !apiKey.trim() || !hasSelectedApp
+          }
         >
           <RefreshCw className="mr-1.5 h-4 w-4" />
           {t("universalProvider.saveAndSync", { defaultValue: "保存并同步" })}
@@ -437,7 +472,9 @@ requires_openai_auth = true`;
       ) : (
         <Button
           onClick={handleSubmit}
-          disabled={!name.trim() || !baseUrl.trim() || !apiKey.trim()}
+          disabled={
+            !name.trim() || !baseUrl.trim() || !apiKey.trim() || !hasSelectedApp
+          }
         >
           {t("common.add", { defaultValue: "添加" })}
         </Button>
@@ -643,6 +680,13 @@ requires_openai_auth = true`;
               />
             </div>
           </div>
+          {!hasSelectedApp && (
+            <p className="text-xs text-warning-text">
+              {t("universalProvider.noAppsEnabled", {
+                defaultValue: "未启用任何应用",
+              })}
+            </p>
+          )}
         </div>
 
         {/* 模型配置 */}

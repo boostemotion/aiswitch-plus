@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { UniversalProviderFormModal } from "@/components/universal/UniversalProviderFormModal";
-import type { UniversalProvider } from "@/types";
+import { buildUniversalProviderSeed } from "@/lib/universalProviderSeed";
+import type { Provider, UniversalProvider } from "@/types";
 
 vi.mock("@/hooks/useDarkMode", () => ({
   useDarkMode: () => false,
@@ -134,6 +135,74 @@ describe("UniversalProviderFormModal state reset", () => {
 
     expect(container.querySelector('input[value="oc-model"]')).not.toBeNull();
     expect(container.textContent).toContain("@ai-sdk/openai-compatible");
+  });
+});
+
+describe("UniversalProviderFormModal copy seed", () => {
+  it("starts with no target app selected and submits copied name and icon", () => {
+    const source: Provider = {
+      id: "source-codex",
+      name: "My Relay",
+      settingsConfig: {
+        auth: { OPENAI_API_KEY: "sk-shared" },
+        config: `model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+model_provider = "custom"
+
+[model_providers.custom]
+base_url = "https://relay.example/v1"
+wire_api = "responses"
+`,
+      },
+      icon: "openai",
+      iconColor: "#123456",
+      createdAt: 1,
+      inFailoverQueue: false,
+    };
+    const seed = buildUniversalProviderSeed("codex", source);
+    expect(seed).not.toBeNull();
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <UniversalProviderFormModal
+        isOpen
+        initialProvider={seed}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+
+    expect(document.getElementById("name")).toHaveValue("My Relay");
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(6);
+    for (const sw of switches) {
+      expect(sw).toHaveAttribute("data-state", "unchecked");
+    }
+    const submit = screen.getByRole("button", { name: "添加" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("未启用任何应用")).toBeInTheDocument();
+
+    fireEvent.click(switches[0]);
+    expect(switches[0]).toHaveAttribute("data-state", "checked");
+    expect(switches[1]).toHaveAttribute("data-state", "unchecked");
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(submit);
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      name: "My Relay",
+      icon: "openai",
+      iconColor: "#123456",
+      apps: {
+        claude: true,
+        codex: false,
+        gemini: false,
+        pi: false,
+        opencode: false,
+        hermes: false,
+      },
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 });
 

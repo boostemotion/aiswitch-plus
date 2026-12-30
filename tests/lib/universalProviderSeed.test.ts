@@ -38,7 +38,7 @@ wire_api = "responses"
       apiKey: "sk-test",
       apps: {
         claude: false,
-        codex: true,
+        codex: false,
         gemini: false,
         pi: false,
         opencode: false,
@@ -80,7 +80,14 @@ wire_api = "responses"
     expect(seed).toMatchObject({
       baseUrl: "https://subsg.example/v1",
       apiKey: "sk-pi",
-      apps: { pi: true, codex: false },
+      apps: {
+        pi: false,
+        codex: false,
+        claude: false,
+        gemini: false,
+        opencode: false,
+        hermes: false,
+      },
       models: {
         pi: {
           model: "deepseek-v4.1-flash",
@@ -104,6 +111,43 @@ wire_api = "responses"
     ).toBeNull();
   });
 
+  it("copies the source name and icon without preselecting any target app", () => {
+    const seed = buildUniversalProviderSeed(
+      "codex",
+      provider(
+        {
+          auth: { OPENAI_API_KEY: "sk-test" },
+          config: `model = "gpt-6.2-sol"
+model_provider = "custom"
+
+[model_providers.custom]
+base_url = "https://subsg.example/v1"
+wire_api = "responses"
+`,
+        },
+        {
+          name: "My Relay",
+          icon: "openai",
+          iconColor: "#123456",
+        },
+      ),
+    );
+
+    expect(seed).toMatchObject({
+      name: "My Relay",
+      icon: "openai",
+      iconColor: "#123456",
+      apps: {
+        claude: false,
+        codex: false,
+        gemini: false,
+        pi: false,
+        opencode: false,
+        hermes: false,
+      },
+    });
+  });
+
   it("extracts a V1 OpenCode provider into all supported app models", () => {
     const seed = buildUniversalProviderSeed(
       "opencode",
@@ -120,7 +164,14 @@ wire_api = "responses"
     expect(seed).toMatchObject({
       baseUrl: "https://subsg.example/v1",
       apiKey: "sk-oc",
-      apps: { opencode: true, pi: false },
+      apps: {
+        opencode: false,
+        pi: false,
+        claude: false,
+        codex: false,
+        gemini: false,
+        hermes: false,
+      },
       models: {
         opencode: { model: "claude-sonnet-4-5", api: "anthropic-messages" },
         pi: { model: "claude-sonnet-4-5", api: "anthropic-messages" },
@@ -145,7 +196,14 @@ wire_api = "responses"
     expect(seed).toMatchObject({
       baseUrl: "https://subsg.example/v1",
       apiKey: "sk-oc-v2",
-      apps: { opencode: true },
+      apps: {
+        opencode: false,
+        pi: false,
+        claude: false,
+        codex: false,
+        gemini: false,
+        hermes: false,
+      },
       models: {
         opencode: { model: "deepseek-v4.1-flash", api: "openai-completions" },
         pi: { model: "deepseek-v4.1-flash", api: "openai-completions" },
