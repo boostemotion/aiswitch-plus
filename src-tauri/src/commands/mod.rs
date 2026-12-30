@@ -20,6 +20,7 @@ mod hermes;
 mod import_export;
 mod kimi_oauth;
 mod mcp;
+mod mcp_update;
 mod misc;
 mod model_fetch;
 pub(crate) mod official_cards_sync;
@@ -79,6 +80,7 @@ pub use hermes::*;
 pub use import_export::*;
 pub use kimi_oauth::*;
 pub use mcp::*;
+pub use mcp_update::*;
 pub use misc::*;
 pub use model_fetch::*;
 pub use omo::*;
@@ -128,6 +130,8 @@ mod rtk;
 pub use rtk::*;
 mod billion_context;
 pub use billion_context::*;
+mod pi_packages;
+pub use pi_packages::*;
 
 /// 同步命令在 Tauri 2 里跑在主线程上：要等数据库连接锁（或等切换锁，切换时要拿库）的
 /// 命令放到阻塞线程池里跑，否则会话同步占着连接锁时整个窗口和托盘都跟着卡住。

@@ -1535,6 +1535,8 @@ pub fn run() {
             commands::get_billion_context_status,
             commands::install_billion_context,
             commands::set_billion_context_agent,
+            commands::get_pi_packages,
+            commands::update_pi_package,
             commands::get_tool_update_logs,
             commands::clear_tool_update_logs,
             commands::open_tool_update_log_folder,
@@ -1660,6 +1662,9 @@ pub fn run() {
             commands::toggle_mcp_app,
             commands::import_mcp_from_apps,
             commands::resync_mcp_to_apps,
+            commands::get_mcp_update_status,
+            commands::get_all_mcp_update_statuses,
+            commands::update_mcp_package,
             // Prompt management
             commands::get_prompts,
             commands::upsert_prompt,
@@ -1858,6 +1863,7 @@ pub fn run() {
             commands::stream_check_provider,
             // Session manager
             commands::list_sessions,
+            commands::find_session,
             commands::list_session_title_overrides,
             commands::set_session_custom_title,
             commands::clear_session_custom_title,
