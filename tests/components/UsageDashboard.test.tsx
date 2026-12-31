@@ -20,6 +20,8 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 const useProviderStatsMock = vi.hoisted(() => vi.fn());
 const useModelStatsMock = vi.hoisted(() => vi.fn());
 const useSummaryByAppMock = vi.hoisted(() => vi.fn());
+const useUsageByProjectMock = vi.hoisted(() => vi.fn());
+const useUsageBySessionMock = vi.hoisted(() => vi.fn());
 const usageHeroMock = vi.hoisted(() => vi.fn());
 const requestLogTableMock = vi.hoisted(() => vi.fn());
 const detailPanelMock = vi.hoisted(() => vi.fn());
@@ -30,6 +32,8 @@ const usageApiMock = vi.hoisted(() => ({
   rebuildCodexUsage: vi.fn(),
   getGrokDesktopUsageStatus: vi.fn(),
   setGrokDesktopUsageEnabled: vi.fn(),
+  getUsageByProject: vi.fn().mockResolvedValue([]),
+  getUsageBySession: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -70,7 +74,9 @@ vi.mock("@/lib/query/usage", async () => {
     ...actual,
     useProviderStats: (...args: unknown[]) => useProviderStatsMock(...args),
     useModelStats: (...args: unknown[]) => useModelStatsMock(...args),
-    useUsageSummaryByApp: (...args: unknown[]) => useSummaryByAppMock(...args),
+    useSummaryByApp: (...args: unknown[]) => useSummaryByAppMock(...args),
+    useUsageByProject: (...args: unknown[]) => useUsageByProjectMock(...args),
+    useUsageBySession: (...args: unknown[]) => useUsageBySessionMock(...args),
   };
 });
 
@@ -197,6 +203,8 @@ describe("UsageDashboard", () => {
     useProviderStatsMock.mockReset();
     useModelStatsMock.mockReset();
     useSummaryByAppMock.mockReset();
+    useUsageByProjectMock.mockReset();
+    useUsageBySessionMock.mockReset();
     usageHeroMock.mockReset();
     requestLogTableMock.mockReset();
     detailPanelMock.mockReset();
@@ -216,6 +224,20 @@ describe("UsageDashboard", () => {
     });
     useModelStatsMock.mockReturnValue({ data: [] });
     useSummaryByAppMock.mockReturnValue({ data: [] });
+    useUsageByProjectMock.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+    useUsageBySessionMock.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
     usageApiMock.getUsageSummary.mockResolvedValue({ totalRequests: 5 });
     usageApiMock.getSessionUsageLastSync.mockReset().mockResolvedValue(null);
     usageApiMock.syncSessionUsage.mockResolvedValue({
@@ -1128,13 +1150,13 @@ describe("UsageDashboard", () => {
 
     await user.keyboard("{End}");
     expect(
-      screen.getByRole("tab", { name: /^usage\.tabs\.models/ }),
+      screen.getByRole("tab", { name: /^usage\.tabs\.sessions/ }),
     ).toHaveFocus();
     await user.keyboard("{ArrowRight}");
     expect(logsTab).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowLeft}");
     expect(
-      screen.getByRole("tab", { name: /^usage\.tabs\.models/ }),
+      screen.getByRole("tab", { name: /^usage\.tabs\.sessions/ }),
     ).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Home}");
     expect(logsTab).toHaveFocus();
@@ -1216,6 +1238,148 @@ describe("UsageDashboard", () => {
     expect(
       screen.getByRole("switch", { name: "usage.sources.grokDesktopTitle" }),
     ).toBeDisabled();
+  });
+
+  it("renders project and session breakdowns with shared filters, expansion, refresh, and session open", async () => {
+    const user = userEvent.setup();
+    const onOpenSession = vi.fn();
+    const refetchProject = vi.fn();
+    const refetchSession = vi.fn();
+    const now = Math.floor(Date.now() / 1000);
+    const projectRows = [
+      {
+        projectDir: "/home/alice/work/alpha",
+        sessionCount: 1,
+        appTypes: ["pi"],
+        providers: ["tokey"],
+        models: ["auto/kimi-k3.2-flash"],
+        requestCount: 3,
+        successRate: 100,
+        inputTokens: 1_000,
+        outputTokens: 500,
+        cacheReadTokens: 200,
+        cacheCreationTokens: 50,
+        totalTokens: 1_500,
+        realTotalTokens: 1_750,
+        cacheHitRate: 0.16,
+        totalCost: "1.250000",
+        unpriced: false,
+        costKnown: true,
+        unpricedRequestCount: 0,
+        lastUsedAt: now - 60,
+        dataSources: ["pi_session"],
+      },
+    ];
+    const sessionRows = [
+      {
+        appType: "pi",
+        sessionId: "session-alpha",
+        projectDir: "/home/alice/work/alpha",
+        title: "Alpha session",
+        providers: ["tokey"],
+        models: ["auto/kimi-k3.2-flash"],
+        requestCount: 3,
+        successRate: 100,
+        inputTokens: 1_000,
+        outputTokens: 500,
+        cacheReadTokens: 200,
+        cacheCreationTokens: 50,
+        totalTokens: 1_500,
+        realTotalTokens: 1_750,
+        cacheHitRate: 0.16,
+        totalCost: "1.250000",
+        unpriced: false,
+        costKnown: true,
+        unpricedRequestCount: 0,
+        lastUsedAt: now - 60,
+        dataSources: ["pi_session"],
+      },
+    ];
+    useUsageByProjectMock.mockReturnValue({
+      data: projectRows,
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: refetchProject,
+    });
+    useUsageBySessionMock.mockReturnValue({
+      data: sessionRows,
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: refetchSession,
+    });
+    renderDashboard({ onOpenSession });
+
+    await user.click(screen.getByRole("button", { name: "Pi" }));
+    await waitFor(() =>
+      expect(useUsageByProjectMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ preset: "today" }),
+        { appType: "pi", providerName: undefined, model: undefined },
+        expect.anything(),
+      ),
+    );
+    expect(useUsageBySessionMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ preset: "today" }),
+      { appType: "pi", providerName: undefined, model: undefined },
+      expect.anything(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "pick-all" }));
+    await waitFor(() =>
+      expect(useUsageByProjectMock).toHaveBeenLastCalledWith(
+        { preset: "all" },
+        { appType: "pi", providerName: undefined, model: undefined },
+        expect.anything(),
+      ),
+    );
+    expect(useUsageBySessionMock).toHaveBeenLastCalledWith(
+      { preset: "all" },
+      { appType: "pi", providerName: undefined, model: undefined },
+      expect.anything(),
+    );
+
+    await user.click(
+      screen.getByRole("tab", { name: /^usage\.tabs\.projects/ }),
+    );
+    expect(
+      await screen.findByRole("table", { name: "usage.projectStats" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("usage.breakdown.historyHint")).toBeInTheDocument();
+    expect(screen.getByText("~/work/alpha")).toBeInTheDocument();
+    const toggle = screen.getByRole("button", {
+      name: /usage\.breakdown\.toggleProject/,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Alpha session")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Alpha session" }));
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      appId: "pi",
+      sessionId: "session-alpha",
+      projectDir: "/home/alice/work/alpha",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "usage.breakdown.refresh" }),
+    );
+    expect(refetchProject).toHaveBeenCalledTimes(1);
+    expect(refetchSession).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      screen.getByRole("tab", { name: /^usage\.tabs\.sessions/ }),
+    );
+    expect(
+      await screen.findByRole("table", { name: "usage.sessionStats" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("session-alpha")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Alpha session" }));
+    expect(onOpenSession).toHaveBeenLastCalledWith({
+      appId: "pi",
+      sessionId: "session-alpha",
+      projectDir: "/home/alice/work/alpha",
+    });
   });
 
   it("shows the empty state when there is no usage at all", async () => {

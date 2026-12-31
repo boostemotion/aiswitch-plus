@@ -238,6 +238,63 @@ describe("fillOpenCodeModel", () => {
     });
   });
 
+  it("authoritatively overwrites existing limits, modalities and reasoning levels", () => {
+    expect(
+      fillOpenCodeModel(
+        {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_000_000, output: 128_000 },
+          modalities: { input: ["text"], output: ["text"] },
+          capabilities: {
+            reasoning: { supported: true, effort: ["low"] },
+          },
+        },
+        {
+          contextWindow: 1_048_576,
+          maxOutputTokens: 1_048_576,
+          reasoning: true,
+          reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+          inputModalities: ["text", "image", "video"],
+        },
+        { authoritative: true },
+      ),
+    ).toEqual({
+      name: "auto/kimi-k3.2-flash",
+      limit: { context: 1_048_576, output: 1_048_576 },
+      modalities: { input: ["text", "image", "video"], output: ["text"] },
+      capabilities: {
+        reasoning: {
+          supported: true,
+          effort: ["low", "medium", "high", "xhigh", "max"],
+        },
+      },
+    });
+  });
+
+  it("keeps existing fields when authoritative metadata omits them", () => {
+    expect(
+      fillOpenCodeModel(
+        {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_000_000, output: 128_000 },
+          modalities: { input: ["text"], output: ["text"] },
+          capabilities: {
+            reasoning: { supported: true, effort: ["low"] },
+          },
+        },
+        { contextWindow: 1_048_576 },
+        { authoritative: true },
+      ),
+    ).toEqual({
+      name: "auto/kimi-k3.2-flash",
+      limit: { context: 1_048_576, output: 128_000 },
+      modalities: { input: ["text"], output: ["text"] },
+      capabilities: {
+        reasoning: { supported: true, effort: ["low"] },
+      },
+    });
+  });
+
   it("leaves the model untouched when nothing is known", () => {
     expect(fillOpenCodeModel({ name: "m" }, {})).toEqual({ name: "m" });
   });

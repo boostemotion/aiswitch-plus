@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Mutex;
 use std::time::Duration;
+use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter};
 use url::Url;
 
@@ -20,6 +21,11 @@ const USER_AGENT: &str = "AIswitch+ desktop updater";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const WINDOWS_PLATFORM: &str = "windows-x64";
+const MACOS_PLATFORM: &str = "macos-universal";
+const LINUX_PLATFORM: &str = "linux-x64";
+const WINDOWS_ASSET_KIND: &str = "nsis";
+const LINUX_ASSET_KINDS: [&str; 3] = ["appimage", "deb", "rpm"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +79,12 @@ pub struct AutoUpdateStatus {
     pub downloading: bool,
     pub ready: Option<ReadyUpdate>,
     pub routing_in_use: bool,
+    /// 当前平台标识：windows-x64 / linux-x64 / macos-universal
+    pub platform: String,
+    /// 运行时安装包形态：appimage / deb / rpm / nsis / msi 等；未知为 null
+    pub package_kind: Option<String>,
+    /// auto = 支持应用内自动安装；manual = 仅提示下载/系统包管理器
+    pub install_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,6 +95,14 @@ pub struct AppUpdateInfo {
     pub notes: Option<String>,
     pub pub_date: Option<String>,
     pub release_url: String,
+    /// 当前平台标识：windows-x64 / linux-x64 / macos-universal
+    pub platform: String,
+    /// 运行时安装包形态：appimage / deb / rpm / nsis / msi 等；未知为 null
+    pub package_kind: Option<String>,
+    /// 更新清单为当前平台选中的资产 kind；当前平台无匹配资产时为 null
+    pub asset_kind: Option<String>,
+    /// auto = 支持应用内自动安装；manual = 仅提示下载/系统包管理器
+    pub install_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,8 +119,70 @@ pub fn is_portable() -> bool {
         .unwrap_or(false)
 }
 
+fn auto_install_supported_for(is_windows: bool, is_debug: bool, is_portable: bool) -> bool {
+    !is_debug && is_windows && !is_portable
+}
+
 pub fn auto_install_supported() -> bool {
-    !cfg!(debug_assertions) && cfg!(target_os = "windows") && !is_portable()
+    auto_install_supported_for(
+        cfg!(target_os = "windows"),
+        cfg!(debug_assertions),
+        is_portable(),
+    )
+}
+
+fn platform_key_for(os: &str) -> &'static str {
+    match os {
+        "windows" => WINDOWS_PLATFORM,
+        "macos" => MACOS_PLATFORM,
+        _ => LINUX_PLATFORM,
+    }
+}
+
+fn package_kind_from_bundle(bundle: Option<BundleType>) -> Option<&'static str> {
+    match bundle {
+        Some(BundleType::AppImage) => Some("appimage"),
+        Some(BundleType::Deb) => Some("deb"),
+        Some(BundleType::Rpm) => Some("rpm"),
+        Some(BundleType::Nsis) => Some("nsis"),
+        Some(BundleType::Msi) => Some("msi"),
+        Some(BundleType::App) => Some("app"),
+        Some(BundleType::Dmg) => Some("dmg"),
+        None => None,
+    }
+}
+
+/// 当前进程打包形态（由 Tauri bundle type 标记决定）；开发/未打包运行为 None。
+pub(crate) fn runtime_package_kind() -> Option<&'static str> {
+    package_kind_from_bundle(tauri::utils::platform::bundle_type())
+}
+
+/// 非 Windows / 不支持应用内安装时的后端提示（按平台与安装包形态区分）。
+fn manual_install_hint_for(platform: &str, package_kind: Option<&str>) -> String {
+    let kind = package_kind.unwrap_or_default().trim().to_ascii_lowercase();
+    match kind.as_str() {
+        "appimage" => {
+            "当前为 AppImage 版本，暂不支持应用内自动安装，请从 GitHub Release 下载新版 AppImage 后运行"
+                .to_string()
+        }
+        "deb" => {
+            "当前为 deb 安装版本，请使用系统包管理器（如 apt/dpkg）更新，或从 GitHub Release 下载安装包"
+                .to_string()
+        }
+        "rpm" => {
+            "当前为 rpm 安装版本，请使用系统包管理器（如 dnf/rpm）更新，或从 GitHub Release 下载安装包"
+                .to_string()
+        }
+        _ if platform == LINUX_PLATFORM => {
+            "当前 Linux 版本暂不支持应用内自动安装，请从 GitHub Release 下载 AppImage/deb/rpm，或使用系统包管理器更新"
+                .to_string()
+        }
+        _ => "当前平台暂不支持应用内自动安装，请从 GitHub Release 下载安装包".to_string(),
+    }
+}
+
+pub(crate) fn manual_install_hint_for_current_platform() -> String {
+    manual_install_hint_for(platform_key(), runtime_package_kind())
 }
 
 fn enabled() -> bool {
@@ -180,12 +262,21 @@ pub fn ready() -> Option<ReadyUpdate> {
 }
 
 pub fn status(routing_in_use: bool) -> AutoUpdateStatus {
+    let platform = platform_key();
+    let supported = auto_install_supported();
     AutoUpdateStatus {
-        supported: auto_install_supported(),
+        supported,
         enabled: enabled(),
         downloading: DOWNLOADING.load(AtomicOrdering::SeqCst),
         ready: ready(),
         routing_in_use,
+        platform: platform.to_string(),
+        package_kind: runtime_package_kind().map(str::to_string),
+        install_mode: if platform == WINDOWS_PLATFORM && supported {
+            "auto".to_string()
+        } else {
+            "manual".to_string()
+        },
     }
 }
 
@@ -249,40 +340,148 @@ async fn fetch_manifest(client: &reqwest::Client) -> Result<ReleaseManifest, Str
 }
 
 fn platform_key() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows-x64"
-    } else if cfg!(target_os = "macos") {
-        "macos-universal"
-    } else {
-        "linux-x64"
+    platform_key_for(std::env::consts::OS)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateAssetPolicy {
+    WindowsAutoInstall,
+    LinuxAppImage,
+    LinuxSystemPackage,
+    ManualRelease,
+}
+
+impl UpdateAssetPolicy {
+    fn install_mode(self, auto_install_supported: bool) -> &'static str {
+        match self {
+            Self::WindowsAutoInstall if auto_install_supported => "auto",
+            _ => "manual",
+        }
     }
 }
 
-fn select_installer_asset(manifest: &ReleaseManifest) -> Option<ReleaseAsset> {
-    manifest
-        .assets
-        .iter()
-        .find(|asset| asset.platform == platform_key() && asset.kind == "nsis")
-        .cloned()
+fn asset_policy_for(platform: &str, asset_kind: Option<&str>) -> UpdateAssetPolicy {
+    let kind = asset_kind.unwrap_or_default().trim().to_ascii_lowercase();
+    if platform == WINDOWS_PLATFORM && kind == WINDOWS_ASSET_KIND {
+        return UpdateAssetPolicy::WindowsAutoInstall;
+    }
+    if platform == LINUX_PLATFORM {
+        return match kind.as_str() {
+            "appimage" => UpdateAssetPolicy::LinuxAppImage,
+            "deb" | "rpm" => UpdateAssetPolicy::LinuxSystemPackage,
+            _ => UpdateAssetPolicy::ManualRelease,
+        };
+    }
+    UpdateAssetPolicy::ManualRelease
+}
+
+fn linux_asset_kinds(preferred_kind: Option<&str>) -> Vec<&'static str> {
+    let mut kinds = LINUX_ASSET_KINDS.to_vec();
+    if let Some(preferred) = preferred_kind {
+        let preferred = preferred.trim().to_ascii_lowercase();
+        if let Some(index) = kinds.iter().position(|kind| *kind == preferred) {
+            let chosen = kinds.remove(index);
+            kinds.insert(0, chosen);
+        }
+    }
+    kinds
+}
+
+/// 按目标平台和首选安装包形态选择更新清单资产（纯函数，便于测试各平台策略）。
+///
+/// - Windows 保持原有行为：只选 `windows-x64` 的 `nsis`；
+/// - Linux 只在 `linux-x64` 的 appimage/deb/rpm 中选择，绝不选中 nsis，
+///   优先匹配当前运行形态，否则按 appimage > deb > rpm 回退；
+/// - 其它平台不选自动安装资产。
+fn select_asset_for_platform(
+    manifest: &ReleaseManifest,
+    platform: &str,
+    preferred_kind: Option<&str>,
+) -> Option<ReleaseAsset> {
+    if platform == WINDOWS_PLATFORM {
+        return manifest
+            .assets
+            .iter()
+            .find(|asset| asset.platform == platform && asset.kind == WINDOWS_ASSET_KIND)
+            .cloned();
+    }
+    if platform == LINUX_PLATFORM {
+        for kind in linux_asset_kinds(preferred_kind) {
+            if let Some(asset) = manifest
+                .assets
+                .iter()
+                .find(|asset| asset.platform == platform && asset.kind.eq_ignore_ascii_case(kind))
+            {
+                return Some(asset.clone());
+            }
+        }
+    }
+    None
+}
+
+fn missing_asset_message(version: &str, platform: &str) -> String {
+    if platform == LINUX_PLATFORM {
+        "AIswitch+ {version} 已发布，但更新清单没有 Linux 安装包（AppImage/deb/rpm），请前往 GitHub Release 下载"
+            .replace("{version}", version)
+    } else {
+        format!("AIswitch+ {version} 已发布，但更新清单没有当前平台的安装包")
+    }
+}
+
+fn select_update_for_platform(
+    manifest: &ReleaseManifest,
+    current_version: &str,
+    platform: &str,
+    preferred_kind: Option<&str>,
+) -> Result<Option<AvailableUpdate>, String> {
+    if compare_app_versions(&manifest.version, current_version) != Some(Ordering::Greater) {
+        return Ok(None);
+    }
+    let Some(asset) = select_asset_for_platform(manifest, platform, preferred_kind) else {
+        return Err(missing_asset_message(&manifest.version, platform));
+    };
+    Ok(Some(AvailableUpdate {
+        version: manifest.version.clone(),
+        notes: manifest.notes.clone(),
+        asset,
+    }))
 }
 
 async fn latest_update(client: &reqwest::Client) -> Result<Option<AvailableUpdate>, String> {
     let manifest = fetch_manifest(client).await?;
-    if compare_app_versions(&manifest.version, &current_version_display())
-        != Some(Ordering::Greater)
-    {
+    select_update_for_platform(
+        &manifest,
+        &current_version_display(),
+        platform_key(),
+        runtime_package_kind(),
+    )
+}
+
+fn update_info_for_platform(
+    manifest: &ReleaseManifest,
+    current_version: &str,
+    platform: &str,
+    preferred_kind: Option<&str>,
+    package_kind: Option<&str>,
+    auto_install_supported: bool,
+) -> Result<Option<AppUpdateInfo>, String> {
+    if compare_app_versions(&manifest.version, current_version) != Some(Ordering::Greater) {
         return Ok(None);
     }
-    let Some(asset) = select_installer_asset(&manifest) else {
-        return Err(format!(
-            "AIswitch+ {} 已发布，但更新清单没有当前平台的安装包",
-            manifest.version
-        ));
-    };
-    Ok(Some(AvailableUpdate {
-        version: manifest.version,
-        notes: manifest.notes,
-        asset,
+    let release_url = release_page_url(&manifest.version)?;
+    let asset_kind = select_asset_for_platform(manifest, platform, preferred_kind)
+        .map(|asset| asset.kind.trim().to_ascii_lowercase());
+    let policy = asset_policy_for(platform, asset_kind.as_deref());
+    Ok(Some(AppUpdateInfo {
+        current_version: current_version.to_string(),
+        available_version: manifest.version.clone(),
+        notes: manifest.notes.clone(),
+        pub_date: manifest.published_at.clone(),
+        release_url,
+        platform: platform.to_string(),
+        package_kind: package_kind.map(str::to_string),
+        asset_kind,
+        install_mode: policy.install_mode(auto_install_supported).to_string(),
     }))
 }
 
@@ -342,20 +541,6 @@ async fn download_asset(
     Ok(bytes)
 }
 
-/// 安装已经下载并通过 minisign 校验的更新包。
-///
-/// Linux RPM 版本需要绕开 `tauri-plugin-updater` 的签名校验回退链：rpm 6 会拒绝
-/// 没有 OpenPGP 签名的官方 RPM，而插件会把 rpm 自身的失败当成提权失败继续重试。
-#[cfg(not(target_os = "windows"))]
-pub fn install_update(update: &Update, bytes: &[u8]) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    if crate::linux_rpm_update::is_rpm_bundle() {
-        return crate::linux_rpm_update::install_rpm_update(bytes);
-    }
-
-    update.install(bytes).map_err(|e| e.to_string())
-}
-
 struct DownloadingFlag;
 
 impl Drop for DownloadingFlag {
@@ -365,6 +550,16 @@ impl Drop for DownloadingFlag {
 }
 
 pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, String> {
+    if !cfg!(target_os = "windows") {
+        let client = http_client();
+        let Some(update) = latest_update(&client).await? else {
+            return Ok(None);
+        };
+        return Err(manual_install_hint_for(
+            platform_key(),
+            runtime_package_kind().or(Some(update.asset.kind.as_str())),
+        ));
+    }
     if DOWNLOADING.swap(true, AtomicOrdering::SeqCst) {
         return Ok(pending_ready());
     }
@@ -402,19 +597,14 @@ pub async fn download_latest(app: &AppHandle) -> Result<Option<ReadyUpdate>, Str
 pub async fn check_for_app_update() -> Result<Option<AppUpdateInfo>, String> {
     let client = http_client();
     let manifest = fetch_manifest(&client).await?;
-    if compare_app_versions(&manifest.version, &current_version_display())
-        != Some(Ordering::Greater)
-    {
-        return Ok(None);
-    }
-    let release_url = release_page_url(&manifest.version)?;
-    Ok(Some(AppUpdateInfo {
-        current_version: current_version_display(),
-        available_version: manifest.version,
-        notes: manifest.notes,
-        pub_date: manifest.published_at,
-        release_url,
-    }))
+    update_info_for_platform(
+        &manifest,
+        &current_version_display(),
+        platform_key(),
+        runtime_package_kind(),
+        runtime_package_kind(),
+        auto_install_supported(),
+    )
 }
 
 /// 更新器留在临时目录里的安装包目录名：`{应用名}-{x.y.z}-updater-{6 位随机字母数字}`，
@@ -630,10 +820,12 @@ mod tests {
 
     #[test]
     fn chooses_the_windows_nsis_asset() {
-        let selected = select_installer_asset(&manifest("4.0.53.1"));
-        if cfg!(target_os = "windows") {
-            assert_eq!(selected.expect("asset").kind, "nsis");
-        }
+        let selected = select_asset_for_platform(
+            &manifest("4.0.53.1"),
+            WINDOWS_PLATFORM,
+            runtime_package_kind(),
+        );
+        assert_eq!(selected.expect("asset").kind, "nsis");
     }
 
     #[test]
@@ -750,5 +942,245 @@ mod tests {
         assert!(same_name_file.is_file());
         assert!(shared.join("notes.txt").is_file());
         assert!(!shared.join("CC Switch-4.0.61-installer.msi").exists());
+    }
+
+    fn asset(platform: &str, kind: &str) -> ReleaseAsset {
+        ReleaseAsset {
+            platform: platform.to_string(),
+            kind: kind.to_string(),
+            name: format!("AIswitch+_{kind}_{platform}"),
+            url: format!(
+                "https://github.com/boostemotion/aiswitch-plus/releases/download/v4.0.66/{kind}-{platform}"
+            ),
+            sha256: "00".repeat(32),
+        }
+    }
+
+    fn manifest_with_assets(version: &str, assets: Vec<ReleaseAsset>) -> ReleaseManifest {
+        ReleaseManifest {
+            version: version.to_string(),
+            notes: Some("notes".to_string()),
+            published_at: Some("2026-12-20T00:00:00Z".to_string()),
+            assets,
+        }
+    }
+
+    #[test]
+    fn platform_keys_auto_install_and_bundle_kind_are_pure() {
+        assert_eq!(platform_key_for("windows"), "windows-x64");
+        assert_eq!(platform_key_for("macos"), "macos-universal");
+        assert_eq!(platform_key_for("linux"), "linux-x64");
+        assert_eq!(platform_key_for("freebsd"), "linux-x64");
+
+        assert!(auto_install_supported_for(true, false, false));
+        assert!(!auto_install_supported_for(true, true, false));
+        assert!(!auto_install_supported_for(true, false, true));
+        assert!(!auto_install_supported_for(false, false, false));
+
+        assert_eq!(
+            package_kind_from_bundle(Some(BundleType::AppImage)),
+            Some("appimage")
+        );
+        assert_eq!(package_kind_from_bundle(Some(BundleType::Deb)), Some("deb"));
+        assert_eq!(package_kind_from_bundle(Some(BundleType::Rpm)), Some("rpm"));
+        assert_eq!(
+            package_kind_from_bundle(Some(BundleType::Nsis)),
+            Some("nsis")
+        );
+        assert_eq!(package_kind_from_bundle(None), None);
+    }
+
+    #[test]
+    fn windows_still_selects_only_nsis_asset() {
+        let manifest = manifest_with_assets(
+            "4.0.66",
+            vec![
+                asset("linux-x64", "appimage"),
+                asset("windows-x64", "msi"),
+                asset("windows-x64", "nsis"),
+            ],
+        );
+        let selected = select_asset_for_platform(&manifest, WINDOWS_PLATFORM, Some("appimage"))
+            .expect("windows nsis asset");
+        assert_eq!(selected.kind, "nsis");
+        assert_eq!(selected.platform, "windows-x64");
+
+        let no_nsis = manifest_with_assets(
+            "4.0.66",
+            vec![asset("linux-x64", "appimage"), asset("windows-x64", "msi")],
+        );
+        assert!(select_asset_for_platform(&no_nsis, WINDOWS_PLATFORM, None).is_none());
+
+        let policy = asset_policy_for(WINDOWS_PLATFORM, Some("nsis"));
+        assert_eq!(policy, UpdateAssetPolicy::WindowsAutoInstall);
+        assert_eq!(policy.install_mode(true), "auto");
+        assert_eq!(policy.install_mode(false), "manual");
+    }
+
+    #[test]
+    fn linux_never_selects_nsis_and_respects_kind_priority() {
+        let manifest = manifest_with_assets(
+            "4.0.66",
+            vec![
+                asset("windows-x64", "nsis"),
+                asset("linux-x64", "nsis"),
+                asset("linux-x64", "rpm"),
+                asset("linux-x64", "deb"),
+                asset("linux-x64", "appimage"),
+            ],
+        );
+        let kind = |preferred: Option<&str>| {
+            select_asset_for_platform(&manifest, LINUX_PLATFORM, preferred)
+                .expect("linux asset")
+                .kind
+        };
+        assert_eq!(kind(None), "appimage");
+        assert_eq!(kind(Some("deb")), "deb");
+        assert_eq!(kind(Some("rpm")), "rpm");
+        assert_eq!(kind(Some("appimage")), "appimage");
+        // 运行形态是 nsis/未知时也不能选中 nsis
+        assert_eq!(kind(Some("nsis")), "appimage");
+        assert_eq!(kind(Some("unknown")), "appimage");
+
+        let fallback = manifest_with_assets(
+            "4.0.66",
+            vec![
+                asset("windows-x64", "nsis"),
+                asset("linux-x64", "nsis"),
+                asset("linux-x64", "rpm"),
+                asset("linux-x64", "deb"),
+            ],
+        );
+        assert_eq!(
+            select_asset_for_platform(&fallback, LINUX_PLATFORM, Some("rpm"))
+                .expect("rpm")
+                .kind,
+            "rpm"
+        );
+        assert_eq!(
+            select_asset_for_platform(&fallback, LINUX_PLATFORM, None)
+                .expect("deb fallback")
+                .kind,
+            "deb"
+        );
+
+        let nsis_only = manifest_with_assets(
+            "4.0.66",
+            vec![asset("windows-x64", "nsis"), asset("linux-x64", "nsis")],
+        );
+        assert!(select_asset_for_platform(&nsis_only, LINUX_PLATFORM, Some("nsis")).is_none());
+    }
+
+    #[test]
+    fn linux_asset_policy_and_manual_hints_match_kind() {
+        assert_eq!(
+            asset_policy_for(LINUX_PLATFORM, Some("appimage")),
+            UpdateAssetPolicy::LinuxAppImage
+        );
+        assert_eq!(
+            asset_policy_for(LINUX_PLATFORM, Some("deb")),
+            UpdateAssetPolicy::LinuxSystemPackage
+        );
+        assert_eq!(
+            asset_policy_for(LINUX_PLATFORM, Some("rpm")),
+            UpdateAssetPolicy::LinuxSystemPackage
+        );
+        assert_eq!(
+            asset_policy_for(LINUX_PLATFORM, Some("nsis")),
+            UpdateAssetPolicy::ManualRelease
+        );
+        // Linux 即便后续开启支持标记，当前策略仍只能是 manual
+        assert_eq!(
+            asset_policy_for(LINUX_PLATFORM, Some("appimage")).install_mode(true),
+            "manual"
+        );
+
+        let appimage = manual_install_hint_for(LINUX_PLATFORM, Some("appimage"));
+        assert!(appimage.contains("AppImage"), "{appimage}");
+        assert!(appimage.contains("GitHub Release"), "{appimage}");
+        let deb = manual_install_hint_for(LINUX_PLATFORM, Some("deb"));
+        assert!(deb.contains("deb"), "{deb}");
+        assert!(deb.contains("apt/dpkg"), "{deb}");
+        let rpm = manual_install_hint_for(LINUX_PLATFORM, Some("rpm"));
+        assert!(rpm.contains("rpm"), "{rpm}");
+        assert!(rpm.contains("dnf/rpm"), "{rpm}");
+        let unknown_linux = manual_install_hint_for(LINUX_PLATFORM, None);
+        assert!(unknown_linux.contains("Linux"), "{unknown_linux}");
+        assert!(unknown_linux.contains("系统包管理器"), "{unknown_linux}");
+        let generic = manual_install_hint_for(MACOS_PLATFORM, None);
+        assert!(generic.contains("暂不支持应用内自动安装"), "{generic}");
+    }
+
+    #[test]
+    fn linux_update_info_does_not_block_on_missing_windows_nsis() {
+        let linux_manifest = manifest_with_assets(
+            "4.0.66",
+            vec![asset("windows-x64", "nsis"), asset("linux-x64", "deb")],
+        );
+        let selected =
+            select_update_for_platform(&linux_manifest, "4.0.65", LINUX_PLATFORM, Some("deb"))
+                .expect("linux update selection should not error")
+                .expect("newer version available");
+        assert_eq!(selected.asset.kind, "deb");
+        assert_eq!(selected.version, "4.0.66");
+
+        let info = update_info_for_platform(
+            &linux_manifest,
+            "4.0.65",
+            LINUX_PLATFORM,
+            Some("deb"),
+            Some("deb"),
+            false,
+        )
+        .expect("info should succeed")
+        .expect("update info");
+        assert_eq!(info.platform, "linux-x64");
+        assert_eq!(info.package_kind.as_deref(), Some("deb"));
+        assert_eq!(info.asset_kind.as_deref(), Some("deb"));
+        assert_eq!(info.install_mode, "manual");
+        assert_eq!(info.available_version, "4.0.66");
+        assert!(info.release_url.ends_with("/releases/tag/v4.0.66"));
+
+        // 只有 Windows NSIS 时：Linux 版本提示仍返回，只是没有匹配资产
+        let windows_only = manifest_with_assets("4.0.66", vec![asset("windows-x64", "nsis")]);
+        let missing_asset =
+            select_update_for_platform(&windows_only, "4.0.65", LINUX_PLATFORM, None)
+                .expect_err("no Linux asset should produce a clear message");
+        assert!(missing_asset.contains("Linux"), "{missing_asset}");
+        assert!(
+            missing_asset.contains("AppImage/deb/rpm"),
+            "{missing_asset}"
+        );
+
+        let info_without_asset = update_info_for_platform(
+            &windows_only,
+            "4.0.65",
+            LINUX_PLATFORM,
+            None,
+            Some("appimage"),
+            false,
+        )
+        .expect("version prompt should not be blocked by missing asset")
+        .expect("update info");
+        assert_eq!(info_without_asset.asset_kind, None);
+        assert_eq!(info_without_asset.install_mode, "manual");
+        assert_eq!(info_without_asset.package_kind.as_deref(), Some("appimage"));
+
+        // 已是最新版本返回 None
+        assert!(update_info_for_platform(
+            &linux_manifest,
+            "4.0.66",
+            LINUX_PLATFORM,
+            Some("deb"),
+            Some("deb"),
+            false,
+        )
+        .expect("up-to-date info")
+        .is_none());
+        assert!(
+            select_update_for_platform(&linux_manifest, "4.0.66", LINUX_PLATFORM, Some("deb"),)
+                .expect("up-to-date selection")
+                .is_none()
+        );
     }
 }

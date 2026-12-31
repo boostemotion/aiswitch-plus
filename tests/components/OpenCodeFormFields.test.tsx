@@ -305,6 +305,116 @@ describe("OpenCodeFormFields", () => {
     );
   });
 
+  it("refreshes existing OpenCode model metadata from provider-reported values without cross-matching", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      {
+        id: "auto/kimi-k3.2-flash",
+        ownedBy: "tokey",
+        contextWindow: 1_048_576,
+        maxOutputTokens: 1_048_576,
+        reasoning: true,
+        inputModalities: ["text", "image", "video"],
+        reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      },
+      {
+        id: "workbuddy/kimi-k3.2-flash",
+        ownedBy: "tokey",
+        contextWindow: 262_144,
+        maxOutputTokens: 8_192,
+        reasoning: true,
+        inputModalities: ["text"],
+        reasoningEfforts: ["high"],
+      },
+    ]);
+    const { props } = renderOpenCodeForm({
+      models: {
+        "auto/kimi-k3.2-flash": {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_000_000, output: 128_000 },
+          modalities: { input: ["text"], output: ["text"] },
+          capabilities: {
+            reasoning: { supported: true, effort: ["low"] },
+          },
+        },
+        "workbuddy/kimi-k3.2-flash": {
+          name: "workbuddy/kimi-k3.2-flash",
+          limit: { context: 500_000, output: 64_000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "custom/keep-me": {
+          name: "custom/keep-me",
+          limit: { context: 777_777, output: 7_777 },
+        },
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: FETCH }));
+    await screen.findByRole("dialog");
+
+    await waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenCalledWith({
+        "auto/kimi-k3.2-flash": {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_048_576, output: 1_048_576 },
+          modalities: { input: ["text", "image", "video"], output: ["text"] },
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ["low", "medium", "high", "xhigh", "max"],
+            },
+          },
+        },
+        "workbuddy/kimi-k3.2-flash": {
+          name: "workbuddy/kimi-k3.2-flash",
+          limit: { context: 262_144, output: 8_192 },
+          modalities: { input: ["text"], output: ["text"] },
+          capabilities: {
+            reasoning: {
+              supported: true,
+              effort: ["high"],
+            },
+          },
+        },
+        "custom/keep-me": {
+          name: "custom/keep-me",
+          limit: { context: 777_777, output: 7_777 },
+        },
+      }),
+    );
+  });
+
+  it("keeps existing OpenCode limits when provider-reported metadata omits them", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      {
+        id: "auto/kimi-k3.2-flash",
+        ownedBy: "tokey",
+        inputModalities: ["text", "image"],
+      },
+    ]);
+    const { props } = renderOpenCodeForm({
+      models: {
+        "auto/kimi-k3.2-flash": {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_000_000, output: 128_000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: FETCH }));
+    await screen.findByRole("dialog");
+
+    await waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenCalledWith({
+        "auto/kimi-k3.2-flash": {
+          name: "auto/kimi-k3.2-flash",
+          limit: { context: 1_000_000, output: 128_000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+      }),
+    );
+  });
+
   it("checks configured models and removes the ones unchecked on apply", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([
       { id: "kimi-k2", ownedBy: "moonshot" },

@@ -446,6 +446,190 @@ describe("PiProviderForm model fetching", () => {
     expect(screen.getByLabelText("pi.form.imageInput")).toBeChecked();
   });
 
+  it("refreshes existing configured model metadata from provider-reported values without cross-matching", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/fetch_models_for_config`, () =>
+        HttpResponse.json([
+          {
+            id: "auto/kimi-k3.2-flash",
+            ownedBy: "tokey",
+            contextWindow: 1_048_576,
+            maxOutputTokens: 1_048_576,
+            reasoning: true,
+            inputModalities: ["text", "image", "video"],
+            reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+          },
+          {
+            id: "workbuddy/kimi-k3.2-flash",
+            ownedBy: "tokey",
+            contextWindow: 262_144,
+            maxOutputTokens: 8_192,
+            reasoning: true,
+            inputModalities: ["text"],
+            reasoningEfforts: ["high"],
+          },
+        ]),
+      ),
+      http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
+        HttpResponse.json(JSON.stringify({})),
+      ),
+    );
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="tokey"
+        submitLabel="Save refreshed provider"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        initialData={{
+          name: "tokey",
+          settingsConfig: {
+            name: "tokey",
+            baseUrl: "https://gateway.example/v1",
+            apiKey: "literal-key",
+            api: "openai-completions",
+            models: [
+              {
+                id: "auto/kimi-k3.2-flash",
+                name: "auto/kimi-k3.2-flash",
+                reasoning: false,
+                input: ["text"],
+                contextWindow: 1_000_000,
+                maxTokens: 128_000,
+              },
+              {
+                id: "workbuddy/kimi-k3.2-flash",
+                name: "workbuddy/kimi-k3.2-flash",
+                reasoning: false,
+                input: ["text"],
+                contextWindow: 500_000,
+                maxTokens: 64_000,
+              },
+              {
+                id: "custom/keep-me",
+                name: "custom/keep-me",
+                reasoning: false,
+                input: ["text"],
+                contextWindow: 777_777,
+                maxTokens: 7_777,
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    const configEditor = screen.getByLabelText(
+      "provider.configJson",
+    ) as HTMLTextAreaElement;
+
+    await fetchModelsAndClosePicker(user);
+
+    await waitFor(() => {
+      const models = JSON.parse(configEditor.value).models;
+      expect(models[0]).toMatchObject({
+        id: "auto/kimi-k3.2-flash",
+        contextWindow: 1_048_576,
+        maxTokens: 1_048_576,
+        reasoning: true,
+        input: ["text", "image", "video"],
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: "low",
+          medium: "medium",
+          high: "high",
+          xhigh: "xhigh",
+          max: "max",
+        },
+      });
+      expect(models[1]).toMatchObject({
+        id: "workbuddy/kimi-k3.2-flash",
+        contextWindow: 262_144,
+        maxTokens: 8_192,
+        reasoning: true,
+        input: ["text"],
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: null,
+          medium: null,
+          high: "high",
+          xhigh: null,
+          max: null,
+        },
+      });
+      expect(models[2]).toMatchObject({
+        id: "custom/keep-me",
+        contextWindow: 777_777,
+        maxTokens: 7_777,
+        reasoning: false,
+        input: ["text"],
+      });
+      expect(models[2]).not.toHaveProperty("thinkingLevelMap");
+    });
+  });
+
+  it("keeps existing limits when provider-reported metadata omits them", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/fetch_models_for_config`, () =>
+        HttpResponse.json([
+          {
+            id: "auto/kimi-k3.2-flash",
+            ownedBy: "tokey",
+            inputModalities: ["text", "image"],
+          },
+        ]),
+      ),
+      http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
+        HttpResponse.json(JSON.stringify({})),
+      ),
+    );
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="tokey"
+        submitLabel="Save limited provider"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+        initialData={{
+          name: "tokey",
+          settingsConfig: {
+            name: "tokey",
+            baseUrl: "https://gateway.example/v1",
+            apiKey: "literal-key",
+            api: "openai-completions",
+            models: [
+              {
+                id: "auto/kimi-k3.2-flash",
+                name: "auto/kimi-k3.2-flash",
+                reasoning: false,
+                input: ["text"],
+                contextWindow: 1_000_000,
+                maxTokens: 128_000,
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    const configEditor = screen.getByLabelText(
+      "provider.configJson",
+    ) as HTMLTextAreaElement;
+
+    await fetchModelsAndClosePicker(user);
+
+    await waitFor(() =>
+      expect(JSON.parse(configEditor.value).models[0]).toMatchObject({
+        id: "auto/kimi-k3.2-flash",
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        input: ["text", "image"],
+      }),
+    );
+  });
+
   it("leaves a fetched model unknown to presets and models.dev on Pi defaults", async () => {
     const user = userEvent.setup();
     server.use(

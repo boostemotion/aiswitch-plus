@@ -170,6 +170,73 @@ impl Database {
         conn.execute(&aggregation_sql, [cutoff])
             .map_err(|e| AppError::Database(format!("Rollup aggregation failed: {e}")))?;
 
+        // 30 天以外仍按会话/项目保留一份日汇总：剪枝后历史会话与项目统计
+        // 仍可查询。未知会话（session_id 为空）和未知项目（project_dir 为空）
+        // 也保留在 '' 键下，不丢数据；app_type 保持原始值，项目映射按
+        // 展示口径（claude-desktop → claude）联查 session_usage_meta。
+        let session_app_type = crate::services::usage_stats::folded_app_type_sql("l.app_type");
+        let unpriced_condition = crate::services::usage_stats::unpriced_usage_condition_sql("l");
+        let session_aggregation_sql = format!(
+            "INSERT OR REPLACE INTO usage_session_daily_rollups
+                (date, app_type, session_id, project_dir, provider_id, model, request_model, pricing_model,
+                 request_count, success_count,
+                 input_tokens, output_tokens,
+                 cache_read_tokens, cache_creation_tokens,
+                 input_token_semantics, total_cost_usd, avg_latency_ms,
+                 unpriced_request_count, last_used_at)
+            SELECT
+                d, a, sid, pd, p, m, rm, pm,
+                COALESCE(old.request_count, 0) + new_req,
+                COALESCE(old.success_count, 0) + new_succ,
+                COALESCE({fresh_old_input}, 0) + new_in,
+                COALESCE(old.output_tokens, 0) + new_out,
+                COALESCE(old.cache_read_tokens, 0) + new_cr,
+                COALESCE(old.cache_creation_tokens, 0) + new_cc,
+                {INPUT_TOKEN_SEMANTICS_FRESH},
+                CAST(COALESCE(CAST(old.total_cost_usd AS REAL), 0) + new_cost AS TEXT),
+                CASE WHEN COALESCE(old.request_count, 0) + new_req > 0
+                    THEN (COALESCE(old.avg_latency_ms, 0) * COALESCE(old.request_count, 0)
+                          + new_lat * new_req)
+                         / (COALESCE(old.request_count, 0) + new_req)
+                    ELSE 0 END,
+                COALESCE(old.unpriced_request_count, 0) + new_unpriced,
+                MAX(COALESCE(old.last_used_at, 0), new_last_used)
+            FROM (
+                SELECT
+                    date(l.created_at, 'unixepoch', 'localtime') as d,
+                    l.app_type as a,
+                    COALESCE(l.session_id, '') as sid,
+                    COALESCE(NULLIF(meta.project_dir, ''), '') as pd,
+                    l.provider_id as p, l.model as m,
+                    COALESCE(l.request_model, '') as rm,
+                    COALESCE(l.pricing_model, '') as pm,
+                    COUNT(*) as new_req,
+                    SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END) as new_succ,
+                    COALESCE(SUM({fresh_detail_input}), 0) as new_in,
+                    COALESCE(SUM(l.output_tokens), 0) as new_out,
+                    COALESCE(SUM(l.cache_read_tokens), 0) as new_cr,
+                    COALESCE(SUM(l.cache_creation_tokens), 0) as new_cc,
+                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as new_cost,
+                    COALESCE(AVG(l.latency_ms), 0) as new_lat,
+                    COALESCE(SUM(CASE WHEN {unpriced_condition} THEN 1 ELSE 0 END), 0) as new_unpriced,
+                    COALESCE(MAX(l.created_at), 0) as new_last_used
+                FROM proxy_request_logs l
+                LEFT JOIN session_usage_meta meta
+                    ON meta.app_type = {session_app_type}
+                    AND meta.session_id = l.session_id
+                    AND l.session_id IS NOT NULL AND l.session_id <> ''
+                WHERE l.created_at < ?1 AND {effective_filter}
+                GROUP BY d, a, sid, pd, p, m, rm, pm
+            ) agg
+            LEFT JOIN usage_session_daily_rollups old
+                ON old.date = agg.d AND old.app_type = agg.a
+                AND old.session_id = agg.sid AND old.project_dir = agg.pd
+                AND old.provider_id = agg.p AND old.model = agg.m
+                AND old.request_model = agg.rm AND old.pricing_model = agg.pm"
+        );
+        conn.execute(&session_aggregation_sql, [cutoff])
+            .map_err(|e| AppError::Database(format!("Session rollup aggregation failed: {e}")))?;
+
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.
         // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
@@ -634,6 +701,219 @@ mod tests {
         )?;
         assert_eq!(count, 13, "10 existing + 3 new");
         assert_eq!(input, 1300, "1000 existing + 300 new");
+        Ok(())
+    }
+
+    #[test]
+    fn test_rollup_preserves_session_project_dimension_and_is_idempotent() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let now = chrono::Utc::now().timestamp();
+        let old_ts = now - 40 * 86400;
+        let recent_ts = now - 5 * 86400;
+
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute_batch(
+                "INSERT INTO session_usage_meta
+                    (app_type, session_id, project_dir, title, updated_at)
+                 VALUES
+                    ('codex', 's1', '/work/a', 'Codex 会话', 1),
+                    ('opencode', 's2', NULL, 'OpenCode 会话', 1),
+                    ('claude', 's3', '/work/c', 'Desktop 会话', 1);",
+            )?;
+            // codex s1 两条同供应商/模型/日期，应合并为一行
+            for (id, ts, input, output, cost) in [
+                ("old-codex-1", old_ts, 100, 20, "0.10"),
+                ("old-codex-2", old_ts + 1, 50, 10, "0.05"),
+            ] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        input_token_semantics, total_cost_usd,
+                        latency_ms, status_code, created_at, session_id, data_source
+                    ) VALUES (?1, 'p1', 'codex', 'gpt-5', 'gpt-5', ?2, ?3, 10, 5,
+                              2, ?4, 100, 200, ?5, 's1', 'codex_session')",
+                    rusqlite::params![id, input, output, cost, ts],
+                )?;
+            }
+            // 无项目映射的会话：保留空 project_dir
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_token_semantics, total_cost_usd,
+                    latency_ms, status_code, created_at, session_id, data_source
+                ) VALUES ('old-open-1', '_opencode_session', 'opencode', 'unpriced-model-xyz', 'unpriced-model-xyz',
+                          60, 6, 0, 0, 2, '0', 100, 200, ?1, 's2', 'opencode_session')",
+                rusqlite::params![old_ts + 2],
+            )?;
+            // 无 session_id 的代理行：保留在 '' 键下，不丢数据
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens,
+                    input_token_semantics, total_cost_usd,
+                    latency_ms, status_code, created_at, session_id, data_source
+                ) VALUES ('old-proxy-1', 'p9', 'claude', 'm9', 'm9',
+                          10, 2, 2, '0.01', 50, 200, ?1, NULL, 'proxy')",
+                rusqlite::params![old_ts + 3],
+            )?;
+            // claude-desktop 会话按展示口径联查 claude 的项目映射
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens,
+                    input_token_semantics, total_cost_usd,
+                    latency_ms, status_code, created_at, session_id, data_source
+                ) VALUES ('old-desktop-1', 'p3', 'claude-desktop', 'm3', 'm3',
+                          20, 4, 2, '0.02', 150, 200, ?1, 's3', 'proxy')",
+                rusqlite::params![old_ts + 4],
+            )?;
+            // 近 30 天明细保留
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens,
+                    input_token_semantics, total_cost_usd,
+                    latency_ms, status_code, created_at, session_id, data_source
+                ) VALUES ('recent-codex-1', 'p1', 'codex', 'gpt-5', 'gpt-5',
+                          30, 6, 2, '0.50', 100, 200, ?1, 's1', 'codex_session')",
+                rusqlite::params![recent_ts],
+            )?;
+        }
+
+        assert_eq!(db.rollup_and_prune(30)?, 5);
+
+        let verify =
+            |expected_codex_requests: i64| -> Result<(), AppError> {
+                let conn = crate::database::lock_conn!(db.conn);
+                let remaining_old: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM proxy_request_logs WHERE created_at < ?1",
+                    [now - 30 * 86400],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(remaining_old, 0);
+                let remaining_recent: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM proxy_request_logs WHERE request_id = 'recent-codex-1'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(remaining_recent, 1);
+
+                let total_session_rows: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM usage_session_daily_rollups",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(total_session_rows, 4);
+
+                let (project, requests, success, input, output, cr, cc, cost, sem, unpriced, last):
+                (String, i64, i64, i64, i64, i64, i64, f64, i64, i64, i64) =
+                conn.query_row(
+                    "SELECT project_dir, request_count, success_count,
+                            input_tokens, output_tokens, cache_read_tokens,
+                            cache_creation_tokens, CAST(total_cost_usd AS REAL),
+                            input_token_semantics, unpriced_request_count, last_used_at
+                     FROM usage_session_daily_rollups
+                     WHERE app_type = 'codex' AND session_id = 's1'",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
+                            row.get(8)?,
+                            row.get(9)?,
+                            row.get(10)?,
+                        ))
+                    },
+                )?;
+                assert_eq!(project, "/work/a");
+                assert_eq!(requests, expected_codex_requests);
+                assert_eq!(success, expected_codex_requests);
+                assert_eq!(
+                    input,
+                    if expected_codex_requests == 2 {
+                        150
+                    } else {
+                        180
+                    }
+                );
+                assert_eq!(output, if expected_codex_requests == 2 { 30 } else { 36 });
+                assert_eq!(cr, 20);
+                assert_eq!(cc, 10);
+                assert_eq!(sem, 2);
+                assert_eq!(unpriced, 0);
+                assert!(last >= old_ts);
+
+                // opencode 无项目映射 + 未定价
+                let (open_project, open_unpriced, open_cost): (String, i64, f64) = conn.query_row(
+                    "SELECT project_dir, unpriced_request_count, CAST(total_cost_usd AS REAL)
+                 FROM usage_session_daily_rollups
+                 WHERE app_type = 'opencode' AND session_id = 's2'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                assert_eq!(open_project, "");
+                assert_eq!(open_unpriced, 1);
+                assert_eq!(open_cost, 0.0);
+
+                // 无 session_id 的代理行保留
+                let unknown_count: i64 = conn.query_row(
+                    "SELECT request_count FROM usage_session_daily_rollups
+                 WHERE app_type = 'claude' AND session_id = '' AND project_dir = ''",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(unknown_count, 1);
+
+                // claude-desktop 会话用折叠后的 claude 映射拿到项目
+                let desktop_project: String = conn.query_row(
+                    "SELECT project_dir FROM usage_session_daily_rollups
+                 WHERE app_type = 'claude-desktop' AND session_id = 's3'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(desktop_project, "/work/c");
+
+                // 全局日汇总仍保持原维度
+                let global_count: i64 = conn.query_row(
+                    "SELECT COALESCE(SUM(request_count), 0) FROM usage_daily_rollups
+                 WHERE app_type = 'codex'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(global_count, expected_codex_requests);
+                Ok(())
+            };
+        verify(2)?;
+
+        // 重跑幂等：没有旧明细可汇总，不重复累加
+        assert_eq!(db.rollup_and_prune(30)?, 0);
+        verify(2)?;
+
+        // 同一天同一会话再来一条旧明细：合并进已有会话汇总，不新增行
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_token_semantics, total_cost_usd,
+                    latency_ms, status_code, created_at, session_id, data_source
+                ) VALUES ('old-codex-3', 'p1', 'codex', 'gpt-5', 'gpt-5',
+                          30, 6, 0, 0, 2, '0.02', 100, 200, ?1, 's1', 'codex_session')",
+                rusqlite::params![old_ts + 5],
+            )?;
+        }
+        assert_eq!(db.rollup_and_prune(30)?, 1);
+        verify(3)?;
         Ok(())
     }
 }

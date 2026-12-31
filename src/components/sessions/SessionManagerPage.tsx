@@ -52,9 +52,14 @@ import {
 import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import {
+  getDefaultTerminalForPlatform,
+  getTerminalLabelKey,
+  type TerminalPlatform,
+} from "@/components/settings/TerminalSettings";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { copyText as copyToClipboard } from "@/lib/clipboard";
-import { isMac, isWindows } from "@/lib/platform";
+import { isLinux, isMac, isWindows } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
   Select,
@@ -174,9 +179,9 @@ interface SessionManagerPageProps {
     appId: string;
     sessionId: string;
     projectDir?: string;
-    returnTo?: "collab";
+    returnTo?: "collab" | "usage";
   } | null;
-  /** 从协作代理固定会话进入时，会话页返回按钮回到协作代理 */
+  /** 从协作代理固定会话 / 用量明细进入时，会话页返回按钮回到来源页 */
   onReturnToSource?: () => void;
   /** 打开设置里的「首选终端」 */
   onOpenTerminalSettings?: () => void;
@@ -554,16 +559,23 @@ export function SessionManagerPage({
   }, [archiveScopedSessions]);
 
   const terminalName = useMemo(() => {
-    if (!isMac() && !isWindows()) return null;
-    const platform = isMac() ? "macos" : "windows";
-    const fallback = isMac() ? "terminal" : "cmd";
+    const platform: TerminalPlatform | null = isMac()
+      ? "macos"
+      : isWindows()
+        ? "windows"
+        : isLinux()
+          ? "linux"
+          : null;
+    if (!platform) return null;
+    const fallback = getDefaultTerminalForPlatform(platform);
     const windowsTerminals = new Set(["cmd", "powershell", "wt"]);
-    const configured = settings?.preferredTerminal;
+    const configured = settings?.preferredTerminal?.trim();
     const value =
       platform === "windows" && configured && !windowsTerminals.has(configured)
         ? fallback
         : configured || fallback;
-    const key = `settings.terminal.options.${platform}.${value}`;
+    const key = getTerminalLabelKey(platform, value);
+    if (!key) return value;
     const label = t(key);
     return label === key ? value : label;
   }, [settings?.preferredTerminal, t]);
@@ -735,7 +747,11 @@ export function SessionManagerPage({
   };
 
   const backToList = () => {
-    if (sessionTarget?.returnTo === "collab" && onReturnToSource) {
+    if (
+      (sessionTarget?.returnTo === "collab" ||
+        sessionTarget?.returnTo === "usage") &&
+      onReturnToSource
+    ) {
       onReturnToSource();
       return;
     }
@@ -1507,7 +1523,11 @@ export function SessionManagerPage({
                 ? t("sessionManager.backToCollab", {
                     defaultValue: "返回协作代理",
                   })
-                : undefined
+                : sessionTarget?.returnTo === "usage"
+                  ? t("sessionManager.backToUsage", {
+                      defaultValue: "返回用量统计",
+                    })
+                  : undefined
             }
             onLaunch={() => void handleLaunch(readerSession)}
             onCopy={handleCopy}

@@ -1,5 +1,6 @@
 // 从拉取列表选中模型后，把查到的已知参数换成各应用的字段格式补进这一行。
-// 统一规则：只补空着的字段，用户填过的值一律不动；布尔和模态只往「支持」方向补。
+// 统一规则：默认只补空着的字段，用户填过的值一律不动；布尔和模态只往「支持」方向补。
+// 供应商 `/models` 刷新已有模型时通过 authoritative 选项用实报字段覆盖旧值。
 
 import {
   isGptModelId,
@@ -180,21 +181,58 @@ export function fillHermesModel(
 export function fillOpenCodeModel(
   model: OpenCodeModel,
   metadata: KnownModelMetadata,
+  options?: {
+    /**
+     * 供应商 `/models` 返回的权威字段：已存在的值也覆盖。只在 metadata 只含
+     * 实报字段时使用，缺失字段仍会保留旧值。
+     */
+    authoritative?: boolean;
+  },
 ): OpenCodeModel {
+  const authoritative = options?.authoritative === true;
   let next = { ...model };
   const limit = { ...(model.limit ?? {}) };
-  if (isBlank(limit.context) && metadata.contextWindow) {
+  if (metadata.contextWindow && (authoritative || isBlank(limit.context))) {
     limit.context = metadata.contextWindow;
   }
-  if (isBlank(limit.output) && metadata.maxOutputTokens) {
+  if (metadata.maxOutputTokens && (authoritative || isBlank(limit.output))) {
     limit.output = metadata.maxOutputTokens;
   }
   if (Object.keys(limit).length > 0) next.limit = limit;
-  if (model.modalities === undefined && metadata.inputModalities) {
+  if (
+    metadata.inputModalities &&
+    (authoritative || model.modalities === undefined)
+  ) {
+    const existingModalities =
+      model.modalities &&
+      typeof model.modalities === "object" &&
+      !Array.isArray(model.modalities)
+        ? (model.modalities as Record<string, unknown>)
+        : undefined;
+    const existingOutput = existingModalities?.output;
     next.modalities = {
-      input: metadata.inputModalities,
-      output: metadata.outputModalities ?? ["text"],
+      ...(existingModalities ?? {}),
+      input: [...metadata.inputModalities],
+      output:
+        Array.isArray(existingOutput) &&
+        existingOutput.every(
+          (value): value is string => typeof value === "string",
+        )
+          ? existingOutput
+          : (metadata.outputModalities ?? ["text"]),
     };
+  }
+  if (authoritative) {
+    const reportedReasoning =
+      metadata.reasoning ??
+      (metadata.reasoningEfforts?.length ? true : undefined);
+    if (reportedReasoning !== undefined) {
+      next = withModelReasoning(next, reportedReasoning, "opencode");
+      if (reportedReasoning && metadata.reasoningEfforts?.length) {
+        next = withOpenCodeReasoningEfforts(next, metadata.reasoningEfforts);
+      }
+    }
+    return next;
   }
   // OpenCode V2 declares thinking support and its levels together under
   // capabilities.reasoning. Preserve an explicit user "off" value, otherwise

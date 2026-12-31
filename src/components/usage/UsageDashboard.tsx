@@ -50,6 +50,8 @@ import {
   useProviderStats,
   useRequestLogs,
   useSessionUsageLastSync,
+  useUsageByProject,
+  useUsageBySession,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
@@ -65,6 +67,11 @@ import { UsageTrendChart } from "./UsageTrendChart";
 import { RequestLogTable } from "./RequestLogTable";
 import { ProviderStatsTable } from "./ProviderStatsTable";
 import { ModelStatsTable } from "./ModelStatsTable";
+import {
+  ProjectUsageTable,
+  SessionUsageTable,
+  type OnOpenUsageSession,
+} from "./ProjectSessionUsageTables";
 import { PricingConfigPanel } from "./PricingConfigPanel";
 import { PricingEditModal } from "./PricingEditModal";
 import { RequestDetailPanel } from "./RequestDetailPanel";
@@ -108,8 +115,14 @@ const STATUS_CODE_OPTIONS = [
 ] as const;
 
 // 页签只放数据视图；显示和定价设置在「用量设置」抽屉里
-type UsageTab = "logs" | "providers" | "models";
-const TABS: UsageTab[] = ["logs", "providers", "models"];
+type UsageTab = "logs" | "providers" | "models" | "projects" | "sessions";
+const TABS: UsageTab[] = [
+  "logs",
+  "providers",
+  "models",
+  "projects",
+  "sessions",
+];
 /** 记住的时间范围只认预设：自定义的起止日期过几天就不是用户想看的了，选自定义时不改记下的预设 */
 const REMEMBERED_RANGE_PRESETS: UsageRangePreset[] = [
   "today",
@@ -252,6 +265,8 @@ interface UsageDashboardProps {
   onUsageDisplayChange?: (
     next: UsageDisplaySettings,
   ) => Promise<boolean> | boolean | void;
+  /** 在会话/项目明细里点击会话时打开会话阅读页 */
+  onOpenSession?: OnOpenUsageSession;
 }
 
 function QuickAddPricingModal({
@@ -313,6 +328,7 @@ export function UsageDashboard({
   onOpenRoutingSettings,
   usageDisplay,
   onUsageDisplayChange,
+  onOpenSession,
 }: UsageDashboardProps = {}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -830,15 +846,35 @@ export function UsageDashboard({
     { appType, providerName, model },
     refetch,
   );
+  const projectRowsQuery = useUsageByProject(
+    range,
+    { appType, providerName, model },
+    refetch,
+  );
+  const sessionRowsQuery = useUsageBySession(
+    range,
+    { appType, providerName, model },
+    refetch,
+  );
+  const breakdownResetKey = JSON.stringify([
+    range,
+    scopedAppType,
+    providerName,
+    model,
+  ]);
   const tabCount: Record<UsageTab, number | undefined> = {
     logs: logCount.data?.total,
     providers: providerCount.data?.length,
     models: modelCount.data?.length,
+    projects: projectRowsQuery.data?.length,
+    sessions: sessionRowsQuery.data?.length,
   };
   const tabLabel: Record<UsageTab, string> = {
     logs: t("usage.requestLogs"),
     providers: t("usage.tabs.providers"),
     models: t("usage.tabs.models"),
+    projects: t("usage.tabs.projects"),
+    sessions: t("usage.tabs.sessions"),
   };
   const statusLabel =
     statusCode == null
@@ -847,8 +883,31 @@ export function UsageDashboard({
 
   // 工具栏两类入口：左边「筛选」（漏斗图标 + 当前条件，生效时实心底）改的是看哪些行；
   // 竖线右边「显示的列」（纯图标）改的是表怎么显示，是存下来的偏好
+  const breakdownFetching =
+    projectRowsQuery.isFetching || sessionRowsQuery.isFetching;
   const tabTrailing =
-    tab === "logs" ? (
+    tab === "projects" || tab === "sessions" ? (
+      <Button
+        type="button"
+        variant="quiet"
+        size="compact"
+        className="gap-1.5 text-caption text-fg-2"
+        disabled={breakdownFetching}
+        onClick={() => {
+          void projectRowsQuery.refetch();
+          void sessionRowsQuery.refetch();
+        }}
+      >
+        <RefreshCw
+          aria-hidden="true"
+          className={cn(
+            "h-3.5 w-3.5",
+            breakdownFetching && "motion-safe:animate-spin",
+          )}
+        />
+        {t("usage.breakdown.refresh")}
+      </Button>
+    ) : tab === "logs" ? (
       <div className="flex items-center gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -971,6 +1030,40 @@ export function UsageDashboard({
             providerName={providerName}
             model={model}
             refreshIntervalMs={0}
+          />
+        )}
+        {(tab === "projects" || tab === "sessions") && (
+          <p className="m-0 border-b border-border px-4 py-2 text-caption text-fg-3">
+            {t("usage.breakdown.historyHint")}
+          </p>
+        )}
+        {tab === "projects" && (
+          <ProjectUsageTable
+            rows={projectRowsQuery.data ?? []}
+            sessions={sessionRowsQuery.data ?? []}
+            isLoading={projectRowsQuery.isLoading}
+            isError={projectRowsQuery.isError}
+            sessionsLoading={sessionRowsQuery.isLoading}
+            sessionsError={sessionRowsQuery.isError}
+            onRetry={() => {
+              void projectRowsQuery.refetch();
+              void sessionRowsQuery.refetch();
+            }}
+            onOpenSession={onOpenSession}
+            resetKey={breakdownResetKey}
+          />
+        )}
+        {tab === "sessions" && (
+          <SessionUsageTable
+            rows={sessionRowsQuery.data ?? []}
+            isLoading={sessionRowsQuery.isLoading}
+            isError={sessionRowsQuery.isError}
+            onRetry={() => {
+              void sessionRowsQuery.refetch();
+              void projectRowsQuery.refetch();
+            }}
+            onOpenSession={onOpenSession}
+            resetKey={breakdownResetKey}
           />
         )}
       </div>

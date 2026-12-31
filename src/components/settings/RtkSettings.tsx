@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { SettingsBlock } from "./SettingsLayout";
+import { isLinux } from "@/lib/platform";
 
 type Agent = {
   id: string;
@@ -32,6 +33,8 @@ type Status = {
   binary: string | null;
   summary: Summary | null;
   agents: Agent[];
+  autoInstallSupported?: boolean;
+  manualInstallHint?: string | null;
 };
 
 const names: Record<string, string> = {
@@ -117,6 +120,9 @@ export function RtkSettings() {
 
   const summary = status.data?.summary;
   const installed = Boolean(status.data?.version);
+  const canAutoInstall =
+    !isLinux() && status.data?.autoInstallSupported !== false;
+  const manualInstallHint = status.data?.manualInstallHint?.trim() || null;
   const enabledCount =
     status.data?.agents.filter((agent) => agent.enabled).length ?? 0;
   const manageableCount =
@@ -184,7 +190,7 @@ export function RtkSettings() {
                   })}
               </p>
             </div>
-            {!installed && !status.isLoading && (
+            {!installed && !status.isLoading && canAutoInstall && (
               <Button
                 variant="solid"
                 size="compact"
@@ -196,6 +202,22 @@ export function RtkSettings() {
               </Button>
             )}
           </div>
+          {!installed && !status.isLoading && !canAutoInstall && (
+            <div className="border-b border-border bg-subtle/40 px-4 py-3 text-caption text-fg-2">
+              <div className="font-medium text-fg-1">
+                {t("rtk.manualInstallTitle", {
+                  defaultValue: "Manual installation",
+                })}
+              </div>
+              <p className="m-0 mt-1 break-words">
+                {manualInstallHint ??
+                  t("rtk.manualInstallFallback", {
+                    defaultValue:
+                      "Automatic installation is not available on this platform. Install RTK manually and make sure rtk is in PATH, then check again.",
+                  })}
+              </p>
+            </div>
+          )}
 
           <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
             <Metric

@@ -2,12 +2,22 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type UpdateChannel = "stable" | "beta";
 
+export type UpdateInstallMode = "auto" | "manual";
+
 export interface UpdateInfo {
   currentVersion: string;
   availableVersion: string;
   notes?: string;
   pubDate?: string;
   releaseUrl: string;
+  /** 当前平台标识：windows-x64 / linux-x64 / macos-universal */
+  platform?: string;
+  /** 运行时安装包形态：appimage / deb / rpm / nsis / msi 等 */
+  packageKind?: string | null;
+  /** 更新清单为当前平台选中的资产形态；无匹配资产时为 null */
+  assetKind?: string | null;
+  /** auto = 支持应用内自动安装；manual = 仅提示下载/系统包管理器 */
+  installMode?: UpdateInstallMode;
 }
 
 /** 自动更新在后台下好、等用户确认安装的版本（后端 `app_update::ReadyUpdate`）。 */
@@ -18,7 +28,7 @@ export interface ReadyUpdate {
 
 /** 后端 `app_update::AutoUpdateStatus`。 */
 export interface AutoUpdateStatus {
-  /** 这台机器能不能自动安装（便携版、Linux 非 AppImage 不行） */
+  /** 这台机器能不能自动安装（仅 Windows 安装版支持；Linux/macOS 与便携版均需手动更新） */
   supported: boolean;
   /** 自动下载开关是否打开 */
   enabled: boolean;
@@ -26,6 +36,12 @@ export interface AutoUpdateStatus {
   ready: ReadyUpdate | null;
   /** 有应用在用路由服务：重启会切断进行中的请求 */
   routingInUse: boolean;
+  /** 当前平台标识：windows-x64 / linux-x64 / macos-universal */
+  platform?: string;
+  /** 运行时安装包形态：appimage / deb / rpm / nsis / msi 等 */
+  packageKind?: string | null;
+  /** auto = 支持应用内自动安装；manual = 仅提示下载/系统包管理器 */
+  installMode?: UpdateInstallMode;
 }
 
 /** 待安装版本变了的事件，载荷是 {@link ReadyUpdate}；null 表示下好的版本被撤回 */

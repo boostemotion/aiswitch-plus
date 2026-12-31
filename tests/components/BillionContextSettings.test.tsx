@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   invoke: vi.fn(),
   openExternal: vi.fn(),
 }));
+const platform = vi.hoisted(() => ({ linux: false }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api.invoke }));
 vi.mock("@/lib/api", () => ({
@@ -22,9 +23,15 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/lib/toast", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  isLinux: () => platform.linux,
+}));
 
 const installedStatus = {
   version: "0.1.219",
+  autoInstallSupported: true,
+  manualInstallHint: null as string | null,
   binary:
     "C:\\Users\\test\\AppData\\Roaming\\npm\\node_modules\\billion-context\\dist\\index.js",
   agents: [
@@ -58,10 +65,19 @@ const installedStatus = {
 const uninstalledStatus = {
   version: null,
   binary: null,
+  autoInstallSupported: true,
+  manualInstallHint: null as string | null,
   agents: installedStatus.agents.map((agent) => ({
     ...agent,
     enabled: false,
   })),
+};
+
+const linuxUninstalledStatus = {
+  ...uninstalledStatus,
+  autoInstallSupported: false,
+  manualInstallHint:
+    "Linux 暂不支持 Billion-context 自动安装，请手动运行 `npm install -g billion-context@latest`，并确保 bili 位于 PATH、~/.local/bin 或 ~/.npm-global/bin 后重试检测",
 };
 
 function renderPage() {
@@ -92,6 +108,7 @@ function mockStatus(status: typeof installedStatus | typeof uninstalledStatus) {
 describe("BillionContextSettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    platform.linux = false;
     mockStatus(installedStatus);
   });
 
@@ -175,5 +192,56 @@ describe("BillionContextSettings", () => {
   it("places Billion-context directly below RTK in settings navigation", () => {
     const rtkIndex = SETTINGS_SECTIONS.indexOf("rtk");
     expect(SETTINGS_SECTIONS[rtkIndex + 1]).toBe("billionContext");
+  });
+
+  it("hides automatic installation on Linux and shows the manual install hint", async () => {
+    platform.linux = true;
+    mockStatus(linuxUninstalledStatus);
+    renderPage();
+
+    expect(
+      await screen.findByText(linuxUninstalledStatus.manualInstallHint),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Manual installation")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Install Billion-context" }),
+    ).not.toBeInTheDocument();
+    expect(api.invoke).toHaveBeenCalledWith("get_billion_context_status");
+  });
+
+  it("falls back to generic manual guidance when Linux has no hint", async () => {
+    platform.linux = true;
+    mockStatus({
+      ...linuxUninstalledStatus,
+      manualInstallHint: null,
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /Automatic installation is not available on this platform/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Install Billion-context" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps showing the installed version on Linux without auto install or manual hint", async () => {
+    platform.linux = true;
+    mockStatus({
+      ...installedStatus,
+      autoInstallSupported: false,
+      manualInstallHint: linuxUninstalledStatus.manualInstallHint,
+    });
+    renderPage();
+
+    expect((await screen.findAllByText("0.1.219")).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("button", { name: "Install Billion-context" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(linuxUninstalledStatus.manualInstallHint),
+    ).not.toBeInTheDocument();
   });
 });

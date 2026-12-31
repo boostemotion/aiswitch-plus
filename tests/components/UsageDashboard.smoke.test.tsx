@@ -25,6 +25,8 @@ const usageApiMock = vi.hoisted(() => ({
   getSessionUsageLastSync: vi.fn().mockResolvedValue(null),
   getUsageFirstDate: vi.fn().mockResolvedValue(null),
   rebuildCodexUsage: vi.fn(),
+  getUsageByProject: vi.fn().mockResolvedValue([]),
+  getUsageBySession: vi.fn().mockResolvedValue([]),
 }));
 
 // t 要稳定：真实的 i18next 也只在切语言时换 t，组件里有依赖 t 的 effect
@@ -118,6 +120,8 @@ describe("UsageDashboard (smoke)", () => {
       page: 0,
       pageSize: 20,
     });
+    usageApiMock.getUsageByProject.mockResolvedValue([]);
+    usageApiMock.getUsageBySession.mockResolvedValue([]);
     usageApiMock.getModelPricing.mockResolvedValue([
       {
         modelId: "deepseek-v4-pro",

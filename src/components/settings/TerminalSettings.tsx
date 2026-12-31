@@ -8,6 +8,12 @@ import {
 } from "@/components/ui/select";
 import { isMac, isWindows, isLinux } from "@/lib/platform";
 
+export type TerminalPlatform = "macos" | "windows" | "linux";
+export interface TerminalOption {
+  readonly value: string;
+  readonly labelKey: string;
+}
+
 // Terminal options per platform
 const MACOS_TERMINALS = [
   { value: "terminal", labelKey: "settings.terminal.options.macos.terminal" },
@@ -54,33 +60,61 @@ const LINUX_TERMINALS = [
   { value: "foot", labelKey: "settings.terminal.options.linux.foot" },
 ] as const;
 
+const TERMINALS_BY_PLATFORM: Record<
+  TerminalPlatform,
+  readonly TerminalOption[]
+> = {
+  macos: MACOS_TERMINALS,
+  windows: WINDOWS_TERMINALS,
+  linux: LINUX_TERMINALS,
+};
+
+const DEFAULT_TERMINALS: Record<TerminalPlatform, string> = {
+  macos: "terminal",
+  windows: "cmd",
+  linux: "gnome-terminal",
+};
+
+export function getTerminalOptionsForPlatform(
+  platform: TerminalPlatform,
+): readonly TerminalOption[] {
+  return TERMINALS_BY_PLATFORM[platform];
+}
+
+export function getDefaultTerminalForPlatform(
+  platform: TerminalPlatform,
+): string {
+  return DEFAULT_TERMINALS[platform];
+}
+
+/** 终端设置值到 i18n 标签 key 的映射；未知值返回 undefined，不拼不存在的 key。 */
+export function getTerminalLabelKey(
+  platform: TerminalPlatform,
+  value: string,
+): string | undefined {
+  return TERMINALS_BY_PLATFORM[platform].find(
+    (terminal) => terminal.value === value,
+  )?.labelKey;
+}
+
+function currentPlatform(): TerminalPlatform | null {
+  if (isMac()) return "macos";
+  if (isWindows()) return "windows";
+  if (isLinux()) return "linux";
+  return null;
+}
+
 // Get terminals for the current platform
 function getTerminalOptions() {
-  if (isMac()) {
-    return MACOS_TERMINALS;
-  }
-  if (isWindows()) {
-    return WINDOWS_TERMINALS;
-  }
-  if (isLinux()) {
-    return LINUX_TERMINALS;
-  }
+  const platform = currentPlatform();
   // Fallback to macOS options
-  return MACOS_TERMINALS;
+  return platform ? getTerminalOptionsForPlatform(platform) : MACOS_TERMINALS;
 }
 
 // Get default terminal for the current platform
-function getDefaultTerminal(): string {
-  if (isMac()) {
-    return "terminal";
-  }
-  if (isWindows()) {
-    return "cmd";
-  }
-  if (isLinux()) {
-    return "gnome-terminal";
-  }
-  return "terminal";
+function getDefaultTerminal() {
+  const platform = currentPlatform();
+  return platform ? getDefaultTerminalForPlatform(platform) : "terminal";
 }
 
 export interface TerminalSettingsProps {

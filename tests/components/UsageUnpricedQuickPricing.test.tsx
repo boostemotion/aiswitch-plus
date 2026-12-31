@@ -148,6 +148,12 @@ describe("UsageDashboard unpriced quick pricing flow", () => {
       http.post("http://tauri.local/get_request_detail", () =>
         HttpResponse.json(currentLog()),
       ),
+      http.post("http://tauri.local/get_usage_by_project", () =>
+        HttpResponse.json([]),
+      ),
+      http.post("http://tauri.local/get_usage_by_session", () =>
+        HttpResponse.json([]),
+      ),
       http.post("http://tauri.local/get_session_usage_last_sync", () =>
         HttpResponse.json(null),
       ),

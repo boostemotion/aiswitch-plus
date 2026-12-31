@@ -2,7 +2,7 @@
 //!
 //! 提供使用量数据的聚合查询功能
 
-use crate::database::{lock_conn, Database};
+use crate::database::{lock_conn, Database, SessionUsageMetaEntry};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::peak_pricing::{self, PeakTier};
@@ -14,7 +14,7 @@ use chrono::{Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
@@ -44,6 +44,70 @@ pub struct UsageSummary {
 pub struct UsageSummaryByApp {
     pub app_type: String,
     pub summary: UsageSummary,
+}
+
+/// 按会话聚合的使用量行（明细 + 30 天外会话日汇总）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionUsageRow {
+    pub app_type: String,
+    pub session_id: String,
+    /// 会话映射到的项目目录；无映射时为 null，不猜测路径。
+    pub project_dir: Option<String>,
+    /// 自定义标题优先于扫描标题；无标题时回落 session_id。
+    pub title: String,
+    /// 该会话用到的供应商显示名（去重排序）。
+    pub providers: Vec<String>,
+    /// 该会话用到的模型名（去重排序）。
+    pub models: Vec<String>,
+    pub request_count: u64,
+    pub success_rate: f32,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    /// 新增输入 + 输出（与日趋势 total_tokens 同口径）。
+    pub total_tokens: u64,
+    /// 新增输入 + 输出 + 缓存写入 + 缓存命中（与指标卡 real_total_tokens 同口径）。
+    pub real_total_tokens: u64,
+    pub cache_hit_rate: f64,
+    /// 格式化到 6 位小数的美元成本（与 UsageSummary.total_cost 同口径）。
+    pub total_cost: String,
+    /// 成本为 0 且存在未定价成功请求时为 true，不把 $0 当真实费用。
+    pub unpriced: bool,
+    pub cost_known: bool,
+    pub unpriced_request_count: u64,
+    pub last_used_at: i64,
+    /// 明细行出现过的 data_source 去重集合；仅来自历史汇总时为空。
+    pub data_sources: Vec<String>,
+}
+
+/// 按项目（project_dir）聚合的使用量行。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsageRow {
+    /// 项目目录；未知项目为 null。
+    pub project_dir: Option<String>,
+    /// 项目内不同非空 session_id 数量。
+    pub session_count: u64,
+    pub app_types: Vec<String>,
+    pub providers: Vec<String>,
+    pub models: Vec<String>,
+    pub request_count: u64,
+    pub success_rate: f32,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub total_tokens: u64,
+    pub real_total_tokens: u64,
+    pub cache_hit_rate: f64,
+    pub total_cost: String,
+    pub unpriced: bool,
+    pub cost_known: bool,
+    pub unpriced_request_count: u64,
+    pub last_used_at: i64,
+    pub data_sources: Vec<String>,
 }
 
 /// Helper: compute (real_total, hit_rate) from the four token counters.
@@ -665,8 +729,20 @@ fn dedup_app_type_match_sql(left: &str, right: &str) -> String {
 /// 注意：包裹后该列上的索引在此比较中失效，但这些都是已带时间过滤的聚合扫描，
 /// app_type 本就不是主访问路径，可接受。仅用于读侧；跨源去重使用更窄的
 /// [`dedup_app_type_match_sql`]。
-fn folded_app_type_sql(column: &str) -> String {
+pub(crate) fn folded_app_type_sql(column: &str) -> String {
     format!("CASE WHEN {column} = 'claude-desktop' THEN 'claude' ELSE {column} END")
+}
+
+/// SQL 条件：该行是「成功、消耗了 token 但成本为 0」的未定价请求。
+/// 口径与前端 `isUnpricedUsage` 对齐：倍率为 0 的免费请求不算未定价。
+pub(crate) fn unpriced_usage_condition_sql(alias: &str) -> String {
+    format!(
+        "({alias}.status_code >= 200 AND {alias}.status_code < 300 \
+         AND ({alias}.input_tokens > 0 OR {alias}.output_tokens > 0 \
+              OR {alias}.cache_read_tokens > 0 OR {alias}.cache_creation_tokens > 0) \
+         AND CAST(COALESCE(NULLIF(TRIM({alias}.cost_multiplier), ''), '1') AS REAL) <> 0 \
+         AND CAST({alias}.total_cost_usd AS REAL) = 0)"
+    )
 }
 
 /// SQL 片段：把日志/汇总行 LEFT JOIN 到 providers 表以取得供应商名称。
@@ -1456,6 +1532,174 @@ fn build_request_log_conditions(
     Ok(conditions)
 }
 
+struct SessionUsageAggregate {
+    app_type: String,
+    session_id: String,
+    project_dir: Option<String>,
+    title: String,
+    providers: BTreeSet<String>,
+    models: BTreeSet<String>,
+    data_sources: BTreeSet<String>,
+    request_count: u64,
+    success_count: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_creation_tokens: u64,
+    total_cost: f64,
+    unpriced_request_count: u64,
+    last_used_at: i64,
+}
+
+impl SessionUsageAggregate {
+    fn real_total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_creation_tokens
+    }
+
+    fn into_session_row(self) -> SessionUsageRow {
+        let (real_total_tokens, cache_hit_rate) = derive_real_total_and_hit_rate(
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_creation_tokens,
+            self.cache_read_tokens,
+        );
+        let total_tokens = self.input_tokens + self.output_tokens;
+        let success_rate = if self.request_count > 0 {
+            (self.success_count as f32 / self.request_count as f32) * 100.0
+        } else {
+            0.0
+        };
+        let unpriced = self.total_cost <= 0.0 && self.unpriced_request_count > 0;
+        SessionUsageRow {
+            app_type: self.app_type,
+            session_id: self.session_id,
+            project_dir: self.project_dir,
+            title: self.title,
+            providers: self.providers.into_iter().collect(),
+            models: self.models.into_iter().collect(),
+            request_count: self.request_count,
+            success_rate,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_creation_tokens: self.cache_creation_tokens,
+            total_tokens,
+            real_total_tokens,
+            cache_hit_rate,
+            total_cost: format!("{:.6}", self.total_cost),
+            unpriced,
+            cost_known: !unpriced,
+            unpriced_request_count: self.unpriced_request_count,
+            last_used_at: self.last_used_at,
+            data_sources: self.data_sources.into_iter().collect(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProjectUsageAccumulator {
+    project_dir: Option<String>,
+    session_count: u64,
+    app_types: BTreeSet<String>,
+    providers: BTreeSet<String>,
+    models: BTreeSet<String>,
+    data_sources: BTreeSet<String>,
+    request_count: u64,
+    success_count: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_creation_tokens: u64,
+    total_cost: f64,
+    unpriced_request_count: u64,
+    last_used_at: i64,
+}
+
+impl ProjectUsageAccumulator {
+    fn add(&mut self, aggregate: SessionUsageAggregate) {
+        if !aggregate.session_id.trim().is_empty() {
+            self.session_count += 1;
+        }
+        self.app_types.insert(aggregate.app_type);
+        self.providers.extend(aggregate.providers);
+        self.models.extend(aggregate.models);
+        self.data_sources.extend(aggregate.data_sources);
+        self.request_count += aggregate.request_count;
+        self.success_count += aggregate.success_count;
+        self.input_tokens += aggregate.input_tokens;
+        self.output_tokens += aggregate.output_tokens;
+        self.cache_read_tokens += aggregate.cache_read_tokens;
+        self.cache_creation_tokens += aggregate.cache_creation_tokens;
+        self.total_cost += aggregate.total_cost;
+        self.unpriced_request_count += aggregate.unpriced_request_count;
+        self.last_used_at = self.last_used_at.max(aggregate.last_used_at);
+    }
+
+    fn real_total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_creation_tokens
+    }
+
+    fn into_row(self) -> ProjectUsageRow {
+        let (real_total_tokens, cache_hit_rate) = derive_real_total_and_hit_rate(
+            self.input_tokens,
+            self.output_tokens,
+            self.cache_creation_tokens,
+            self.cache_read_tokens,
+        );
+        let total_tokens = self.input_tokens + self.output_tokens;
+        let success_rate = if self.request_count > 0 {
+            (self.success_count as f32 / self.request_count as f32) * 100.0
+        } else {
+            0.0
+        };
+        let unpriced = self.total_cost <= 0.0 && self.unpriced_request_count > 0;
+        ProjectUsageRow {
+            project_dir: self.project_dir,
+            session_count: self.session_count,
+            app_types: self.app_types.into_iter().collect(),
+            providers: self.providers.into_iter().collect(),
+            models: self.models.into_iter().collect(),
+            request_count: self.request_count,
+            success_rate,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_creation_tokens: self.cache_creation_tokens,
+            total_tokens,
+            real_total_tokens,
+            cache_hit_rate,
+            total_cost: format!("{:.6}", self.total_cost),
+            unpriced,
+            cost_known: !unpriced,
+            unpriced_request_count: self.unpriced_request_count,
+            last_used_at: self.last_used_at,
+            data_sources: self.data_sources.into_iter().collect(),
+        }
+    }
+}
+
+fn load_session_usage_meta_map(
+    conn: &Connection,
+) -> Result<HashMap<(String, String), SessionUsageMetaEntry>, AppError> {
+    let mut stmt =
+        conn.prepare("SELECT app_type, session_id, project_dir, title FROM session_usage_meta")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+            SessionUsageMetaEntry {
+                project_dir: row.get(2)?,
+                title: row.get(3)?,
+            },
+        ))
+    })?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (key, entry) = row?;
+        map.insert(key, entry);
+    }
+    Ok(map)
+}
+
 impl Database {
     /// 获取使用量汇总
     pub fn get_usage_summary(
@@ -1529,29 +1773,51 @@ impl Database {
 
     /// 单个会话的用量汇总（会话阅读页头部）：总 Token 和花费的口径同 Dashboard。
     ///
-    /// 只数会话日志导入的行：它们带客户端自己的会话 ID，经不经过路由都会导入；
-    /// 代理行的会话 ID 是代理侧推断的，未必对得上，两边都数还会重复。
-    /// 明细 30 天后汇总进按天表并删除（按天表没有会话维度），更早的会话查不到。
+    /// 近 30 天明细仍只数会话日志导入的行：它们带客户端自己的会话 ID，经不经过
+    /// 路由都会导入；代理行的会话 ID 是代理侧推断的，未必对得上，两边都数还会重复。
+    /// 30 天以前明细已剪枝，改从 `usage_session_daily_rollups` 合并该会话历史汇总，
+    /// 因此历史会话摘要不再失效。
     pub fn get_session_usage_summary(
         &self,
         app_type: &str,
         session_id: &str,
     ) -> Result<UsageSummary, AppError> {
         let conn = lock_conn!(self.conn);
-        let fresh_input = fresh_input_sql("l");
-        let app_type_expr = folded_app_type_sql("l.app_type");
+        let fresh_input_detail = fresh_input_sql("l");
+        let fresh_input_rollup = fresh_input_sql("r");
+        let app_type_detail = folded_app_type_sql("l.app_type");
+        let app_type_rollup = folded_app_type_sql("r.app_type");
         let data_source = data_source_expr("l");
         let sql = format!(
             "SELECT
-                COUNT(*),
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0),
-                COALESCE(SUM({fresh_input}), 0),
-                COALESCE(SUM(l.output_tokens), 0),
-                COALESCE(SUM(l.cache_creation_tokens), 0),
-                COALESCE(SUM(l.cache_read_tokens), 0),
-                COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0)
-             FROM proxy_request_logs l
-             WHERE l.session_id = ?1 AND {app_type_expr} = ?2 AND {data_source} <> 'proxy'"
+                COALESCE(d.total_requests, 0) + COALESCE(r.total_requests, 0),
+                COALESCE(d.total_cost, 0) + COALESCE(r.total_cost, 0),
+                COALESCE(d.total_input_tokens, 0) + COALESCE(r.total_input_tokens, 0),
+                COALESCE(d.total_output_tokens, 0) + COALESCE(r.total_output_tokens, 0),
+                COALESCE(d.total_cache_creation_tokens, 0) + COALESCE(r.total_cache_creation_tokens, 0),
+                COALESCE(d.total_cache_read_tokens, 0) + COALESCE(r.total_cache_read_tokens, 0),
+                COALESCE(d.success_count, 0) + COALESCE(r.success_count, 0)
+             FROM
+                (SELECT
+                    COUNT(*) AS total_requests,
+                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) AS total_cost,
+                    COALESCE(SUM({fresh_input_detail}), 0) AS total_input_tokens,
+                    COALESCE(SUM(l.output_tokens), 0) AS total_output_tokens,
+                    COALESCE(SUM(l.cache_creation_tokens), 0) AS total_cache_creation_tokens,
+                    COALESCE(SUM(l.cache_read_tokens), 0) AS total_cache_read_tokens,
+                    COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) AS success_count
+                 FROM proxy_request_logs l
+                 WHERE l.session_id = ?1 AND {app_type_detail} = ?2 AND {data_source} <> 'proxy') d,
+                (SELECT
+                    COALESCE(SUM(r.request_count), 0) AS total_requests,
+                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0) AS total_cost,
+                    COALESCE(SUM({fresh_input_rollup}), 0) AS total_input_tokens,
+                    COALESCE(SUM(r.output_tokens), 0) AS total_output_tokens,
+                    COALESCE(SUM(r.cache_creation_tokens), 0) AS total_cache_creation_tokens,
+                    COALESCE(SUM(r.cache_read_tokens), 0) AS total_cache_read_tokens,
+                    COALESCE(SUM(r.success_count), 0) AS success_count
+                 FROM usage_session_daily_rollups r
+                 WHERE r.session_id = ?1 AND {app_type_rollup} = ?2) r"
         );
 
         let result = conn.query_row(
@@ -1561,6 +1827,251 @@ impl Database {
         )?;
 
         Ok(result)
+    }
+
+    /// 按会话聚合的使用量（近 30 天明细 + `usage_session_daily_rollups` 历史汇总）。
+    ///
+    /// 复用 Dashboard 的筛选口径（app_type 折叠 claude-desktop→claude、provider 展示名、
+    /// 有效计价模型、跨源去重）；旧 `usage_daily_rollups` 没有会话归属，不参与本查询，
+    /// 也不伪造归属。会话行按真实消耗 token 降序、成本降序、最近使用时间降序排列。
+    pub fn get_usage_by_session(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<SessionUsageRow>, AppError> {
+        let aggregates =
+            self.aggregate_usage_by_session(start_date, end_date, app_type, provider_name, model)?;
+        Ok(aggregates
+            .into_iter()
+            .map(|aggregate| aggregate.into_session_row())
+            .collect())
+    }
+
+    /// 按项目（project_dir）聚合的使用量。由会话聚合按项目二次归并，保证与
+    /// [`Self::get_usage_by_session`] 同口径、可对账；未知项目归到 `project_dir = None`。
+    pub fn get_usage_by_project(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<ProjectUsageRow>, AppError> {
+        let aggregates =
+            self.aggregate_usage_by_session(start_date, end_date, app_type, provider_name, model)?;
+        let mut projects: HashMap<Option<String>, ProjectUsageAccumulator> = HashMap::new();
+        for aggregate in aggregates {
+            let key = aggregate.project_dir.clone();
+            let acc = projects
+                .entry(key.clone())
+                .or_insert_with(|| ProjectUsageAccumulator {
+                    project_dir: key,
+                    ..Default::default()
+                });
+            acc.add(aggregate);
+        }
+        let mut rows: Vec<_> = projects.into_values().collect();
+        rows.sort_by(|a, b| {
+            b.real_total_tokens()
+                .cmp(&a.real_total_tokens())
+                .then_with(|| b.total_cost.total_cmp(&a.total_cost))
+                .then_with(|| b.last_used_at.cmp(&a.last_used_at))
+                .then_with(|| a.project_dir.cmp(&b.project_dir))
+        });
+        Ok(rows
+            .into_iter()
+            .map(ProjectUsageAccumulator::into_row)
+            .collect())
+    }
+
+    fn aggregate_usage_by_session(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<SessionUsageAggregate>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let filter = UsageFilter {
+            app_type,
+            provider_name,
+            model,
+            pricing: OnceCell::new(),
+        };
+        let (detail_where, detail_params) = filter
+            .detail_where(&conn, start_date, end_date)?
+            .into_where();
+        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let (rollup_where, rollup_params) =
+            filter.rollup_where(&conn, &rollup_bounds)?.into_where();
+
+        let detail_join = providers_join("l", "p");
+        let rollup_join = providers_join("r", "p2");
+        let detail_provider_name = provider_name_coalesce("l", "p");
+        let rollup_provider_name = provider_name_coalesce("r", "p2");
+        let fresh_detail = fresh_input_sql("l");
+        let fresh_rollup = fresh_input_sql("r");
+        let data_source_detail = data_source_expr("l");
+        let folded_detail = folded_app_type_sql("l.app_type");
+        let folded_rollup = folded_app_type_sql("r.app_type");
+        let unpriced_detail = unpriced_usage_condition_sql("l");
+        let sql = format!(
+            "SELECT app_type, session_id, project_dir, provider_name, model, data_source,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_creation_tokens, cache_read_tokens, total_cost,
+                    unpriced_request_count, last_used_at
+             FROM (
+                SELECT
+                    {folded_detail} AS app_type,
+                    COALESCE(l.session_id, '') AS session_id,
+                    COALESCE(meta.project_dir, '') AS project_dir,
+                    {detail_provider_name} AS provider_name,
+                    l.model AS model,
+                    {data_source_detail} AS data_source,
+                    COUNT(*) AS request_count,
+                    COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) AS success_count,
+                    COALESCE(SUM({fresh_detail}), 0) AS input_tokens,
+                    COALESCE(SUM(l.output_tokens), 0) AS output_tokens,
+                    COALESCE(SUM(l.cache_creation_tokens), 0) AS cache_creation_tokens,
+                    COALESCE(SUM(l.cache_read_tokens), 0) AS cache_read_tokens,
+                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) AS total_cost,
+                    COALESCE(SUM(CASE WHEN {unpriced_detail} THEN 1 ELSE 0 END), 0) AS unpriced_request_count,
+                    COALESCE(MAX(l.created_at), 0) AS last_used_at
+                FROM proxy_request_logs l
+                {detail_join}
+                LEFT JOIN session_usage_meta meta
+                    ON meta.app_type = {folded_detail}
+                    AND meta.session_id = l.session_id
+                    AND l.session_id IS NOT NULL AND l.session_id <> ''
+                {detail_where}
+                GROUP BY 1, 2, 3, 4, 5, 6
+                UNION ALL
+                SELECT
+                    {folded_rollup} AS app_type,
+                    r.session_id AS session_id,
+                    COALESCE(NULLIF(meta2.project_dir, ''), NULLIF(r.project_dir, ''), '') AS project_dir,
+                    {rollup_provider_name} AS provider_name,
+                    r.model AS model,
+                    NULL AS data_source,
+                    COALESCE(SUM(r.request_count), 0) AS request_count,
+                    COALESCE(SUM(r.success_count), 0) AS success_count,
+                    COALESCE(SUM({fresh_rollup}), 0) AS input_tokens,
+                    COALESCE(SUM(r.output_tokens), 0) AS output_tokens,
+                    COALESCE(SUM(r.cache_creation_tokens), 0) AS cache_creation_tokens,
+                    COALESCE(SUM(r.cache_read_tokens), 0) AS cache_read_tokens,
+                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0) AS total_cost,
+                    COALESCE(SUM(r.unpriced_request_count), 0) AS unpriced_request_count,
+                    COALESCE(MAX(r.last_used_at), 0) AS last_used_at
+                FROM usage_session_daily_rollups r
+                {rollup_join}
+                LEFT JOIN session_usage_meta meta2
+                    ON meta2.app_type = {folded_rollup}
+                    AND meta2.session_id = r.session_id
+                    AND r.session_id <> ''
+                {rollup_where}
+                GROUP BY 1, 2, 3, 4, 5, 6
+             )"
+        );
+
+        let mut combined: Vec<Box<dyn rusqlite::ToSql>> = detail_params;
+        combined.extend(rollup_params);
+        let refs: Vec<&dyn rusqlite::ToSql> = combined.iter().map(|p| p.as_ref()).collect();
+
+        let meta = load_session_usage_meta_map(&conn)?;
+        let mut aggregates: HashMap<(String, String), SessionUsageAggregate> = HashMap::new();
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(refs.as_slice())?;
+        while let Some(row) = rows.next()? {
+            let row_app_type: String = row.get(0)?;
+            let session_id: String = row.get(1)?;
+            let project_dir_raw: String = row.get(2)?;
+            let provider_name: String = row.get(3)?;
+            let model: String = row.get(4)?;
+            let data_source: Option<String> = row.get(5)?;
+            let request_count: i64 = row.get(6)?;
+            let success_count: i64 = row.get(7)?;
+            let input_tokens: i64 = row.get(8)?;
+            let output_tokens: i64 = row.get(9)?;
+            let cache_creation_tokens: i64 = row.get(10)?;
+            let cache_read_tokens: i64 = row.get(11)?;
+            let total_cost: f64 = row.get(12)?;
+            let unpriced_request_count: i64 = row.get(13)?;
+            let last_used_at: i64 = row.get(14)?;
+
+            let key = (row_app_type.clone(), session_id.clone());
+            let meta_entry = meta.get(&key);
+            let meta_project = meta_entry
+                .and_then(|entry| entry.project_dir.as_deref())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            let row_project =
+                (!project_dir_raw.trim().is_empty()).then(|| project_dir_raw.trim().to_string());
+            let project_dir = meta_project.or(row_project);
+            let title = meta_entry
+                .and_then(|entry| entry.title.as_deref())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| session_id.clone());
+
+            let acc = aggregates
+                .entry(key)
+                .or_insert_with(|| SessionUsageAggregate {
+                    app_type: row_app_type,
+                    session_id: session_id.clone(),
+                    project_dir: None,
+                    title: title.clone(),
+                    providers: BTreeSet::new(),
+                    models: BTreeSet::new(),
+                    data_sources: BTreeSet::new(),
+                    request_count: 0,
+                    success_count: 0,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_read_tokens: 0,
+                    cache_creation_tokens: 0,
+                    total_cost: 0.0,
+                    unpriced_request_count: 0,
+                    last_used_at: 0,
+                });
+            if acc.project_dir.is_none() {
+                acc.project_dir = project_dir;
+            }
+            if !provider_name.trim().is_empty() {
+                acc.providers.insert(provider_name);
+            }
+            if !model.trim().is_empty() {
+                acc.models.insert(model);
+            }
+            if let Some(source) = data_source.filter(|source| !source.trim().is_empty()) {
+                acc.data_sources.insert(source);
+            }
+            acc.request_count += request_count.max(0) as u64;
+            acc.success_count += success_count.max(0) as u64;
+            acc.input_tokens += input_tokens.max(0) as u64;
+            acc.output_tokens += output_tokens.max(0) as u64;
+            acc.cache_creation_tokens += cache_creation_tokens.max(0) as u64;
+            acc.cache_read_tokens += cache_read_tokens.max(0) as u64;
+            acc.total_cost += total_cost;
+            acc.unpriced_request_count += unpriced_request_count.max(0) as u64;
+            acc.last_used_at = acc.last_used_at.max(last_used_at);
+        }
+
+        let mut list: Vec<_> = aggregates.into_values().collect();
+        list.sort_by(|a, b| {
+            b.real_total_tokens()
+                .cmp(&a.real_total_tokens())
+                .then_with(|| b.total_cost.total_cmp(&a.total_cost))
+                .then_with(|| b.last_used_at.cmp(&a.last_used_at))
+                .then_with(|| a.app_type.cmp(&b.app_type))
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        Ok(list)
     }
 
     /// 按 app_type 维度拆分的使用量汇总，用于 Dashboard 的分应用展示条。

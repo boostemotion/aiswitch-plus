@@ -22,8 +22,9 @@
 *.css text eol=lf
 *.scss text eol=lf
 
-# Shell scripts
+# Shell scripts and desktop Handlebars templates must stay LF for Linux builds/linuxdeploy
 *.sh text eol=lf
+*.hbs text eol=lf
 
 # Denote all files that are truly binary and should not be modified.
 *.png binary

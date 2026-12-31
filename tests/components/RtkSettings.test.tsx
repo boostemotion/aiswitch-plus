@@ -6,6 +6,7 @@ import { RtkSettings } from "@/components/settings/RtkSettings";
 const api = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
+const platform = vi.hoisted(() => ({ linux: false }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: api.invoke }));
 vi.mock("react-i18next", () => ({
@@ -17,9 +18,15 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/lib/toast", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  isLinux: () => platform.linux,
+}));
 
 const status = {
   version: "1.2.3",
+  autoInstallSupported: true,
+  manualInstallHint: null as string | null,
   binary: "C:\\Users\\test\\rtk.exe",
   summary: {
     total_commands: 1200,
@@ -48,6 +55,16 @@ const status = {
   ],
 };
 
+const uninstalledStatus = {
+  ...status,
+  version: null,
+  binary: null,
+  summary: null,
+  autoInstallSupported: false,
+  manualInstallHint:
+    "Linux 暂不支持 RTK 自动安装，请手动安装 RTK 并确保 rtk 位于 ~/.local/bin 或 PATH 后重试检测",
+};
+
 function renderRtk() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -61,6 +78,8 @@ function renderRtk() {
 
 describe("RtkSettings", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    platform.linux = false;
     api.invoke.mockImplementation((command: string) =>
       command === "get_rtk_status"
         ? Promise.resolve(status)
@@ -88,5 +107,88 @@ describe("RtkSettings", () => {
         enabled: false,
       }),
     );
+  });
+
+  it("installs RTK automatically on Windows when not installed", async () => {
+    api.invoke.mockImplementation((command: string) =>
+      command === "get_rtk_status"
+        ? Promise.resolve({
+            ...uninstalledStatus,
+            autoInstallSupported: true,
+            manualInstallHint: null,
+          })
+        : Promise.resolve(),
+    );
+    renderRtk();
+
+    const install = await screen.findByRole("button", {
+      name: "rtk.install",
+    });
+    fireEvent.click(install);
+    await waitFor(() => expect(api.invoke).toHaveBeenCalledWith("install_rtk"));
+    expect(screen.queryByText(/手动安装/)).not.toBeInTheDocument();
+  });
+
+  it("hides automatic installation on Linux and shows the manual install hint", async () => {
+    platform.linux = true;
+    api.invoke.mockImplementation((command: string) =>
+      command === "get_rtk_status"
+        ? Promise.resolve(uninstalledStatus)
+        : Promise.resolve(),
+    );
+    renderRtk();
+
+    expect(
+      await screen.findByText(uninstalledStatus.manualInstallHint),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Manual installation")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "rtk.install" }),
+    ).not.toBeInTheDocument();
+    expect(api.invoke).toHaveBeenCalledWith("get_rtk_status");
+  });
+
+  it("falls back to generic manual guidance when Linux has no hint", async () => {
+    platform.linux = true;
+    api.invoke.mockImplementation((command: string) =>
+      command === "get_rtk_status"
+        ? Promise.resolve({
+            ...uninstalledStatus,
+            manualInstallHint: null,
+          })
+        : Promise.resolve(),
+    );
+    renderRtk();
+
+    expect(
+      await screen.findByText(
+        /Automatic installation is not available on this platform/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "rtk.install" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps showing the installed version on Linux without auto install or manual hint", async () => {
+    platform.linux = true;
+    api.invoke.mockImplementation((command: string) =>
+      command === "get_rtk_status"
+        ? Promise.resolve({
+            ...status,
+            autoInstallSupported: false,
+            manualInstallHint: uninstalledStatus.manualInstallHint,
+          })
+        : Promise.resolve(),
+    );
+    renderRtk();
+
+    expect(await screen.findByText("1.2.3")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "rtk.install" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(uninstalledStatus.manualInstallHint),
+    ).not.toBeInTheDocument();
   });
 });

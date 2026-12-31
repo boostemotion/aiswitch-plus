@@ -44,6 +44,14 @@ describe("UsagePage settings persistence", () => {
     });
   });
 
+  it("forwards session opening to the dashboard", () => {
+    const onOpenSession = vi.fn();
+    render(<UsagePage onOpenSession={onOpenSession} />);
+    expect(vi.mocked(UsageDashboard).mock.lastCall![0]).toMatchObject({
+      onOpenSession,
+    });
+  });
+
   it("waits for saving before reporting success to the dashboard", async () => {
     let finish!: (value: { requiresRestart: boolean }) => void;
     autoSaveSettings.mockReturnValue(

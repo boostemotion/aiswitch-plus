@@ -21,6 +21,7 @@ const MAX_SUMMARY_CHARS = 1200;
 const MAX_WAKE_SUMMARY_CHARS = 500;
 const MAX_ERROR_CHARS = 2000;
 const MAX_CAPTURE_CHARS = 256 * 1024;
+const MAX_FINAL_OUTPUT_TAIL_CHARS = 8000;
 const DEFAULT_WAKE_TIMEOUT_MS = 120000;
 const QUEUED_LOCK_GRACE_MS = 15000;
 const MAX_APPEND_CHARS = 10000;
@@ -43,7 +44,7 @@ const NEW_BUILTIN_ROLE_NAMES = [
   "coder-backend",
   "coder-docs",
 ];
-const BRIDGE_VERSION = "1.13.0";
+const BRIDGE_VERSION = "1.17.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -519,6 +520,10 @@ function projectRoleBase(project, role) {
   return role === DEFAULT_ROLE ? key : `${key}.${role}`;
 }
 
+function jobLockRole(role, jobId, isolated) {
+  return isolated ? `${role}__isolated__${jobId}` : role;
+}
+
 function statePath(project, role = DEFAULT_ROLE) {
   return path.join(projectDir, projectRoleBase(project, role) + ".json");
 }
@@ -713,6 +718,12 @@ function truncateText(value, maxChars) {
   );
 }
 
+function tailText(value, maxChars) {
+  const text = String(value ?? "");
+  if (text.length <= maxChars) return text;
+  return text.slice(text.length - maxChars);
+}
+
 function capCapture(current, chunk) {
   if (current.length >= MAX_CAPTURE_CHARS) return current;
   return (current + chunk).slice(0, MAX_CAPTURE_CHARS);
@@ -808,7 +819,8 @@ function resolveRunnerTarget(project, entry, job) {
     return { ok: false, reason: "job-not-running" };
   }
   const role = roleOrDefault(entry.role);
-  const lock = readLock(project, role);
+  const lockRole = jobLockRole(role, job.id, Boolean(job.isolated));
+  const lock = readLock(project, lockRole);
   if (
     !lock ||
     lock.jobId !== job.id ||
@@ -838,7 +850,14 @@ function resolveRunnerTarget(project, entry, job) {
   if (!identity.ok) {
     return { ok: false, reason: identity.reason, pid };
   }
-  return { ok: true, pid, role, job, identityWeak: Boolean(identity.weak) };
+  return {
+    ok: true,
+    pid,
+    role,
+    lockRole,
+    job,
+    identityWeak: Boolean(identity.weak),
+  };
 }
 
 function terminateProcessTree(pid, jobId) {
@@ -1327,6 +1346,12 @@ function mailboxEntryFromJob(jobLike, queueEntry) {
     mainAgent: jobLike.mainAgent || queueEntry?.mainAgent || "",
     mainSessionId: jobLike.mainSessionId || queueEntry?.mainSessionId || "",
     noWake: Boolean(jobLike.noWake ?? queueEntry?.noWake),
+    ...((queueEntry?.goalId || jobLike.goalId)
+      ? {
+          goalId: queueEntry?.goalId || jobLike.goalId,
+          goalTaskId: queueEntry?.goalTaskId || jobLike.goalTaskId || "",
+        }
+      : {}),
   };
 }
 
@@ -1356,14 +1381,16 @@ function applyQueueFailure(project, entry, jobLike, message) {
     entry.finishedAt = now;
     entry.blocked = false;
     entry.blockedReason = "";
-    appendMailboxEntry(
-      project,
-      mailboxEntryFromJob({ ...jobLike, status: "cancelled" }, entry),
-    );
+    if (!entry.goalId) {
+      appendMailboxEntry(
+        project,
+        mailboxEntryFromJob({ ...jobLike, status: "cancelled" }, entry),
+      );
+    }
     return "cancelled";
   }
   const attempts = entry.attempts || 1;
-  if (queueSettings().autoRetry && attempts < 2) {
+  if (!entry.goalId && queueSettings().autoRetry && attempts < 2) {
     entry.status = "pending";
     entry.finishedAt = null;
     entry.blocked = false;
@@ -1372,7 +1399,9 @@ function applyQueueFailure(project, entry, jobLike, message) {
   }
   entry.status = "failed";
   entry.finishedAt = now;
-  appendMailboxEntry(project, mailboxEntryFromJob(jobLike, entry));
+  if (!entry.goalId) {
+    appendMailboxEntry(project, mailboxEntryFromJob(jobLike, entry));
+  }
   return "failed";
 }
 
@@ -1388,6 +1417,9 @@ function applyQueueTerminal(project, entry, finishedJob, message = "") {
   entry.error = finishedJob.error || message || "";
   entry.logPath = finishedJob.logPath || entry.logPath || "";
   if (finishedJob.reportPath) entry.reportPath = finishedJob.reportPath;
+  if (typeof finishedJob.finalOutputTail === "string") {
+    entry.finalOutputTail = finishedJob.finalOutputTail;
+  }
   entry.updatedAt = now;
   if (finishedJob.id) entry.jobId = finishedJob.id;
   if (entry.cancelRequested || finishedJob.cancelRequested) {
@@ -1397,13 +1429,15 @@ function applyQueueTerminal(project, entry, finishedJob, message = "") {
     entry.finishedAt = finishedJob.finishedAt || now;
     entry.blocked = false;
     entry.blockedReason = "";
-    appendMailboxEntry(
-      project,
-      mailboxEntryFromJob({ ...finishedJob, status: "cancelled" }, entry),
-    );
+    if (!entry.goalId) {
+      appendMailboxEntry(
+        project,
+        mailboxEntryFromJob({ ...finishedJob, status: "cancelled" }, entry),
+      );
+    }
     return "cancelled";
   }
-  if (abnormal && queueSettings().autoRetry && attempts < 2) {
+  if (!entry.goalId && abnormal && queueSettings().autoRetry && attempts < 2) {
     entry.status = "pending";
     entry.finishedAt = null;
     entry.blocked = false;
@@ -1412,7 +1446,9 @@ function applyQueueTerminal(project, entry, finishedJob, message = "") {
   }
   entry.status = finishedJob.status;
   entry.finishedAt = finishedJob.finishedAt || now;
-  appendMailboxEntry(project, mailboxEntryFromJob(finishedJob, entry));
+  if (!entry.goalId) {
+    appendMailboxEntry(project, mailboxEntryFromJob(finishedJob, entry));
+  }
   return entry.status;
 }
 
@@ -1474,6 +1510,18 @@ function reconcileQueue(project) {
       continue;
     }
     if (entry.status === "pending") {
+      if (entry.goalId && entry.goalDeadlineKept) {
+        const keepReason =
+          entry.blockedReason ||
+          "Goal deadline reached; pending task kept by stopPolicy";
+        if (entry.blocked !== true || entry.blockedReason !== keepReason) {
+          entry.blocked = true;
+          entry.blockedReason = keepReason;
+          entry.updatedAt = now;
+          changed = true;
+        }
+        continue;
+      }
       const depState = queueDependencyState(entry, entries);
       const reason = depState.blocked
         ? `Dependency failed or cancelled: ${depState.blockedBy.join(", ")}`
@@ -1562,7 +1610,12 @@ function reconcileQueue(project) {
       changed = true;
       continue;
     }
-    const lock = readLock(project, entry.role);
+    const lockRole = jobLockRole(
+      roleOrDefault(entry.role),
+      entry.jobId,
+      Boolean(job.isolated ?? entry.isolated),
+    );
+    const lock = readLock(project, lockRole);
     if (
       lock &&
       lock.jobId === entry.jobId &&
@@ -1840,12 +1893,13 @@ function releaseBatchWakeLock(file) {
 async function evaluateBatchWake(project, completedJob) {
   // 已通过 notify-on-done 立即通知的任务不再进入批量唤醒，避免重复。
   const mailbox = readMailboxEntries(project).filter(
-    (entry) => !entry.notifiedImmediately,
+    (entry) => !entry.notifiedImmediately && !entry.goalId,
   );
   if (!mailbox.length) return { woken: false };
   const entries = readQueueEntries(project);
-  const pending = entries.filter((entry) => entry.status === "pending");
-  const running = entries.filter((entry) => entry.status === "running");
+  const nonGoalEntries = entries.filter((entry) => !entry.goalId);
+  const pending = nonGoalEntries.filter((entry) => entry.status === "pending");
+  const running = nonGoalEntries.filter((entry) => entry.status === "running");
   const completedEntry =
     entries.find((entry) => entry.id === completedJob?.queueId) ||
     entries.find(
@@ -1865,7 +1919,7 @@ async function evaluateBatchWake(project, completedJob) {
   if (!lockFile) return { woken: false };
   try {
     const currentMailbox = readMailboxEntries(project).filter(
-      (entry) => !entry.notifiedImmediately,
+      (entry) => !entry.notifiedImmediately && !entry.goalId,
     );
     if (!currentMailbox.length) return { woken: false };
     const finishedAt = new Date().toISOString();
@@ -1937,14 +1991,20 @@ async function evaluateBatchWake(project, completedJob) {
   }
 }
 
-async function dispatchQueue(project) {
+async function dispatchQueue(project, options = {}) {
   reconcileQueue(project);
   const entries = readQueueEntries(project);
   const maxReadOnly = queueSettings().maxReadOnlyParallel;
   const dispatched = [];
+  let goalDispatchFailed = false;
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.status === "pending" && !entry.cancelRequested)
+    .filter(
+      ({ entry }) =>
+        entry.status === "pending" &&
+        !entry.cancelRequested &&
+        !entry.goalDeadlineKept,
+    )
     .sort((left, right) => {
       const priorityDiff =
         Number(right.entry.priority || 0) - Number(left.entry.priority || 0);
@@ -1965,6 +2025,10 @@ async function dispatchQueue(project) {
       continue;
     }
     if (!depState.satisfied) continue;
+    if (entry.goalId && entry.goalDeadlineKept) continue;
+    if (entry.goalId && !goalEntryDispatchAllowed(project, entry.goalId)) {
+      continue;
+    }
     const running = entries.filter((item) => item.status === "running");
     const runningExclusive = running.filter(
       (item) => item.accessMode === "exclusive",
@@ -1990,6 +2054,11 @@ async function dispatchQueue(project) {
       mainAgent: entry.mainAgent || "",
       mainSessionId: entry.mainSessionId || "",
       hasMainOverride: true,
+      goalId: entry.goalId || "",
+      goalTaskId: entry.goalTaskId || "",
+      goalPhase: entry.goalPhase || "",
+      goalRound: Number.isInteger(entry.goalRound) ? entry.goalRound : 0,
+      isolated: Boolean(entry.isolated),
     });
     if (result.ok) {
       entry.status = "running";
@@ -2011,35 +2080,44 @@ async function dispatchQueue(project) {
       entry.summary = entry.error;
       entry.finishedAt = now;
       entry.updatedAt = now;
-      appendMailboxEntry(
-        project,
-        mailboxEntryFromJob(
-          {
-            id: entry.jobId || "",
-            queueId: entry.id,
-            project,
-            role: entry.role,
-            status: "failed",
-            summary: entry.summary,
-            error: entry.error,
-            logPath: entry.logPath || "",
-            finishedAt: now,
-            mainAgent: entry.mainAgent || "",
-            mainSessionId: entry.mainSessionId || "",
-            noWake: entry.noWake,
-          },
-          entry,
-        ),
-      );
+      if (entry.goalId) goalDispatchFailed = true;
+      if (!entry.goalId) {
+        appendMailboxEntry(
+          project,
+          mailboxEntryFromJob(
+            {
+              id: entry.jobId || "",
+              queueId: entry.id,
+              project,
+              role: entry.role,
+              status: "failed",
+              summary: entry.summary,
+              error: entry.error,
+              logPath: entry.logPath || "",
+              finishedAt: now,
+              mainAgent: entry.mainAgent || "",
+              mainSessionId: entry.mainSessionId || "",
+              noWake: entry.noWake,
+            },
+            entry,
+          ),
+        );
+      }
     }
     writeQueueEntries(project, entries);
   }
   writeQueueEntries(project, entries);
+  if (goalDispatchFailed && !options.skipGoalAdvance) {
+    try {
+      await advanceRunningGoals(project);
+    } catch {}
+  }
   return dispatched;
 }
 
 async function handleQueueJobFinished(project, finishedJob) {
   reconcileQueue(project);
+  await advanceRunningGoals(project);
   await dispatchQueue(project);
   flushImmediateNotifications(project);
   await evaluateBatchWake(project, finishedJob);
@@ -2653,11 +2731,14 @@ async function finalizeJob(job, result, logStream) {
   const fallbackNote = result.fallbackUsed
     ? `（主模型连续失败 ${Number(result.primaryFailureCount) || 0} 次后已降级备用模型 ${result.modelUsed?.provider || ""}/${result.modelUsed?.model || ""}（思考档位 ${result.modelUsed?.thinking || ""}））`
     : "";
-  const summary = truncateText(
+  const summary = redactGoalText(
     `${baseSummary}${deliveredAppends > 0 ? `（含 ${deliveredAppends} 条运行中追加指令）` : ""}${fallbackNote}`,
     MAX_SUMMARY_CHARS,
   );
-  const errorText = buildJobError({ ...result, success });
+  const errorText = redactGoalText(
+    buildJobError({ ...result, success }),
+    MAX_ERROR_CHARS,
+  );
   const finishedAt = new Date().toISOString();
   const wakeAgent = job.mainAgent || "";
   const canWake = !job.noWake && Boolean(job.mainAgent && job.mainSessionId);
@@ -2701,6 +2782,9 @@ async function finalizeJob(job, result, logStream) {
       : 0,
     finishedAt,
     updatedAt: finishedAt,
+    finalOutputTail: redactGoalSensitive(
+      tailText(result.stdout || "", MAX_FINAL_OUTPUT_TAIL_CHARS),
+    ),
     wakeStatus,
     wakeAgent,
     wakeError,
@@ -2711,18 +2795,20 @@ async function finalizeJob(job, result, logStream) {
   // wake command must never hide or roll back a completed worker task.
   const role = roleOrDefault(job.role);
   writeJob(completedJob);
-  updateState(job.project, role, {
-    lastJobId: job.id,
-    lastStatus: status,
-    lastError: errorText,
-    lastSummary: summary,
-    lastLogPath: job.logPath,
-    lastReportPath: reportPath || "",
-    wakeStatus,
-    wakeAgent,
-    wakeError,
-    wakeFinishedAt: null,
-  });
+  if (!job.isolated) {
+    updateState(job.project, role, {
+      lastJobId: job.id,
+      lastStatus: status,
+      lastError: errorText,
+      lastSummary: summary,
+      lastLogPath: job.logPath,
+      lastReportPath: reportPath || "",
+      wakeStatus,
+      wakeAgent,
+      wakeError,
+      wakeFinishedAt: null,
+    });
+  }
 
   if (job.queueId) {
     syncQueueEntryFromJob(job.project, completedJob);
@@ -2766,12 +2852,14 @@ async function finalizeJob(job, result, logStream) {
     updatedAt: wakeFinishedAt,
   };
   writeJob(finishedJob);
-  updateState(job.project, role, {
-    wakeStatus,
-    wakeAgent,
-    wakeError,
-    wakeFinishedAt,
-  });
+  if (!job.isolated) {
+    updateState(job.project, role, {
+      wakeStatus,
+      wakeAgent,
+      wakeError,
+      wakeFinishedAt,
+    });
+  }
   return finishedJob;
 }
 
@@ -2786,7 +2874,11 @@ async function runJob(project, jobId) {
     storedJob.accessMode ||
     (EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only");
   const job = { ...storedJob, role, accessMode };
-  const sessionLock = acquireLock(project, role, job.id, { takeover: true });
+  const isolated = Boolean(job.isolated);
+  const lockRole = jobLockRole(role, job.id, isolated);
+  const sessionLock = acquireLock(project, lockRole, job.id, {
+    takeover: true,
+  });
   if (!sessionLock.ok) {
     const message = `Role ${role} already has another fixed-session job (${sessionLock.owner?.jobId || "unknown"}).`;
     const failedAt = new Date().toISOString();
@@ -2828,7 +2920,7 @@ async function runJob(project, jobId) {
         wakeError: job.noWake ? "" : message,
       };
       writeJob(failed);
-      releaseJobLocks(project, role, job.id, accessMode);
+      releaseJobLocks(project, lockRole, job.id, accessMode);
       if (failed.queueId) {
         syncQueueEntryFromJob(project, failed);
         await handleQueueJobFinished(project, failed);
@@ -2847,7 +2939,9 @@ async function runJob(project, jobId) {
       updatedAt: startedAt,
       runnerPid: process.pid,
     });
-    updateState(project, role, { lastJobId: job.id, lastStatus: "running" });
+    if (!isolated) {
+      updateState(project, role, { lastJobId: job.id, lastStatus: "running" });
+    }
     fs.mkdirSync(path.dirname(job.logPath), { recursive: true });
     logStream = fs.createWriteStream(job.logPath, { flags: "a" });
     logStream.on("error", () => {});
@@ -2965,23 +3059,25 @@ async function runJob(project, jobId) {
       wakeError: job.noWake ? "" : message,
     };
     writeJob(finishedJob);
-    updateState(project, role, {
-      lastJobId: job.id,
-      lastStatus: "failed",
-      lastError: message,
-      lastSummary: finishedJob.summary,
-      lastLogPath: job.logPath,
-      wakeStatus: finishedJob.wakeStatus,
-      wakeAgent: finishedJob.wakeAgent,
-      wakeError: finishedJob.wakeError,
-    });
+    if (!isolated) {
+      updateState(project, role, {
+        lastJobId: job.id,
+        lastStatus: "failed",
+        lastError: message,
+        lastSummary: finishedJob.summary,
+        lastLogPath: job.logPath,
+        wakeStatus: finishedJob.wakeStatus,
+        wakeAgent: finishedJob.wakeAgent,
+        wakeError: finishedJob.wakeError,
+      });
+    }
     if (finishedJob.queueId) syncQueueEntryFromJob(project, finishedJob);
     exitCode = 1;
   } finally {
     if (logStream) {
       await new Promise((resolve) => logStream.end(resolve));
     }
-    releaseJobLocks(project, role, job.id, accessMode);
+    releaseJobLocks(project, lockRole, job.id, accessMode);
   }
   if (finishedJob?.queueId) {
     try {
@@ -3149,7 +3245,9 @@ async function launchDispatchedJob(project, params) {
   }
   const roleSource = params.roleSource || resolvedRole.source;
   const jobId = makeJobId();
-  const lock = acquireLock(project, role, jobId);
+  const isolated = Boolean(params.isolated);
+  const lockRole = jobLockRole(role, jobId, isolated);
+  const lock = acquireLock(project, lockRole, jobId);
   if (!lock.ok) {
     return {
       ok: false,
@@ -3163,7 +3261,7 @@ async function launchDispatchedJob(project, params) {
   if (accessMode === "exclusive") {
     const workspaceLock = acquireWorkspaceLock(project, role, jobId);
     if (!workspaceLock.ok) {
-      releaseJobLocks(project, role, jobId, accessMode);
+      releaseJobLocks(project, lockRole, jobId, accessMode);
       return {
         ok: false,
         code: "PROJECT_BUSY",
@@ -3177,13 +3275,25 @@ async function launchDispatchedJob(project, params) {
 
   let job = null;
   try {
-    const state = sessionIdFor(project, role, config);
     const piAgentDir = resolvePiAgentDir(config);
     const configValue = (value, fallback) =>
       typeof value === "string" && value.trim() ? value.trim() : fallback;
     const provider = configValue(config.provider, defaultConfig.provider);
     const model = configValue(config.model, defaultConfig.model);
     const thinking = configValue(config.thinking, defaultConfig.thinking);
+    // Isolated jobs (Goal blind reviewers) always get a fresh one-shot
+    // sessionId and never read or write the fixed role session state.
+    const state = isolated
+      ? {
+          sessionId: crypto.randomUUID(),
+          role,
+          accessMode,
+          provider,
+          model,
+          thinking,
+          runs: 0,
+        }
+      : sessionIdFor(project, role, config);
     const main = params.hasMainOverride
       ? params.mainSessionId
         ? { agent: params.mainAgent || "", sessionId: params.mainSessionId }
@@ -3220,6 +3330,7 @@ async function launchDispatchedJob(project, params) {
       rolePrompt: roleDefinition.prompt,
       roleDescription: roleDefinition.description,
       sessionId: state.sessionId,
+      isolated,
       status: "queued",
       task: params.task,
       provider,
@@ -3249,9 +3360,19 @@ async function launchDispatchedJob(project, params) {
       wakeAgent: mainAgent,
       wakeError,
       wakeFinishedAt: null,
+      ...(params.goalId
+        ? {
+            goalId: params.goalId,
+            goalTaskId: params.goalTaskId || "",
+            goalPhase: params.goalPhase || "implementation",
+            goalRound: Number.isInteger(params.goalRound)
+              ? params.goalRound
+              : 0,
+          }
+        : {}),
     };
     writeJob(job);
-    if (state.sessionId) {
+    if (!isolated && state.sessionId) {
       const current = readState(project, role) || state;
       writeState(project, role, {
         ...normalizeState(project, role, current, config),
@@ -3297,7 +3418,7 @@ async function launchDispatchedJob(project, params) {
         updatedAt: new Date().toISOString(),
       });
     }
-    child.on("error", (error) => {
+    child.on("error", async (error) => {
       const failedAt = new Date().toISOString();
       const message = `Failed to launch background worker: ${error.message || String(error)}`;
       const currentJob = readJob(jobId) || job;
@@ -3313,18 +3434,25 @@ async function launchDispatchedJob(project, params) {
         wakeError: currentJob.noWake ? "" : message,
       };
       writeJob(failedJob);
-      updateState(project, role, {
-        lastJobId: jobId,
-        lastStatus: "failed",
-        lastError: message,
-        lastSummary: message,
-        lastLogPath: logPath,
-        wakeStatus: failedJob.wakeStatus,
-        wakeAgent: failedJob.wakeAgent,
-        wakeError: failedJob.wakeError,
-      });
+      if (!isolated) {
+        updateState(project, role, {
+          lastJobId: jobId,
+          lastStatus: "failed",
+          lastError: message,
+          lastSummary: message,
+          lastLogPath: logPath,
+          wakeStatus: failedJob.wakeStatus,
+          wakeAgent: failedJob.wakeAgent,
+          wakeError: failedJob.wakeError,
+        });
+      }
       if (failedJob.queueId) syncQueueEntryFromJob(project, failedJob);
-      releaseJobLocks(project, role, jobId, accessMode);
+      releaseJobLocks(project, lockRole, jobId, accessMode);
+      if (failedJob.queueId) {
+        try {
+          await handleQueueJobFinished(project, failedJob);
+        } catch {}
+      }
     });
     child.unref();
 
@@ -3352,16 +3480,18 @@ async function launchDispatchedJob(project, params) {
         updatedAt: failedAt,
       };
       writeJob(failedJob);
-      updateState(project, role, {
-        lastJobId: jobId,
-        lastStatus: "failed",
-        lastError: message,
-        lastSummary: failedJob.summary,
-        lastLogPath: job.logPath,
-      });
+      if (!isolated) {
+        updateState(project, role, {
+          lastJobId: jobId,
+          lastStatus: "failed",
+          lastError: message,
+          lastSummary: failedJob.summary,
+          lastLogPath: job.logPath,
+        });
+      }
       if (failedJob.queueId) syncQueueEntryFromJob(project, failedJob);
     }
-    releaseJobLocks(project, role, jobId, accessMode);
+    releaseJobLocks(project, lockRole, jobId, accessMode);
     return { ok: false, code: "DISPATCH_FAILED", error: message };
   }
 }
@@ -3504,7 +3634,14 @@ function recordQueuedTask(project, params) {
     (entry) =>
       entry.status === "pending" &&
       entry.role === params.role &&
-      queueBriefHash(entry.role, entry.brief || "") === hash,
+      queueBriefHash(entry.role, entry.brief || "") === hash &&
+      (entry.goalId || "") === (params.goalId || "") &&
+      (entry.goalTaskId || "") === (params.goalTaskId || "") &&
+      (entry.goalPhase || "implementation") ===
+        (params.goalPhase || "implementation") &&
+      (Number.isInteger(entry.goalRound) ? entry.goalRound : 0) ===
+        (Number.isInteger(params.goalRound) ? params.goalRound : 0) &&
+      Boolean(entry.isolated) === Boolean(params.isolated),
   );
   if (existing) return { entry: existing, deduped: true };
   const main = detectMainAgent(process.env);
@@ -3548,6 +3685,17 @@ function recordQueuedTask(project, params) {
         ? ""
         : "Main agent session not detected at enqueue time.",
     wakeFinishedAt: null,
+    ...(params.goalId
+      ? {
+          goalId: params.goalId,
+          goalTaskId: params.goalTaskId || "",
+          goalPhase: params.goalPhase || "implementation",
+          goalRound: Number.isInteger(params.goalRound)
+            ? params.goalRound
+            : 0,
+          isolated: Boolean(params.isolated),
+        }
+      : {}),
   };
   entries.push(entry);
   writeQueueEntries(project, entries);
@@ -3710,6 +3858,17 @@ async function queueCommand(project, action, options = {}) {
       });
       return 2;
     }
+    if (entry.goalId) {
+      printJson({
+        ok: false,
+        project,
+        id: entry.id,
+        code: "GOAL_RETRY_UNSUPPORTED",
+        error:
+          "Goal queue entries cannot be retried directly; use goal start, goal advance, or goal decision.",
+      });
+      return 2;
+    }
     if (entry.status !== "failed" && entry.status !== "cancelled") {
       printJson({
         ok: false,
@@ -3791,8 +3950,16 @@ async function queueCommand(project, action, options = {}) {
       entry.updatedAt = now;
       entry.blocked = false;
       entry.blockedReason = "";
+      delete entry.goalDeadlineKept;
       writeQueueEntries(project, entries);
-      printJson({ ok: true, cancelled: true, id: entry.id, entry });
+      if (entry.goalId) {
+        try {
+          await advanceRunningGoals(project);
+        } catch {}
+      }
+      const updated =
+        readQueueEntries(project).find((item) => item.id === entry.id) || entry;
+      printJson({ ok: true, cancelled: true, id: entry.id, entry: updated });
       return 0;
     }
     if (entry.status === "running") {
@@ -3849,20 +4016,22 @@ async function queueCommand(project, action, options = {}) {
           } catch {}
         }
         writeJob(cancelledJob);
-        updateState(project, target.role, {
-          lastJobId: entry.jobId,
-          lastStatus: "failed",
-          lastError: message,
-          lastSummary: message,
-          lastLogPath: cancelledJob.logPath || entry.logPath || "",
-          wakeStatus: cancelledJob.wakeStatus,
-          wakeAgent: cancelledJob.wakeAgent,
-          wakeError: cancelledJob.wakeError,
-          wakeFinishedAt: finishedAt,
-        });
+        if (!job?.isolated) {
+          updateState(project, target.role, {
+            lastJobId: entry.jobId,
+            lastStatus: "failed",
+            lastError: message,
+            lastSummary: message,
+            lastLogPath: cancelledJob.logPath || entry.logPath || "",
+            wakeStatus: cancelledJob.wakeStatus,
+            wakeAgent: cancelledJob.wakeAgent,
+            wakeError: cancelledJob.wakeError,
+            wakeFinishedAt: finishedAt,
+          });
+        }
         releaseJobLocks(
           project,
-          target.role,
+          target.lockRole || target.role,
           entry.jobId,
           job?.accessMode || entry.accessMode,
         );
@@ -3898,7 +4067,11 @@ async function queueCommand(project, action, options = {}) {
             }
             releaseJobLocks(
               project,
-              roleOrDefault(entry.role),
+              jobLockRole(
+                roleOrDefault(entry.role),
+                entry.jobId,
+                Boolean(currentJob.isolated ?? entry.isolated),
+              ),
               entry.jobId,
               currentJob.accessMode || entry.accessMode,
             );
@@ -3950,6 +4123,7 @@ async function queueCommand(project, action, options = {}) {
       await dispatchQueue(project);
       entries = readQueueEntries(project);
     }
+    await advanceRunningGoals(project);
     flushImmediateNotifications(project);
     entries = readQueueEntries(project);
     const counts = { pending: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
@@ -4002,6 +4176,7 @@ async function status(project, role = DEFAULT_ROLE) {
         before.get(entry.id) === "running" && entry.status === "pending",
     );
     if (needsRetryDispatch) await dispatchQueue(project);
+    await advanceRunningGoals(project);
     flushImmediateNotifications(project);
   } catch {}
   const projectState = readProjectState(project);
@@ -4170,9 +4345,4119 @@ function projectCommand(project, action, mode = null) {
   return 2;
 }
 
+const GOAL_STATE_VERSION = 1;
+const GOAL_SPEC_VERSION = 1;
+const MAX_GOAL_ID_CHARS = 64;
+const MAX_TASK_ID_CHARS = 64;
+const MAX_GOAL_TITLE_CHARS = 200;
+const MAX_GOAL_OBJECTIVE_CHARS = 20000;
+const MAX_GOAL_TASKS = 500;
+const GOAL_TIERS = ["T0", "T1", "T2", "T3", "T4"];
+const GOAL_STOP_PENDING_POLICIES = ["skip", "cancel", "keep"];
+const DEFAULT_GOAL_STOP_POLICY = {
+  pendingAtDeadline: "skip",
+  waitForRunning: true,
+  shutdown: false,
+};
+const DEFAULT_GOAL_DECISION_POLICY = {
+  onDecisionRequired: "skip-and-record",
+};
+const GOAL_TASK_STATUSES = [
+  "pending",
+  "running",
+  "done",
+  "failed",
+  "cancelled",
+  "blocked",
+  "skipped",
+  "needs_decision",
+];
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function goalFailure(code, error, extra = {}) {
+  return { ok: false, code, error, ...extra };
+}
+
+function goalStatePath(project) {
+  return path.join(projectDir, "goals", `${projectKey(project)}.json`);
+}
+
+function validateGoalSlug(value, field, code, maxChars = MAX_GOAL_ID_CHARS) {
+  if (typeof value !== "string") {
+    return goalFailure(code, `${field} must be a safe slug string.`);
+  }
+  if (
+    !value ||
+    value !== value.trim() ||
+    value.length > maxChars ||
+    value.includes("..") ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)
+  ) {
+    return goalFailure(
+      code,
+      `${field} must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,${maxChars - 1}}$ and must not contain "..".`,
+    );
+  }
+  return { ok: true, value };
+}
+
+function validateGoalText(value, field, maxChars) {
+  if (typeof value !== "string") {
+    return goalFailure("INVALID_GOAL_SPEC", `${field} must be a non-empty string.`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return goalFailure("INVALID_GOAL_SPEC", `${field} must be a non-empty string.`);
+  }
+  if (trimmed.length > maxChars) {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      `${field} must be at most ${maxChars} characters.`,
+    );
+  }
+  return { ok: true, value: trimmed };
+}
+
+function validateGoalDeadline(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof value !== "string") {
+    return goalFailure(
+      "INVALID_DEADLINE",
+      "deadline must be null or an ISO-8601 datetime string with timezone.",
+    );
+  }
+  const raw = value.trim();
+  const isoPattern =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+  const match = raw.match(isoPattern);
+  if (!match) {
+    return goalFailure(
+      "INVALID_DEADLINE",
+      "deadline must be an ISO-8601 datetime with timezone (e.g. 2026-12-31T07:00:00+08:00 or ...Z).",
+    );
+  }
+  const [, year, month, day, hour, minute, second, zone] = match;
+  const yearNum = Number(year);
+  const monthNum = Number(month);
+  const dayNum = Number(day);
+  const hourNum = Number(hour);
+  const minuteNum = Number(minute);
+  const secondNum = Number(second);
+  const dateCheck = new Date(Date.UTC(yearNum, monthNum - 1, dayNum));
+  if (
+    dateCheck.getUTCFullYear() !== yearNum ||
+    dateCheck.getUTCMonth() !== monthNum - 1 ||
+    dateCheck.getUTCDate() !== dayNum ||
+    hourNum > 23 ||
+    minuteNum > 59 ||
+    secondNum > 59
+  ) {
+    return goalFailure("INVALID_DEADLINE", `deadline is not a valid calendar datetime: ${raw}`);
+  }
+  if (zone !== "Z") {
+    const offsetHours = Number(zone.slice(1, 3));
+    const offsetMinutes = Number(zone.slice(4, 6));
+    if (offsetHours > 23 || offsetMinutes > 59) {
+      return goalFailure("INVALID_DEADLINE", `deadline has an invalid timezone offset: ${raw}`);
+    }
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return goalFailure("INVALID_DEADLINE", `deadline is not a valid ISO-8601 datetime: ${raw}`);
+  }
+  return { ok: true, value: parsed.toISOString() };
+}
+
+function validateGoalStopPolicy(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: { ...DEFAULT_GOAL_STOP_POLICY } };
+  }
+  if (!isPlainObject(value)) {
+    return goalFailure("INVALID_GOAL_SPEC", "stopPolicy must be an object.");
+  }
+  const pendingAtDeadline =
+    value.pendingAtDeadline === undefined
+      ? DEFAULT_GOAL_STOP_POLICY.pendingAtDeadline
+      : value.pendingAtDeadline;
+  if (
+    typeof pendingAtDeadline !== "string" ||
+    !GOAL_STOP_PENDING_POLICIES.includes(pendingAtDeadline)
+  ) {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      "stopPolicy.pendingAtDeadline must be one of: skip, cancel, keep.",
+    );
+  }
+  const waitForRunning =
+    value.waitForRunning === undefined
+      ? DEFAULT_GOAL_STOP_POLICY.waitForRunning
+      : value.waitForRunning;
+  if (typeof waitForRunning !== "boolean") {
+    return goalFailure("INVALID_GOAL_SPEC", "stopPolicy.waitForRunning must be a boolean.");
+  }
+  const shutdown =
+    value.shutdown === undefined ? DEFAULT_GOAL_STOP_POLICY.shutdown : value.shutdown;
+  if (typeof shutdown !== "boolean") {
+    return goalFailure("INVALID_GOAL_SPEC", "stopPolicy.shutdown must be a boolean.");
+  }
+  return {
+    ok: true,
+    value: { pendingAtDeadline, waitForRunning, shutdown },
+  };
+}
+
+function validateGoalDecisionPolicy(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: { ...DEFAULT_GOAL_DECISION_POLICY } };
+  }
+  if (!isPlainObject(value)) {
+    return goalFailure("INVALID_GOAL_SPEC", "decisionPolicy must be an object.");
+  }
+  const onDecisionRequired =
+    value.onDecisionRequired === undefined
+      ? DEFAULT_GOAL_DECISION_POLICY.onDecisionRequired
+      : value.onDecisionRequired;
+  if (onDecisionRequired !== "skip-and-record") {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      "decisionPolicy.onDecisionRequired must be 'skip-and-record'.",
+    );
+  }
+  return { ok: true, value: { onDecisionRequired } };
+}
+
+function validateGoalPathList(value, field, required) {
+  if (value === undefined || value === null) {
+    if (required) {
+      return goalFailure("INVALID_PATH_PATTERN", `${field} must be a non-empty array.`);
+    }
+    return { ok: true, value: [] };
+  }
+  if (!Array.isArray(value)) {
+    return goalFailure("INVALID_PATH_PATTERN", `${field} must be an array of path patterns.`);
+  }
+  if (required && value.length === 0) {
+    return goalFailure("INVALID_PATH_PATTERN", `${field} must be a non-empty array.`);
+  }
+  const patterns = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      return goalFailure("INVALID_PATH_PATTERN", `${field} entries must be strings.`);
+    }
+    if (/[\x00-\x1f\x7f]/.test(entry)) {
+      return goalFailure(
+        "INVALID_PATH_PATTERN",
+        `${field} must not contain empty or control-character paths.`,
+      );
+    }
+    const trimmed = entry.trim();
+    if (!trimmed) {
+      return goalFailure(
+        "INVALID_PATH_PATTERN",
+        `${field} must not contain empty or control-character paths.`,
+      );
+    }
+    if (
+      trimmed.startsWith("/") ||
+      trimmed.startsWith("\\") ||
+      /^[A-Za-z]:/.test(trimmed)
+    ) {
+      return goalFailure(
+        "INVALID_PATH_PATTERN",
+        `${field} must use relative paths/globs only (absolute paths are not allowed): ${entry}`,
+      );
+    }
+    if (trimmed.split(/[\\/]+/).some((segment) => segment === "..")) {
+      return goalFailure(
+        "INVALID_PATH_PATTERN",
+        `${field} must not contain '..' path segments: ${entry}`,
+      );
+    }
+    patterns.push(trimmed);
+  }
+  return { ok: true, value: patterns };
+}
+
+function validateGoalAcceptance(value) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return goalFailure(
+        "INVALID_GOAL_SPEC",
+        "acceptance must be a non-empty string or non-empty array of non-empty strings.",
+      );
+    }
+    return { ok: true, value: [trimmed] };
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return goalFailure(
+        "INVALID_GOAL_SPEC",
+        "acceptance must be a non-empty string or non-empty array of non-empty strings.",
+      );
+    }
+    const items = [];
+    for (const entry of value) {
+      if (typeof entry !== "string" || !entry.trim()) {
+        return goalFailure(
+          "INVALID_GOAL_SPEC",
+          "acceptance must be a non-empty string or non-empty array of non-empty strings.",
+        );
+      }
+      items.push(entry.trim());
+    }
+    return { ok: true, value: items };
+  }
+  return goalFailure(
+    "INVALID_GOAL_SPEC",
+    "acceptance must be a non-empty string or non-empty array of non-empty strings.",
+  );
+}
+
+function validateGoalDependsOn(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: [] };
+  }
+  if (!Array.isArray(value)) {
+    return goalFailure("INVALID_GOAL_SPEC", "dependsOn must be an array of task ids.");
+  }
+  const seen = new Set();
+  const deps = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !entry.trim()) {
+      return goalFailure("INVALID_GOAL_SPEC", "dependsOn must be an array of non-empty task ids.");
+    }
+    const id = entry.trim();
+    if (seen.has(id)) {
+      return goalFailure("INVALID_GOAL_SPEC", `dependsOn contains duplicate task id '${id}'.`);
+    }
+    seen.add(id);
+    deps.push(id);
+  }
+  return { ok: true, value: deps };
+}
+
+function validateGoalTask(raw, index) {
+  if (!isPlainObject(raw)) {
+    return goalFailure("INVALID_GOAL_SPEC", `tasks[${index}] must be an object.`);
+  }
+  const taskId = validateGoalSlug(raw.taskId, `tasks[${index}].taskId`, "INVALID_TASK_ID", MAX_TASK_ID_CHARS);
+  if (!taskId.ok) return taskId;
+
+  let title = taskId.value;
+  if (raw.title !== undefined && raw.title !== null) {
+    if (typeof raw.title !== "string") {
+      return goalFailure("INVALID_GOAL_SPEC", `tasks[${index}].title must be a string.`);
+    }
+    const trimmed = raw.title.trim();
+    if (trimmed) title = trimmed;
+  }
+  let description = "";
+  if (raw.description !== undefined && raw.description !== null) {
+    if (typeof raw.description !== "string") {
+      return goalFailure("INVALID_GOAL_SPEC", `tasks[${index}].description must be a string.`);
+    }
+    description = raw.description.trim();
+  }
+
+  const rawRole = raw.role;
+  if (typeof rawRole !== "string" || !rawRole.trim()) {
+    return goalFailure("UNKNOWN_ROLE", `tasks[${index}].role must be a known role.`);
+  }
+  const parsedRole = parseRole(rawRole, "");
+  if (!parsedRole.ok || !parsedRole.role) {
+    return goalFailure("UNKNOWN_ROLE", `tasks[${index}].role is not a valid role: ${rawRole}`);
+  }
+  if (!resolveRoleDefinition(parsedRole.role).definition) {
+    return goalFailure("UNKNOWN_ROLE", `tasks[${index}].role is not defined in the role library: ${rawRole}`);
+  }
+
+  if (typeof raw.tier !== "string" || !GOAL_TIERS.includes(raw.tier)) {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      `tasks[${index}].tier must be one of: ${GOAL_TIERS.join(", ")}.`,
+    );
+  }
+  const dependsOn = validateGoalDependsOn(raw.dependsOn);
+  if (!dependsOn.ok) return dependsOn;
+  const allowedPaths = validateGoalPathList(raw.allowedPaths, `tasks[${index}].allowedPaths`, true);
+  if (!allowedPaths.ok) return allowedPaths;
+  const forbiddenPaths = validateGoalPathList(raw.forbiddenPaths, `tasks[${index}].forbiddenPaths`, false);
+  if (!forbiddenPaths.ok) return forbiddenPaths;
+  const acceptance = validateGoalAcceptance(raw.acceptance);
+  if (!acceptance.ok) return acceptance;
+
+  let maxRetries = 0;
+  if (raw.maxRetries !== undefined && raw.maxRetries !== null) {
+    if (!Number.isInteger(raw.maxRetries) || raw.maxRetries < 0) {
+      return goalFailure("INVALID_GOAL_SPEC", `tasks[${index}].maxRetries must be a non-negative integer.`);
+    }
+    maxRetries = raw.maxRetries;
+  }
+  let optional = false;
+  if (raw.optional !== undefined && raw.optional !== null) {
+    if (typeof raw.optional !== "boolean") {
+      return goalFailure("INVALID_GOAL_SPEC", `tasks[${index}].optional must be a boolean.`);
+    }
+    optional = raw.optional;
+  }
+
+  return {
+    ok: true,
+    value: {
+      taskId: taskId.value,
+      title,
+      description,
+      role: parsedRole.role,
+      tier: raw.tier,
+      dependsOn: dependsOn.value,
+      allowedPaths: allowedPaths.value,
+      forbiddenPaths: forbiddenPaths.value,
+      acceptance: acceptance.value,
+      maxRetries,
+      optional,
+    },
+  };
+}
+
+function validateGoalSpec(raw) {
+  if (!isPlainObject(raw)) {
+    return goalFailure("INVALID_GOAL_SPEC", "Goal spec root must be a JSON object.");
+  }
+  const specVersion = raw.specVersion === undefined ? GOAL_SPEC_VERSION : raw.specVersion;
+  if (specVersion !== GOAL_SPEC_VERSION) {
+    return goalFailure("INVALID_GOAL_SPEC", `specVersion must be ${GOAL_SPEC_VERSION}.`);
+  }
+  const goalId = validateGoalSlug(raw.goalId, "goalId", "INVALID_GOAL_ID", MAX_GOAL_ID_CHARS);
+  if (!goalId.ok) return goalId;
+  const title = validateGoalText(raw.title, "title", MAX_GOAL_TITLE_CHARS);
+  if (!title.ok) return title;
+  const objective = validateGoalText(raw.objective, "objective", MAX_GOAL_OBJECTIVE_CHARS);
+  if (!objective.ok) return objective;
+  const deadline = validateGoalDeadline(raw.deadline);
+  if (!deadline.ok) return deadline;
+  const stopPolicy = validateGoalStopPolicy(raw.stopPolicy);
+  if (!stopPolicy.ok) return stopPolicy;
+  const decisionPolicy = validateGoalDecisionPolicy(raw.decisionPolicy);
+  if (!decisionPolicy.ok) return decisionPolicy;
+
+  if (!Array.isArray(raw.tasks) || raw.tasks.length === 0) {
+    return goalFailure("INVALID_GOAL_SPEC", "tasks must be a non-empty array.");
+  }
+  if (raw.tasks.length > MAX_GOAL_TASKS) {
+    return goalFailure("INVALID_GOAL_SPEC", `tasks must contain at most ${MAX_GOAL_TASKS} entries.`);
+  }
+  const tasks = [];
+  const seenIds = new Set();
+  for (let index = 0; index < raw.tasks.length; index += 1) {
+    const task = validateGoalTask(raw.tasks[index], index);
+    if (!task.ok) return task;
+    if (seenIds.has(task.value.taskId)) {
+      return goalFailure(
+        "DUPLICATE_TASK_ID",
+        `Duplicate taskId: ${task.value.taskId}`,
+      );
+    }
+    seenIds.add(task.value.taskId);
+    tasks.push(task.value);
+  }
+
+  const taskById = new Map(tasks.map((task) => [task.taskId, task]));
+  for (const task of tasks) {
+    for (const dependency of task.dependsOn) {
+      if (dependency === task.taskId) {
+        return goalFailure("DEPENDENCY_CYCLE", `Task '${task.taskId}' depends on itself.`);
+      }
+      if (!taskById.has(dependency)) {
+        return goalFailure(
+          "DEPENDENCY_NOT_FOUND",
+          `Task '${task.taskId}' depends on missing task '${dependency}'.`,
+        );
+      }
+    }
+  }
+
+  const visiting = new Map();
+  const visit = (taskId) => {
+    const state = visiting.get(taskId);
+    if (state === 1) return true;
+    if (state === 2) return false;
+    visiting.set(taskId, 1);
+    for (const dependency of taskById.get(taskId)?.dependsOn || []) {
+      if (visit(dependency)) return true;
+    }
+    visiting.set(taskId, 2);
+    return false;
+  };
+  for (const task of tasks) {
+    if (visit(task.taskId)) {
+      return goalFailure("DEPENDENCY_CYCLE", "Task dependencies contain a cycle.");
+    }
+  }
+
+  return {
+    ok: true,
+    spec: {
+      specVersion: GOAL_SPEC_VERSION,
+      goalId: goalId.value,
+      title: title.value,
+      objective: objective.value,
+      deadline: deadline.value,
+      stopPolicy: stopPolicy.value,
+      decisionPolicy: decisionPolicy.value,
+      tasks,
+    },
+  };
+}
+
+function canonicalGoalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalGoalJson(item)).join(",")}]`;
+  }
+  if (isPlainObject(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalGoalJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function goalSpecHash(spec) {
+  return crypto.createHash("sha256").update(canonicalGoalJson(spec)).digest("hex");
+}
+
+function readGoalState(project) {
+  const file = goalStatePath(project);
+  if (!fs.existsSync(file)) {
+    return {
+      ok: true,
+      state: { version: GOAL_STATE_VERSION, project, goals: [] },
+    };
+  }
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    return goalFailure(
+      "GOAL_STATE_CORRUPT",
+      `Cannot read goal state file ${file}: ${error?.message || error}`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return goalFailure(
+      "GOAL_STATE_CORRUPT",
+      `Goal state file is not valid JSON: ${error?.message || error}`,
+    );
+  }
+  if (!isPlainObject(parsed)) {
+    return goalFailure("GOAL_STATE_CORRUPT", "Goal state root must be a JSON object.");
+  }
+  if (parsed.version !== GOAL_STATE_VERSION) {
+    if (Number.isInteger(parsed.version) && parsed.version !== GOAL_STATE_VERSION) {
+      return goalFailure(
+        "UNSUPPORTED_GOAL_STATE_VERSION",
+        `Unsupported goal state version ${parsed.version}; supported version is ${GOAL_STATE_VERSION}.`,
+      );
+    }
+    return goalFailure("GOAL_STATE_CORRUPT", "Goal state is missing a valid version.");
+  }
+  if (!Array.isArray(parsed.goals)) {
+    return goalFailure("GOAL_STATE_CORRUPT", "Goal state goals must be an array.");
+  }
+  for (const goal of parsed.goals) {
+    if (
+      !isPlainObject(goal) ||
+      typeof goal.goalId !== "string" ||
+      !Array.isArray(goal.tasks)
+    ) {
+      return goalFailure("GOAL_STATE_CORRUPT", "Goal state contains an invalid goal entry.");
+    }
+  }
+  return {
+    ok: true,
+    state: {
+      version: GOAL_STATE_VERSION,
+      project,
+      goals: parsed.goals,
+    },
+  };
+}
+
+function writeGoalState(project, state) {
+  writeJsonFile(goalStatePath(project), {
+    version: GOAL_STATE_VERSION,
+    project,
+    goals: state.goals,
+  });
+}
+
+function buildGoalRecord(spec, specHash, now) {
+  return {
+    goalId: spec.goalId,
+    specVersion: spec.specVersion,
+    title: spec.title,
+    objective: spec.objective,
+    deadline: spec.deadline,
+    stopPolicy: spec.stopPolicy,
+    decisionPolicy: spec.decisionPolicy,
+    specHash,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    tasks: spec.tasks.map((task) => ({
+      taskId: task.taskId,
+      title: task.title,
+      description: task.description,
+      role: task.role,
+      tier: task.tier,
+      dependsOn: [...task.dependsOn],
+      allowedPaths: [...task.allowedPaths],
+      forbiddenPaths: [...task.forbiddenPaths],
+      acceptance: [...task.acceptance],
+      maxRetries: task.maxRetries,
+      optional: task.optional,
+      status: "pending",
+      phase: "implementation",
+      round: 0,
+      reworkCount: 0,
+      queueId: "",
+      jobId: "",
+      attempts: 0,
+      evidence: [],
+      summary: "",
+      error: "",
+      decision: null,
+      skipReason: "",
+      blockedReason: "",
+      startedAt: null,
+      finishedAt: null,
+      updatedAt: now,
+      verification: null,
+      review: null,
+      lastVerdict: "",
+      implementation: null,
+      lastFailure: null,
+      reworkPending: null,
+      reworkHistory: [],
+      verificationHistory: [],
+      reviewHistory: [],
+    })),
+  };
+}
+
+function goalTaskCounts(tasks) {
+  const counts = {};
+  for (const status of GOAL_TASK_STATUSES) counts[status] = 0;
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const status = typeof task?.status === "string" && task.status ? task.status : "pending";
+    counts[status] = (counts[status] || 0) + 1;
+  }
+  return counts;
+}
+
+function goalDeadlineMode(goal) {
+  return goal && goal.deadline ? "deadline" : "all-terminal";
+}
+
+function goalTaskSummary(task) {
+  return {
+    taskId: task.taskId,
+    title: task.title,
+    role: task.role,
+    tier: task.tier,
+    status: task.status,
+    dependsOn: Array.isArray(task.dependsOn) ? task.dependsOn : [],
+  };
+}
+
+function goalSummary(goal) {
+  const tasks = Array.isArray(goal.tasks) ? goal.tasks : [];
+  return {
+    goalId: goal.goalId,
+    title: goal.title,
+    status: goal.status,
+    deadline: goal.deadline ?? null,
+    deadlineMode: goalDeadlineMode(goal),
+    specHash: goal.specHash,
+    taskCount: tasks.length,
+    taskCounts: goalTaskCounts(tasks),
+    createdAt: goal.createdAt,
+    updatedAt: goal.updatedAt,
+  };
+}
+
+const GOAL_TERMINAL_STATUSES = new Set([
+  "completed",
+  "completed_with_issues",
+  "deadline_reached",
+]);
+const GOAL_TASK_TERMINAL_STATUSES = new Set([
+  "done",
+  "failed",
+  "cancelled",
+  "skipped",
+  "blocked",
+  "needs_decision",
+]);
+const GOAL_BAD_DEPENDENCY_STATUSES = new Set([
+  "failed",
+  "cancelled",
+  "skipped",
+  "blocked",
+  "needs_decision",
+]);
+const GOAL_WORK_ROLES = new Set([
+  "coder",
+  "coder-frontend",
+  "coder-backend",
+  "coder-docs",
+  "builder",
+]);
+const GOAL_TIER_REWORK_CAPS = { T0: 0, T1: 0, T2: 1, T3: 2, T4: 0 };
+const GOAL_ENTRY_PHASE_BY_TASK_PHASE = {
+  implementation: "implementation",
+  verifying: "verifier",
+  reviewing: "reviewer",
+  reworking: "rework",
+};
+const GOAL_TASK_PHASE_BY_ENTRY_PHASE = {
+  implementation: "implementation",
+  verifier: "verifying",
+  reviewer: "reviewing",
+  rework: "reworking",
+};
+
+function goalTaskUsesAutoStages(task) {
+  if (!task || !GOAL_WORK_ROLES.has(task.role)) return false;
+  return task.tier === "T2" || task.tier === "T3";
+}
+
+function goalTaskReworkLimit(task) {
+  const cap = GOAL_TIER_REWORK_CAPS[task?.tier] ?? 0;
+  if (cap <= 0) return 0;
+  const requested = Number.isInteger(task?.maxRetries) ? task.maxRetries : 0;
+  if (requested > 0) return Math.min(requested, cap);
+  return cap;
+}
+
+function goalTaskExpectedEntryPhase(task) {
+  return GOAL_ENTRY_PHASE_BY_TASK_PHASE[task?.phase || "implementation"] || "";
+}
+
+function goalTaskExpectedRound(task) {
+  return Number.isInteger(task?.round) ? task.round : 0;
+}
+
+function goalEntryPhase(entry) {
+  return entry?.goalPhase || "implementation";
+}
+
+function goalEntryRound(entry) {
+  return Number.isInteger(entry?.goalRound) ? entry.goalRound : 0;
+}
+
+function ensureGoalTaskRuntime(task) {
+  let changed = false;
+  if (!task.phase) {
+    task.phase = GOAL_TASK_TERMINAL_STATUSES.has(task.status)
+      ? task.status
+      : "implementation";
+    changed = true;
+  }
+  if (!Number.isInteger(task.round)) {
+    task.round = 0;
+    changed = true;
+  }
+  if (!Number.isInteger(task.reworkCount)) {
+    task.reworkCount = task.round;
+    changed = true;
+  } else if (task.reworkCount !== task.round) {
+    task.reworkCount = task.round;
+    changed = true;
+  }
+  for (const key of [
+    "reworkHistory",
+    "verificationHistory",
+    "reviewHistory",
+  ]) {
+    if (!Array.isArray(task[key])) {
+      task[key] = [];
+      changed = true;
+    }
+  }
+  if (task.verification === undefined) {
+    task.verification = null;
+    changed = true;
+  }
+  if (task.review === undefined) {
+    task.review = null;
+    changed = true;
+  }
+  if (task.lastVerdict === undefined) {
+    task.lastVerdict = "";
+    changed = true;
+  }
+  if (task.implementation === undefined) {
+    task.implementation = null;
+    changed = true;
+  }
+  if (task.lastFailure === undefined) {
+    task.lastFailure = null;
+    changed = true;
+  }
+  if (task.reworkPending === undefined) {
+    task.reworkPending = null;
+    changed = true;
+  }
+  return changed;
+}
+
+function parseGoalVerdictLine(rawLine) {
+  const raw = String(rawLine ?? "");
+  const trimmedStart = raw.trimStart();
+  if (!trimmedStart) return null;
+  if (trimmedStart.startsWith(">")) return null;
+  const line = trimmedStart.trimEnd();
+  if (/^GOAL_VERDICT\s*:\s*PASS\s*$/i.test(line)) {
+    return { verdict: "PASS", reason: "" };
+  }
+  if (/^GOAL_VERDICT\s*:\s*FAIL\s*$/i.test(line)) {
+    return { verdict: "FAIL", reason: "" };
+  }
+  const fail = line.match(
+    /^GOAL_VERDICT\s*:\s*FAIL(?:\s*[:：—-]\s*|\s+)(.*)$/i,
+  );
+  if (fail) {
+    return { verdict: "FAIL", reason: String(fail[1] || "").trim() };
+  }
+  return null;
+}
+
+function parseGoalVerdict(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  let inFence = false;
+  let lastNonEmpty = null;
+  let lastNonEmptyInFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    const fence = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fence) {
+      inFence = !inFence;
+      lastNonEmpty = raw;
+      lastNonEmptyInFence = true;
+      continue;
+    }
+    if (trimmed !== "") {
+      lastNonEmpty = raw;
+      lastNonEmptyInFence = inFence;
+    }
+  }
+  if (lastNonEmpty === null || lastNonEmptyInFence) return null;
+  return parseGoalVerdictLine(lastNonEmpty);
+}
+
+function readGoalStageVerdict(entry, job) {
+  // Only inspect the final assistant output captured from the last attempt.
+  // Never scan the full job log: earlier fallback/append attempts, prompts,
+  // brief templates, or tool output must not be able to satisfy the gate.
+  if (job && typeof job.finalOutputTail === "string") {
+    return parseGoalVerdict(job.finalOutputTail);
+  }
+  if (entry && typeof entry.finalOutputTail === "string") {
+    return parseGoalVerdict(entry.finalOutputTail);
+  }
+  if (entry && typeof entry.summary === "string") {
+    return parseGoalVerdict(entry.summary);
+  }
+  if (job && typeof job.summary === "string") {
+    return parseGoalVerdict(job.summary);
+  }
+  return null;
+}
+
+function redactGoalSensitive(value) {
+  return String(value || "")
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "[REDACTED]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(
+      /(api[_-]?key|token|password|secret)\s*[:=]\s*\S+/gi,
+      "$1=[REDACTED]",
+    );
+}
+
+function redactGoalText(value, maxChars = 1200) {
+  return truncateText(redactGoalSensitive(value), maxChars);
+}
+
+function goalTaskStageFailure(
+  task,
+  source,
+  entry,
+  { reason, verdict = "", summary = "", evidence = [] },
+  now,
+) {
+  ensureGoalTaskRuntime(task);
+  const limit = goalTaskReworkLimit(task);
+  const round = goalTaskExpectedRound(task);
+  const failure = {
+    source,
+    round,
+    reason: redactGoalText(reason, 800),
+    verdict: verdict || "ERROR",
+    summary: redactGoalText(summary || entry?.summary || entry?.error || "", 1200),
+    evidence: Array.isArray(evidence)
+      ? evidence.filter(Boolean).map((item) => redactGoalText(item, 300))
+      : [],
+    queueId: entry?.id || "",
+    jobId: entry?.jobId || "",
+    logPath: entry?.logPath || "",
+    finishedAt: entry?.finishedAt || now,
+  };
+  task.lastFailure = failure;
+  task.lastVerdict = failure.verdict;
+  if (round < limit) {
+    task.round = round + 1;
+    task.reworkCount = task.round;
+    task.phase = "reworking";
+    task.status = "pending";
+    task.queueId = "";
+    task.jobId = "";
+    task.finishedAt = null;
+    task.reworkPending = {
+      round: task.round,
+      source,
+      reason: failure.reason,
+      verdict: failure.verdict,
+      summary: failure.summary,
+      evidence: failure.evidence,
+      createdAt: now,
+    };
+    task.updatedAt = now;
+    return { changed: true, action: "rework" };
+  }
+  const decisionReason = `Goal task ${task.taskId} needs decision after ${round}/${limit} rework round(s): ${failure.reason}`;
+  task.status = "needs_decision";
+  task.phase = "needs_decision";
+  task.error = failure.reason;
+  task.skipReason = decisionReason;
+  task.decision = {
+    required: true,
+    automatic: true,
+    reason: decisionReason,
+    round,
+    maxRounds: limit,
+    source,
+    verdict: failure.verdict,
+    summary: failure.summary,
+    evidence: failure.evidence,
+    recordedAt: now,
+  };
+  task.finishedAt = now;
+  task.reworkPending = null;
+  task.updatedAt = now;
+  return { changed: true, action: "needs_decision" };
+}
+
+function goalLockPath(project) {
+  return path.join(locksDir, "goals", `${projectKey(project)}.lock`);
+}
+
+function acquireGoalLock(project) {
+  const file = goalLockPath(project);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    try {
+      const fd = fs.openSync(file, "wx");
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({
+          pid: process.pid,
+          project,
+          acquiredAt: new Date().toISOString(),
+        }) + "\n",
+        "utf8",
+      );
+      fs.closeSync(fd);
+      return file;
+    } catch (error) {
+      if (!error || error.code !== "EEXIST") throw error;
+      const existing = readJsonFile(file);
+      const stale = !existing || !isProcessAlive(existing.pid);
+      if (stale) {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      sleepSync(20);
+    }
+  }
+  return null;
+}
+
+function releaseGoalLock(file) {
+  if (!file) return;
+  const existing = readJsonFile(file);
+  if (existing?.pid && existing.pid !== process.pid) return;
+  fs.rmSync(file, { force: true });
+  try {
+    fs.rmdirSync(path.dirname(file));
+  } catch {}
+}
+
+function goalTaskById(goal, taskId) {
+  return (Array.isArray(goal?.tasks) ? goal.tasks : []).find(
+    (task) => task.taskId === taskId,
+  );
+}
+
+function goalQueueEntryForTask(goal, task, queueEntries) {
+  if (!Array.isArray(queueEntries)) return null;
+  const expectedPhase = goalTaskExpectedEntryPhase(task);
+  const expectedRound = goalTaskExpectedRound(task);
+  if (task.queueId) {
+    const byId = queueEntries.find((entry) => entry.id === task.queueId);
+    if (
+      byId &&
+      (byId.goalId === goal.goalId || !byId.goalId) &&
+      (!byId.goalTaskId || byId.goalTaskId === task.taskId)
+    ) {
+      if (
+        !expectedPhase ||
+        (goalEntryPhase(byId) === expectedPhase &&
+          goalEntryRound(byId) === expectedRound)
+      ) {
+        return byId;
+      }
+    }
+  }
+  if (!expectedPhase) return null;
+  const matches = queueEntries.filter(
+    (entry) =>
+      entry.goalId === goal.goalId &&
+      entry.goalTaskId === task.taskId &&
+      goalEntryPhase(entry) === expectedPhase &&
+      goalEntryRound(entry) === expectedRound,
+  );
+  return matches.length ? matches[matches.length - 1] : null;
+}
+
+function goalTaskAddEvidence(task, value) {
+  if (!value) return false;
+  const list = Array.isArray(task.evidence) ? task.evidence : [];
+  if (list.includes(value)) return false;
+  task.evidence = [...list, value];
+  return true;
+}
+
+function applyGoalTaskTerminal(
+  task,
+  status,
+  { summary = "", error = "", logPath = "", reportPath = "", finishedAt = "" },
+  now,
+) {
+  let changed = false;
+  if (task.status !== status) {
+    task.status = status;
+    changed = true;
+  }
+  const nextSummary = summary ? redactGoalText(summary, 1200) : "";
+  if (nextSummary && task.summary !== nextSummary) {
+    task.summary = nextSummary;
+    changed = true;
+  }
+  const nextError = error ? redactGoalText(error, 1200) : "";
+  if (task.error !== nextError) {
+    task.error = nextError;
+    changed = true;
+  }
+  if (logPath && task.logPath !== logPath) {
+    task.logPath = logPath;
+    changed = true;
+  }
+  if (reportPath && task.reportPath !== reportPath) {
+    task.reportPath = reportPath;
+    changed = true;
+  }
+  if (logPath && goalTaskAddEvidence(task, logPath)) changed = true;
+  if (reportPath && goalTaskAddEvidence(task, reportPath)) changed = true;
+  const finished = finishedAt || now;
+  if (task.finishedAt !== finished) {
+    task.finishedAt = finished;
+    changed = true;
+  }
+  if (changed) task.updatedAt = now;
+  return changed;
+}
+
+function goalStageResultFromEntry(entry, now) {
+  return {
+    summary: redactGoalText(entry.summary || entry.error || "", 1200),
+    error: redactGoalText(entry.error || "", 1200),
+    logPath: entry.logPath || "",
+    queueId: entry.id || "",
+    jobId: entry.jobId || "",
+    round: goalEntryRound(entry),
+    finishedAt: entry.finishedAt || now,
+  };
+}
+
+function goalVerdictFailureReason(label, verdict, parsedReason) {
+  if (verdict === "MISSING") {
+    return `${label} did not return a GOAL_VERDICT line.`;
+  }
+  return `${label} failed${parsedReason ? `: ${parsedReason}` : "."}`;
+}
+
+function syncGoalTaskFromQueue(project, goal, task, queueEntries, now) {
+  let changed = ensureGoalTaskRuntime(task);
+  if (GOAL_TASK_TERMINAL_STATUSES.has(task.status)) return changed;
+  const autoManaged = goalTaskUsesAutoStages(task);
+  let entry = goalQueueEntryForTask(goal, task, queueEntries);
+  if (!entry) {
+    const staleQueueRef = Boolean(
+      task.queueId &&
+        queueEntries.some((candidate) => candidate.id === task.queueId),
+    );
+    if (autoManaged && staleQueueRef) {
+      if (task.queueId) {
+        task.queueId = "";
+        changed = true;
+      }
+      if (task.jobId) {
+        task.jobId = "";
+        changed = true;
+      }
+      if (changed) task.updatedAt = now;
+      return changed;
+    }
+    const hadQueueOrJob = Boolean(
+      task.queueId || task.jobId || task.status === "running",
+    );
+    if (!hadQueueOrJob) return changed;
+    const job = task.jobId ? readJob(task.jobId) : null;
+    if (job && (job.status === "done" || job.status === "failed")) {
+      if (autoManaged) {
+        entry = {
+          id: task.queueId || job.queueId || "",
+          jobId: job.id,
+          status: job.status,
+          summary: job.summary || "",
+          error: job.error || "",
+          logPath: job.logPath || "",
+          finishedAt: job.finishedAt || now,
+          goalPhase:
+            goalTaskExpectedEntryPhase(task) || "implementation",
+          goalRound: goalTaskExpectedRound(task),
+        };
+      } else {
+        const status = job.status;
+        const terminalChanged = applyGoalTaskTerminal(
+          task,
+          status,
+          {
+            summary: job.summary || "",
+            error:
+              status === "failed"
+                ? job.error || job.summary || "Goal task failed."
+                : "",
+            logPath: job.logPath || "",
+            reportPath: job.reportPath || "",
+            finishedAt: job.finishedAt || now,
+          },
+          now,
+        );
+        if (task.phase !== status) {
+          task.phase = status;
+          changed = true;
+        }
+        return changed || terminalChanged;
+      }
+    } else if (autoManaged) {
+      const phase = task.phase || "implementation";
+      const reason = `Goal task ${phase} queue/job disappeared before completion.`;
+      const failureResult = goalTaskStageFailure(
+        task,
+        phase,
+        null,
+        { reason, verdict: "ERROR", summary: reason },
+        now,
+      );
+      return changed || failureResult.changed;
+    } else {
+      const message = "Goal task queue/job disappeared before completion.";
+      const terminalChanged = applyGoalTaskTerminal(
+        task,
+        "failed",
+        { summary: message, error: message, finishedAt: now },
+        now,
+      );
+      if (task.phase !== "failed") {
+        task.phase = "failed";
+        changed = true;
+      }
+      return changed || terminalChanged;
+    }
+  }
+  if (task.queueId !== entry.id) {
+    task.queueId = entry.id;
+    changed = true;
+  }
+  if (entry.jobId && task.jobId !== entry.jobId) {
+    task.jobId = entry.jobId;
+    changed = true;
+  }
+  if (Number.isInteger(entry.attempts) && task.attempts !== entry.attempts) {
+    task.attempts = entry.attempts;
+    changed = true;
+  }
+  if (entry.startedAt && task.startedAt !== entry.startedAt) {
+    task.startedAt = entry.startedAt;
+    changed = true;
+  }
+
+  if (autoManaged) {
+    const round = goalTaskExpectedRound(task);
+    if (task.phase === "reworking") {
+      const history = Array.isArray(task.reworkHistory)
+        ? task.reworkHistory
+        : [];
+      const existingHistory = history.find((item) => item.round === round);
+      if (!existingHistory) {
+        const failure = task.reworkPending || task.lastFailure || {};
+        history.push({
+          round,
+          source: failure.source || "",
+          reason: failure.reason || "",
+          verdict: failure.verdict || "",
+          summary: failure.summary || "",
+          queueId: entry.id,
+          jobId: entry.jobId || "",
+          createdAt: entry.createdAt || now,
+        });
+        task.reworkHistory = history;
+        changed = true;
+      } else if (!existingHistory.queueId) {
+        existingHistory.queueId = entry.id;
+        existingHistory.jobId = existingHistory.jobId || entry.jobId || "";
+        changed = true;
+      }
+      if (task.reworkPending) {
+        task.reworkPending = null;
+        changed = true;
+      }
+    } else if (
+      task.phase === "verifying" &&
+      (entry.status === "pending" || entry.status === "running")
+    ) {
+      if (
+        !task.verification ||
+        task.verification.round !== round ||
+        task.verification.queueId !== entry.id
+      ) {
+        task.verification = {
+          status: "pending",
+          verdict: "",
+          round,
+          queueId: entry.id,
+          jobId: entry.jobId || "",
+          startedAt: entry.startedAt || null,
+          finishedAt: null,
+        };
+        changed = true;
+      }
+    } else if (
+      task.phase === "reviewing" &&
+      (entry.status === "pending" || entry.status === "running")
+    ) {
+      if (
+        !task.review ||
+        task.review.round !== round ||
+        task.review.queueId !== entry.id
+      ) {
+        task.review = {
+          status: "pending",
+          verdict: "",
+          round,
+          queueId: entry.id,
+          jobId: entry.jobId || "",
+          isolated: Boolean(entry.isolated),
+          startedAt: entry.startedAt || null,
+          finishedAt: null,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (!autoManaged) {
+    if (["done", "failed", "cancelled"].includes(entry.status)) {
+      const status = entry.status;
+      const error =
+        status === "failed"
+          ? entry.error || entry.summary || "Goal task failed."
+          : status === "cancelled"
+            ? entry.error || entry.summary || "Goal task cancelled."
+            : "";
+      const terminalChanged = applyGoalTaskTerminal(
+        task,
+        status,
+        {
+          summary: entry.summary || "",
+          error,
+          logPath: entry.logPath || "",
+          reportPath: entry.reportPath || "",
+          finishedAt: entry.finishedAt || now,
+        },
+        now,
+      );
+      if (task.phase !== status) {
+        task.phase = status;
+        changed = true;
+      }
+      return changed || terminalChanged;
+    }
+    if (entry.status === "pending" && !entry.jobId) {
+      if (task.status !== "pending") {
+        task.status = "pending";
+        changed = true;
+      }
+      if (task.startedAt) {
+        task.startedAt = null;
+        changed = true;
+      }
+      if (task.jobId) {
+        task.jobId = "";
+        changed = true;
+      }
+      if (changed) task.updatedAt = now;
+      return changed;
+    }
+    if (entry.status === "running" || entry.status === "pending" || entry.jobId) {
+      if (task.status !== "running") {
+        task.status = "running";
+        changed = true;
+      }
+      if (entry.startedAt && task.startedAt !== entry.startedAt) {
+        task.startedAt = entry.startedAt;
+        changed = true;
+      }
+      if (entry.logPath && task.logPath !== entry.logPath) {
+        task.logPath = entry.logPath;
+        changed = true;
+      }
+      if (changed) task.updatedAt = now;
+      return changed;
+    }
+    return changed;
+  }
+
+  if (entry.status === "pending" && !entry.jobId) {
+    if (task.status !== "pending") {
+      task.status = "pending";
+      changed = true;
+    }
+    if (task.jobId) {
+      task.jobId = "";
+      changed = true;
+    }
+    if (changed) task.updatedAt = now;
+    return changed;
+  }
+  if (entry.status === "running" || entry.status === "pending") {
+    if (task.status !== "running") {
+      task.status = "running";
+      changed = true;
+    }
+    if (entry.startedAt && task.startedAt !== entry.startedAt) {
+      task.startedAt = entry.startedAt;
+      changed = true;
+    }
+    if (entry.logPath && task.logPath !== entry.logPath) {
+      task.logPath = entry.logPath;
+      changed = true;
+    }
+    if (changed) task.updatedAt = now;
+    return changed;
+  }
+
+  const entryPhase = goalEntryPhase(entry);
+  const entryRound = goalEntryRound(entry);
+  const stage = goalStageResultFromEntry(entry, now);
+  const entryJob = entry.jobId ? readJob(entry.jobId) : null;
+  const parsed = readGoalStageVerdict(entry, entryJob);
+
+  if (entry.status === "done") {
+    if (entryPhase === "implementation" || entryPhase === "rework") {
+      task.implementation = {
+        summary: stage.summary,
+        logPath: stage.logPath,
+        queueId: stage.queueId,
+        jobId: stage.jobId,
+        round: entryRound,
+        finishedAt: stage.finishedAt,
+      };
+      if (entryPhase === "rework") {
+        const history = Array.isArray(task.reworkHistory)
+          ? task.reworkHistory
+          : [];
+        const index = history.findIndex(
+          (item) => item.round === entryRound && !item.finishedAt,
+        );
+        if (index >= 0) {
+          history[index] = {
+            ...history[index],
+            finishedAt: stage.finishedAt,
+            summary: stage.summary,
+            logPath: stage.logPath,
+            queueId: stage.queueId,
+            jobId: stage.jobId,
+          };
+          task.reworkHistory = history;
+        }
+      }
+      task.reworkPending = null;
+      task.phase = "verifying";
+      task.status = "pending";
+      task.queueId = "";
+      task.jobId = "";
+      task.error = "";
+      task.updatedAt = now;
+      return true;
+    }
+    if (entryPhase === "verifier") {
+      const verification = {
+        status: parsed?.verdict === "PASS" ? "passed" : "failed",
+        verdict: parsed ? parsed.verdict : "MISSING",
+        reason:
+          parsed?.verdict === "FAIL"
+            ? redactGoalText(parsed.reason || "", 800)
+            : parsed
+              ? ""
+              : "GOAL_VERDICT missing from verifier output",
+        ...stage,
+      };
+      task.verification = verification;
+      task.lastVerdict = verification.verdict;
+      if (!Array.isArray(task.verificationHistory)) {
+        task.verificationHistory = [];
+      }
+      task.verificationHistory.push(verification);
+      if (verification.verdict === "PASS") {
+        task.phase = "reviewing";
+        task.status = "pending";
+        task.queueId = "";
+        task.jobId = "";
+        task.reworkPending = null;
+        task.updatedAt = now;
+        return true;
+      }
+      const reason = goalVerdictFailureReason(
+        "Verifier",
+        verification.verdict,
+        verification.reason,
+      );
+      const failureResult = goalTaskStageFailure(
+        task,
+        "verifier",
+        entry,
+        {
+          reason,
+          verdict: verification.verdict,
+          summary: stage.summary,
+          evidence: [stage.logPath].filter(Boolean),
+        },
+        now,
+      );
+      return changed || failureResult.changed;
+    }
+    if (entryPhase === "reviewer") {
+      const review = {
+        status: parsed?.verdict === "PASS" ? "passed" : "failed",
+        verdict: parsed ? parsed.verdict : "MISSING",
+        reason:
+          parsed?.verdict === "FAIL"
+            ? redactGoalText(parsed.reason || "", 800)
+            : parsed
+              ? ""
+              : "GOAL_VERDICT missing from reviewer output",
+        isolated: Boolean(entry.isolated),
+        ...stage,
+      };
+      task.review = review;
+      task.lastVerdict = review.verdict;
+      if (!Array.isArray(task.reviewHistory)) task.reviewHistory = [];
+      task.reviewHistory.push(review);
+      if (review.verdict === "PASS") {
+        const finalSummary =
+          task.implementation?.summary ||
+          stage.summary ||
+          "Goal task completed after verifier and reviewer PASS.";
+        const terminalChanged = applyGoalTaskTerminal(
+          task,
+          "done",
+          {
+            summary: finalSummary,
+            error: "",
+            logPath: stage.logPath,
+            finishedAt: stage.finishedAt,
+          },
+          now,
+        );
+        task.phase = "done";
+        task.queueId = stage.queueId;
+        task.jobId = stage.jobId || task.jobId || "";
+        task.reworkPending = null;
+        task.updatedAt = now;
+        return changed || terminalChanged || true;
+      }
+      const reason = goalVerdictFailureReason(
+        "Reviewer",
+        review.verdict,
+        review.reason,
+      );
+      const failureResult = goalTaskStageFailure(
+        task,
+        "reviewer",
+        entry,
+        {
+          reason,
+          verdict: review.verdict,
+          summary: stage.summary,
+          evidence: [stage.logPath].filter(Boolean),
+        },
+        now,
+      );
+      return changed || failureResult.changed;
+    }
+    const reason = `Unknown Goal stage '${entryPhase}' completed.`;
+    const failureResult = goalTaskStageFailure(
+      task,
+      entryPhase || "implementation",
+      entry,
+      { reason, verdict: "ERROR", summary: stage.summary },
+      now,
+    );
+    return changed || failureResult.changed;
+  }
+
+  if (entry.status === "failed" || entry.status === "cancelled") {
+    if (entryPhase === "verifier") {
+      const verification = {
+        status: "failed",
+        verdict: "ERROR",
+        reason: redactGoalText(
+          entry.error || entry.summary || "Verifier job failed.",
+          800,
+        ),
+        ...stage,
+      };
+      task.verification = verification;
+      task.lastVerdict = "ERROR";
+      if (!Array.isArray(task.verificationHistory)) {
+        task.verificationHistory = [];
+      }
+      task.verificationHistory.push(verification);
+    } else if (entryPhase === "reviewer") {
+      const review = {
+        status: "failed",
+        verdict: "ERROR",
+        reason: redactGoalText(
+          entry.error || entry.summary || "Reviewer job failed.",
+          800,
+        ),
+        isolated: Boolean(entry.isolated),
+        ...stage,
+      };
+      task.review = review;
+      task.lastVerdict = "ERROR";
+      if (!Array.isArray(task.reviewHistory)) task.reviewHistory = [];
+      task.reviewHistory.push(review);
+    }
+    const reason = `${entryPhase} ${entry.status}${
+      entry.error || entry.summary
+        ? `: ${redactGoalText(entry.error || entry.summary, 500)}`
+        : "."
+    }`;
+    const failureResult = goalTaskStageFailure(
+      task,
+      entryPhase,
+      entry,
+      {
+        reason,
+        verdict: "ERROR",
+        summary: stage.summary,
+        evidence: [stage.logPath].filter(Boolean),
+      },
+      now,
+    );
+    return changed || failureResult.changed;
+  }
+  return changed;
+}
+
+function propagateGoalBlocked(goal, now) {
+  let anyChanged = false;
+  let passChanged = true;
+  while (passChanged) {
+    passChanged = false;
+    for (const task of Array.isArray(goal.tasks) ? goal.tasks : []) {
+      if (task.status !== "pending") continue;
+      const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+      const badDeps = deps
+        .map((depId) => goalTaskById(goal, depId))
+        .filter((dep) => dep && GOAL_BAD_DEPENDENCY_STATUSES.has(dep.status));
+      if (badDeps.length === 0) continue;
+      const reasons = badDeps.map((dep) => {
+        if (dep.status === "needs_decision") {
+          const reason = dep.decision?.reason ? `: ${dep.decision.reason}` : "";
+          return `${dep.taskId} needs decision${reason}`;
+        }
+        return `${dep.taskId} ${dep.status}`;
+      });
+      task.status = "blocked";
+      task.phase = "blocked";
+      task.blockedReason = `Dependency ${reasons.join(", ")}`;
+      task.finishedAt = now;
+      task.updatedAt = now;
+      anyChanged = true;
+      passChanged = true;
+    }
+  }
+  return anyChanged;
+}
+
+function applyGoalDeadlinePolicy(project, goal, queueEntries, nowMs, now) {
+  if (!goal.deadline) {
+    return {
+      expired: false,
+      stillRunning: false,
+      queueChanged: false,
+      taskChanged: false,
+    };
+  }
+  const deadlineMs = Date.parse(goal.deadline);
+  if (!Number.isFinite(deadlineMs) || nowMs < deadlineMs) {
+    return {
+      expired: false,
+      stillRunning: false,
+      queueChanged: false,
+      taskChanged: false,
+    };
+  }
+  const policy = goal.stopPolicy?.pendingAtDeadline || "skip";
+  if (!goal.deadlineReachedAt) goal.deadlineReachedAt = now;
+  goal.stopping = true;
+  // Re-read queue state and resync tasks so terminal results that arrived just
+  // before the deadline are reflected in the final snapshot.
+  const latestEntries = readQueueEntries(project);
+  let taskChanged = false;
+  for (const task of Array.isArray(goal.tasks) ? goal.tasks : []) {
+    if (GOAL_TASK_TERMINAL_STATUSES.has(task.status)) continue;
+    if (syncGoalTaskFromQueue(project, goal, task, latestEntries, now)) {
+      taskChanged = true;
+    }
+  }
+  let queueChanged = false;
+  for (const task of Array.isArray(goal.tasks) ? goal.tasks : []) {
+    if (GOAL_TASK_TERMINAL_STATUSES.has(task.status)) continue;
+    const entry = goalQueueEntryForTask(goal, task, latestEntries);
+    const queuedPending = Boolean(entry && entry.status === "pending");
+    const unqueuedPending = task.status === "pending" && !entry;
+    if (!queuedPending && !unqueuedPending) continue;
+    if (policy === "skip" || policy === "cancel") {
+      const nextStatus = policy === "skip" ? "skipped" : "cancelled";
+      task.status = nextStatus;
+      task.phase = nextStatus;
+      task.skipReason = "deadline";
+      task.finishedAt = now;
+      task.updatedAt = now;
+      taskChanged = true;
+      if (entry) {
+        entry.status = "cancelled";
+        entry.cancelRequested = true;
+        entry.cancelledAt = entry.cancelledAt || now;
+        entry.finishedAt = now;
+        entry.updatedAt = now;
+        entry.blocked = false;
+        entry.blockedReason = "";
+        delete entry.goalDeadlineKept;
+        queueChanged = true;
+      }
+    } else if (policy === "keep") {
+      // Keep pending, mark both Goal task and queue entry blocked so the queue
+      // batch-wake drain and dispatch gate ignore this intentionally parked task.
+      const keepReason =
+        "Goal deadline reached; pending task kept by stopPolicy";
+      if (task.status !== "pending") {
+        task.status = "pending";
+        task.startedAt = null;
+        task.jobId = "";
+        taskChanged = true;
+      }
+      if (task.blockedReason !== keepReason) {
+        task.blockedReason = keepReason;
+        taskChanged = true;
+      }
+      task.updatedAt = now;
+      if (entry) {
+        if (
+          entry.blocked !== true ||
+          entry.blockedReason !== keepReason ||
+          entry.goalDeadlineKept !== true
+        ) {
+          entry.blocked = true;
+          entry.blockedReason = keepReason;
+          entry.goalDeadlineKept = true;
+          entry.updatedAt = now;
+          queueChanged = true;
+        }
+      }
+    }
+  }
+  if (queueChanged) writeQueueEntries(project, latestEntries);
+  const stillRunning = (Array.isArray(goal.tasks) ? goal.tasks : []).some(
+    (task) => {
+      if (task.status !== "running") return false;
+      const entry = goalQueueEntryForTask(goal, task, latestEntries);
+      return !entry || entry.status === "running";
+    },
+  );
+  return { expired: true, stillRunning, queueChanged, taskChanged };
+}
+
+function buildGoalTaskBrief(project, goal, task) {
+  const lines = [
+    "[aiswitch-collab Goal task]",
+    `Goal: ${goal.goalId} — ${goal.title}`,
+    `Objective: ${goal.objective}`,
+    `Goal task: ${task.taskId} — ${task.title}`,
+  ];
+  if (task.description) lines.push(`Description:\n${task.description}`);
+  lines.push(`Role: ${task.role}`);
+  lines.push(
+    `Tier: ${task.tier} (M3 routing: work roles at T2/T3 run automatic verifier then isolated reviewer stages)`,
+  )
+  lines.push(`Allowed paths: ${task.allowedPaths.join(", ")}`);
+  lines.push(
+    task.forbiddenPaths.length
+      ? `Forbidden paths: ${task.forbiddenPaths.join(", ")}`
+      : "Forbidden paths: none beyond the role boundaries",
+  );
+  lines.push(
+    `Acceptance:\n${task.acceptance.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
+  );
+  lines.push(
+    task.dependsOn.length
+      ? `Depends on Goal tasks: ${task.dependsOn.join(", ")}`
+      : "Depends on Goal tasks: none",
+  );
+  lines.push(`Goal deadline: ${goal.deadline || "none (complete when all tasks reach terminal state)"}`);
+  lines.push(
+    "Follow the injected role prompt, stay within the allowed paths and domain boundaries, run the acceptance checks, and finish with a concise summary of what changed and what you verified.",
+  );
+  return lines.join("\n");
+}
+
+function enqueueGoalTask(project, goal, task, queueEntries, now) {
+  const existing = goalQueueEntryForTask(goal, task, queueEntries);
+  if (existing) {
+    task.queueId = existing.id;
+    if (existing.jobId) task.jobId = existing.jobId;
+    task.status =
+      existing.status === "pending" && !existing.jobId ? "pending" : "running";
+    if (existing.startedAt) task.startedAt = existing.startedAt;
+    task.updatedAt = now;
+    return { created: false, entry: existing, changed: true };
+  }
+  if (task.queueId) {
+    // A previous queueId exists but the queue entry disappeared; do not re-dispatch.
+    const message = "Goal task queue entry disappeared before completion.";
+    applyGoalTaskTerminal(
+      task,
+      "failed",
+      { summary: message, error: message, finishedAt: now },
+      now,
+    );
+    return { created: false, entry: null, changed: true, error: message };
+  }
+  const role = roleOrDefault(task.role);
+  const resolution = resolveRoleDefinition(role);
+  if (!resolution.definition) {
+    const message = `Unknown role '${task.role}' when dispatching Goal task ${task.taskId}.`;
+    applyGoalTaskTerminal(
+      task,
+      "failed",
+      { summary: message, error: message, finishedAt: now },
+      now,
+    );
+    return { created: false, entry: null, changed: true, error: message };
+  }
+  const access = accessModeFor(role, {}, resolution.definition.access);
+  const accessMode = access.ok ? access.mode : "exclusive";
+  const recorded = recordQueuedTask(project, {
+    role,
+    task: buildGoalTaskBrief(project, goal, task),
+    taskFile: "",
+    accessMode,
+    priority: 0,
+    dependsOn: [],
+    roleResolution: resolution,
+    roleDefinition: resolution.definition,
+    noWake: true,
+    notifyOnDone: false,
+    goalId: goal.goalId,
+    goalTaskId: task.taskId,
+    goalPhase: "implementation",
+    goalRound: 0,
+    isolated: false,
+  });
+  const entry = recorded.entry;
+  task.queueId = entry.id;
+  if (entry.jobId) task.jobId = entry.jobId;
+  task.status =
+    entry.status === "pending" && !entry.jobId ? "pending" : "running";
+  if (entry.startedAt) task.startedAt = entry.startedAt;
+  task.updatedAt = now;
+  return { created: !recorded.deduped, entry, changed: true };
+}
+
+function goalTaskReviewContextLines(goal, task) {
+  const lines = [
+    `Goal: ${goal.goalId} — ${goal.title}`,
+    `Objective: ${goal.objective}`,
+    `Goal task: ${task.taskId} — ${task.title}`,
+  ];
+  if (task.description) lines.push(`Task description:\n${task.description}`);
+  lines.push(`Role: ${task.role}`);
+  lines.push(`Tier: ${task.tier}`);
+  lines.push(`Allowed paths: ${task.allowedPaths.join(", ")}`);
+  lines.push(
+    task.forbiddenPaths.length
+      ? `Forbidden paths: ${task.forbiddenPaths.join(", ")}`
+      : "Forbidden paths: none beyond the role boundaries",
+  );
+  lines.push(
+    `Acceptance:\n${task.acceptance.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
+  );
+  return lines;
+}
+
+function buildGoalVerifierBrief(project, goal, task, round) {
+  const lines = [
+    "[aiswitch-collab Goal verifier phase]",
+    ...goalTaskReviewContextLines(goal, task),
+    `Verification round: ${round}`,
+  ];
+  if (
+    task.lastFailure &&
+    (task.lastFailure.source === "verifier" ||
+      task.lastFailure.source === "reviewer")
+  ) {
+    lines.push(
+      `Previous failure context: ${task.lastFailure.source} — ${redactGoalText(
+        task.lastFailure.reason || task.lastFailure.summary || "",
+        800,
+      )}`,
+    );
+  }
+  lines.push(
+    "Verify the implementation against the acceptance criteria, allowed/forbidden paths, and relevant tests/checks. Inspect the workspace and git diff as needed. Do not rewrite unrelated code.",
+    "You must end your final summary with exactly one machine-readable verdict line as the final non-empty line (case-insensitive; do not put it in a code block, quote it, or add trailing text):",
+    "```",
+    "GOAL_VERDICT: PASS",
+    "or",
+    "GOAL_VERDICT: FAIL: <concise reason>",
+    "```",
+    "Use PASS only when the acceptance checks pass with concrete evidence; otherwise use FAIL with the reason.",
+  );
+  return lines.join("\n");
+}
+
+function buildGoalReviewerBrief(project, goal, task, round) {
+  const lines = [
+    "[aiswitch-collab Goal reviewer phase — blind independent review]",
+    ...goalTaskReviewContextLines(goal, task),
+    `Review round: ${round}`,
+    "Blind review boundary: you only receive the Goal objective, original task description/acceptance, allowed/forbidden paths, and prior failure summaries. Do not assume or request the implementer's summary, self-claims, or implementation session context.",
+    "Review scope: inspect the workspace and git diff/status/log for changes relevant to this task and allowed paths; check acceptance criteria, correctness, regressions, security/risk, and missing tests. Do not modify project files.",
+    "This is a single final reviewer layer; do not spawn additional review layers.",
+  ];
+  if (
+    task.lastFailure &&
+    ["verifier", "reviewer"].includes(task.lastFailure.source)
+  ) {
+    const failure = task.lastFailure;
+    lines.push(
+      `Previous failure summary (for focus only): ${failure.source} — ${redactGoalText(
+        failure.reason || failure.summary || "",
+        800,
+      )}`,
+    );
+  }
+  lines.push(
+    "You must end your final summary with exactly one machine-readable verdict line as the final non-empty line (case-insensitive; do not put it in a code block, quote it, or add trailing text):",
+    "```",
+    "GOAL_VERDICT: PASS",
+    "or",
+    "GOAL_VERDICT: FAIL: <concise reason>",
+    "```",
+    "Use PASS only when the changes satisfy the task and acceptance without blocking issues; otherwise use FAIL with concrete reasons.",
+  );
+  return lines.join("\n");
+}
+
+function buildGoalReworkBrief(project, goal, task, round, failure) {
+  const lines = [
+    "[aiswitch-collab Goal rework phase]",
+    ...goalTaskReviewContextLines(goal, task),
+    `Rework round: ${round} of ${goalTaskReworkLimit(task)}`,
+  ];
+  const info = failure || task.lastFailure || {};
+  if (info.source || info.reason || info.summary) {
+    lines.push(`Previous failure source: ${info.source || "unknown"}`);
+    if (info.reason) {
+      lines.push(`Failure reason: ${redactGoalText(info.reason, 800)}`);
+    }
+    if (info.summary) {
+      lines.push(
+        `Failure summary/evidence:\n${redactGoalText(info.summary, 1200)}`,
+      );
+    }
+    if (Array.isArray(info.evidence) && info.evidence.length) {
+      lines.push(
+        `Evidence paths:\n${info.evidence
+          .map((item) => redactGoalText(item, 300))
+          .join("\n")}`,
+      );
+    }
+  }
+  lines.push(
+    "Address the failure above within the original task boundaries and acceptance criteria. Do not modify outside allowed or forbidden paths. Rerun relevant checks and finish with a concise summary of changes and verification.",
+  );
+  return lines.join("\n");
+}
+
+function enqueueGoalGeneratedTask(project, goal, task, queueEntries, now) {
+  const phase = task.phase;
+  const entryPhase = goalTaskExpectedEntryPhase(task);
+  const round = goalTaskExpectedRound(task);
+  if (!entryPhase || entryPhase === "implementation") {
+    return { changed: false, created: false };
+  }
+  const existing = (Array.isArray(queueEntries) ? queueEntries : []).find(
+    (entry) =>
+      entry.goalId === goal.goalId &&
+      entry.goalTaskId === task.taskId &&
+      goalEntryPhase(entry) === entryPhase &&
+      goalEntryRound(entry) === round,
+  );
+  if (existing) {
+    let changed = false;
+    if (task.queueId !== existing.id) {
+      task.queueId = existing.id;
+      changed = true;
+    }
+    if (existing.jobId && task.jobId !== existing.jobId) {
+      task.jobId = existing.jobId;
+      changed = true;
+    }
+    if (changed) task.updatedAt = now;
+    return { changed, created: false, entry: existing };
+  }
+  let role = task.role;
+  let brief = "";
+  let isolated = false;
+  if (phase === "verifying") {
+    role = "verifier";
+    brief = buildGoalVerifierBrief(project, goal, task, round);
+  } else if (phase === "reviewing") {
+    role = "reviewer";
+    brief = buildGoalReviewerBrief(project, goal, task, round);
+    isolated = true;
+  } else if (phase === "reworking") {
+    role = task.role;
+    brief = buildGoalReworkBrief(
+      project,
+      goal,
+      task,
+      round,
+      task.reworkPending || task.lastFailure,
+    );
+  } else {
+    return { changed: false, created: false };
+  }
+  const resolution = resolveRoleDefinition(role);
+  if (!resolution.definition) {
+    const reason = `Unknown role '${role}' while creating Goal ${phase} stage.`;
+    const failureResult = goalTaskStageFailure(
+      task,
+      phase,
+      null,
+      { reason, verdict: "ERROR", summary: reason },
+      now,
+    );
+    return { changed: failureResult.changed, created: false, error: reason };
+  }
+  const access = accessModeFor(role, {}, resolution.definition.access);
+  const accessMode = access.ok ? access.mode : "exclusive";
+  const recorded = recordQueuedTask(project, {
+    role,
+    task: brief,
+    taskFile: "",
+    accessMode,
+    priority: 0,
+    dependsOn: [],
+    roleResolution: resolution,
+    roleDefinition: resolution.definition,
+    noWake: true,
+    notifyOnDone: false,
+    goalId: goal.goalId,
+    goalTaskId: task.taskId,
+    goalPhase: entryPhase,
+    goalRound: round,
+    isolated,
+  });
+  const entry = recorded.entry;
+  task.queueId = entry.id;
+  if (entry.jobId) task.jobId = entry.jobId;
+  task.status =
+    entry.status === "pending" && !entry.jobId ? "pending" : "running";
+  if (entry.startedAt) task.startedAt = entry.startedAt;
+  task.updatedAt = now;
+  if (phase === "reworking") {
+    const failure = task.reworkPending || task.lastFailure || {};
+    const history = Array.isArray(task.reworkHistory)
+      ? task.reworkHistory
+      : [];
+    if (
+      !history.some(
+        (item) => item.round === round && item.queueId === entry.id,
+      )
+    ) {
+      history.push({
+        round,
+        source: failure.source || "",
+        reason: failure.reason || "",
+        verdict: failure.verdict || "",
+        summary: failure.summary || "",
+        queueId: entry.id,
+        jobId: entry.jobId || "",
+        createdAt: now,
+      });
+    }
+    task.reworkHistory = history;
+    task.reworkPending = null;
+  } else if (phase === "verifying") {
+    if (
+      !task.verification ||
+      task.verification.round !== round ||
+      task.verification.queueId !== entry.id
+    ) {
+      task.verification = {
+        status: "pending",
+        verdict: "",
+        round,
+        queueId: entry.id,
+        jobId: entry.jobId || "",
+        startedAt: null,
+        finishedAt: null,
+      };
+    }
+  } else if (phase === "reviewing") {
+    if (
+      !task.review ||
+      task.review.round !== round ||
+      task.review.queueId !== entry.id
+    ) {
+      task.review = {
+        status: "pending",
+        verdict: "",
+        round,
+        queueId: entry.id,
+        jobId: entry.jobId || "",
+        isolated: true,
+        startedAt: null,
+        finishedAt: null,
+      };
+    }
+  }
+  return { changed: true, created: !recorded.deduped, entry };
+}
+
+const GOAL_REPORT_VERSION = 1;
+const GOAL_SHUTDOWN_TIMEOUT_MS = 15000;
+
+function goalReportStopPolicy(goal) {
+  const policy =
+    goal?.stopPolicy && typeof goal.stopPolicy === "object"
+      ? goal.stopPolicy
+      : {};
+  return {
+    pendingAtDeadline:
+      typeof policy.pendingAtDeadline === "string"
+        ? policy.pendingAtDeadline
+        : "skip",
+    waitForRunning:
+      typeof policy.waitForRunning === "boolean"
+        ? policy.waitForRunning
+        : true,
+    shutdown: policy.shutdown === true,
+  };
+}
+
+function goalReportDecisionPolicy(goal) {
+  const policy =
+    goal?.decisionPolicy && typeof goal.decisionPolicy === "object"
+      ? goal.decisionPolicy
+      : {};
+  return {
+    onDecisionRequired:
+      typeof policy.onDecisionRequired === "string"
+        ? policy.onDecisionRequired
+        : "skip-and-record",
+  };
+}
+
+function goalReportEvidenceList(list, maxItems = 20) {
+  return (Array.isArray(list) ? list : [])
+    .filter(Boolean)
+    .slice(0, maxItems)
+    .map((item) => redactGoalText(item, 300));
+}
+
+function goalReportStage(stage, options = {}) {
+  if (!stage || typeof stage !== "object") return null;
+  const output = {
+    status: redactGoalText(stage.status || "", 80),
+    verdict: redactGoalText(stage.verdict || "", 40),
+    reason: redactGoalText(stage.reason || "", 800),
+    summary: redactGoalText(stage.summary || "", 1200),
+    error: redactGoalText(stage.error || "", 800),
+    round: Number.isInteger(stage.round) ? stage.round : 0,
+    queueId: typeof stage.queueId === "string" ? stage.queueId : "",
+    jobId: typeof stage.jobId === "string" ? stage.jobId : "",
+    logPath: redactGoalText(stage.logPath || "", 500),
+    startedAt: stage.startedAt ?? null,
+    finishedAt: stage.finishedAt ?? null,
+  };
+  if (options.isolated !== undefined) {
+    output.isolated = Boolean(options.isolated);
+  } else if (stage.isolated !== undefined) {
+    output.isolated = Boolean(stage.isolated);
+  }
+  return output;
+}
+
+function goalReportStageList(list, options = {}, maxItems = 20) {
+  return (Array.isArray(list) ? list : [])
+    .slice(-maxItems)
+    .map((item) => goalReportStage(item, options))
+    .filter(Boolean);
+}
+
+function goalReportDecision(decision) {
+  if (!decision || typeof decision !== "object") return null;
+  return {
+    required: decision.required !== false,
+    automatic: Boolean(decision.automatic),
+    reason: redactGoalText(decision.reason || "", 1200),
+    round: Number.isInteger(decision.round) ? decision.round : null,
+    maxRounds: Number.isInteger(decision.maxRounds)
+      ? decision.maxRounds
+      : null,
+    source: redactGoalText(decision.source || "", 80),
+    verdict: redactGoalText(decision.verdict || "", 40),
+    summary: redactGoalText(decision.summary || "", 1200),
+    evidence: goalReportEvidenceList(decision.evidence),
+    recordedAt: decision.recordedAt ?? null,
+  };
+}
+
+function goalReportImplementation(implementation) {
+  if (!implementation || typeof implementation !== "object") return null;
+  return {
+    summary: redactGoalText(implementation.summary || "", 1200),
+    logPath: redactGoalText(implementation.logPath || "", 500),
+    queueId:
+      typeof implementation.queueId === "string" ? implementation.queueId : "",
+    jobId: typeof implementation.jobId === "string" ? implementation.jobId : "",
+    round: Number.isInteger(implementation.round) ? implementation.round : 0,
+    finishedAt: implementation.finishedAt ?? null,
+  };
+}
+
+function goalReportFailure(failure) {
+  if (!failure || typeof failure !== "object") return null;
+  return {
+    source: redactGoalText(failure.source || "", 80),
+    round: Number.isInteger(failure.round) ? failure.round : 0,
+    reason: redactGoalText(failure.reason || "", 800),
+    verdict: redactGoalText(failure.verdict || "", 40),
+    summary: redactGoalText(failure.summary || "", 1200),
+    evidence: goalReportEvidenceList(failure.evidence),
+    queueId: typeof failure.queueId === "string" ? failure.queueId : "",
+    jobId: typeof failure.jobId === "string" ? failure.jobId : "",
+    logPath: redactGoalText(failure.logPath || "", 500),
+    finishedAt: failure.finishedAt ?? null,
+  };
+}
+
+function goalReportReworkHistory(list, maxItems = 20) {
+  return (Array.isArray(list) ? list : [])
+    .slice(-maxItems)
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      return {
+        round: Number.isInteger(item.round) ? item.round : 0,
+        source: redactGoalText(item.source || "", 80),
+        reason: redactGoalText(item.reason || "", 800),
+        verdict: redactGoalText(item.verdict || "", 40),
+        summary: redactGoalText(item.summary || "", 1200),
+        queueId: typeof item.queueId === "string" ? item.queueId : "",
+        jobId: typeof item.jobId === "string" ? item.jobId : "",
+        logPath: redactGoalText(item.logPath || "", 500),
+        createdAt: item.createdAt ?? null,
+        finishedAt: item.finishedAt ?? null,
+      };
+    })
+    .filter(Boolean);
+}
+
+function goalReportTask(task) {
+  const source = task && typeof task === "object" ? task : {};
+  const round = Number.isInteger(source.round) ? source.round : 0;
+  const reworkCount = Number.isInteger(source.reworkCount)
+    ? source.reworkCount
+    : round;
+  return {
+    taskId: typeof source.taskId === "string" ? source.taskId : "",
+    title: redactGoalText(source.title || "", 500),
+    description: redactGoalText(source.description || "", 1200),
+    role: typeof source.role === "string" ? source.role : "",
+    tier: typeof source.tier === "string" ? source.tier : "",
+    status:
+      typeof source.status === "string" && source.status
+        ? source.status
+        : "pending",
+    dependsOn: Array.isArray(source.dependsOn)
+      ? source.dependsOn.map((item) => String(item))
+      : [],
+    queueId: typeof source.queueId === "string" ? source.queueId : "",
+    jobId: typeof source.jobId === "string" ? source.jobId : "",
+    phase:
+      typeof source.phase === "string" && source.phase
+        ? source.phase
+        : "implementation",
+    round,
+    reworkCount,
+    maxReworkRounds: goalTaskReworkLimit(source),
+    lastVerdict: redactGoalText(source.lastVerdict || "", 40),
+    error: redactGoalText(source.error || "", 1200),
+    summary: redactGoalText(source.summary || "", 1200),
+    blockedReason: redactGoalText(source.blockedReason || "", 1200),
+    skipReason: redactGoalText(source.skipReason || "", 1200),
+    decision: goalReportDecision(source.decision),
+    verification: goalReportStage(source.verification),
+    review: goalReportStage(source.review),
+    implementation: goalReportImplementation(source.implementation),
+    lastFailure: goalReportFailure(source.lastFailure),
+    reworkHistory: goalReportReworkHistory(source.reworkHistory),
+    verificationHistory: goalReportStageList(source.verificationHistory),
+    reviewHistory: goalReportStageList(source.reviewHistory),
+    logPath: redactGoalText(source.logPath || "", 500),
+    reportPath: redactGoalText(source.reportPath || "", 500),
+    evidence: goalReportEvidenceList(source.evidence),
+    startedAt: source.startedAt ?? null,
+    finishedAt: source.finishedAt ?? null,
+  };
+}
+
+function goalReportWake(goal) {
+  return {
+    status: redactGoalText(
+      goal?.wakeStatus || "not_attempted",
+      80,
+    ),
+    agent: redactGoalText(goal?.wakeAgent || "", 80),
+    error: redactGoalText(goal?.wakeError || "", 1000),
+    finishedAt: goal?.wakeFinishedAt ?? null,
+  };
+}
+
+function goalReportShutdown(goal, platform = process.platform) {
+  const enabled = goal?.stopPolicy?.shutdown === true;
+  const authorized = Boolean(goal?.shutdownAuthorizedAt);
+  const stored =
+    goal?.shutdown && typeof goal.shutdown === "object" ? goal.shutdown : null;
+  let status = stored?.status || "";
+  if (!status) {
+    status = !enabled
+      ? "not_requested"
+      : !authorized
+        ? "not_authorized"
+        : "not_started";
+  }
+  return {
+    enabled,
+    authorized,
+    authorizedAt: goal?.shutdownAuthorizedAt || null,
+    status: redactGoalText(status, 80),
+    requestedAt: stored?.requestedAt ?? null,
+    finishedAt: stored?.finishedAt ?? null,
+    error: redactGoalText(stored?.error || "", 1000),
+    platform: stored?.platform || platform,
+    program: redactGoalText(stored?.program || "", 200),
+    args: Array.isArray(stored?.args)
+      ? stored.args.map((item) => redactGoalText(item, 200)).slice(0, 10)
+      : [],
+    dryRun: Boolean(stored?.dryRun),
+    recoveredFromPending: Boolean(stored?.recoveredFromPending),
+  };
+}
+
+function buildGoalReport(goal, options = {}) {
+  const source = goal && typeof goal === "object" ? goal : {};
+  const rawTasks = Array.isArray(source.tasks) ? source.tasks : [];
+  const final =
+    options.final !== undefined
+      ? Boolean(options.final)
+      : GOAL_TERMINAL_STATUSES.has(source.status);
+  const status =
+    typeof options.status === "string" && options.status
+      ? options.status
+      : source.status || "";
+  const finishedAt =
+    options.finishedAt !== undefined
+      ? options.finishedAt
+      : source.finishedAt ?? null;
+  const reportTasks = rawTasks.map(goalReportTask);
+  const verification = [];
+  const review = [];
+  for (let index = 0; index < rawTasks.length; index += 1) {
+    const raw = rawTasks[index];
+    const task = reportTasks[index];
+    const latestVerification =
+      task.verification ||
+      (task.verificationHistory.length
+        ? task.verificationHistory[task.verificationHistory.length - 1]
+        : null);
+    if (latestVerification) {
+      verification.push({
+        taskId: task.taskId,
+        title: task.title,
+        role: task.role,
+        tier: task.tier,
+        taskStatus: task.status,
+        status: latestVerification.status,
+        verdict: latestVerification.verdict,
+        round: latestVerification.round,
+        reason: latestVerification.reason,
+        summary: latestVerification.summary,
+        error: latestVerification.error,
+        logPath: latestVerification.logPath,
+        queueId: latestVerification.queueId,
+        jobId: latestVerification.jobId,
+        finishedAt: latestVerification.finishedAt,
+      });
+    }
+    const latestReview =
+      task.review ||
+      (task.reviewHistory.length
+        ? task.reviewHistory[task.reviewHistory.length - 1]
+        : null);
+    if (latestReview) {
+      review.push({
+        taskId: task.taskId,
+        title: task.title,
+        role: task.role,
+        tier: task.tier,
+        taskStatus: task.status,
+        status: latestReview.status,
+        verdict: latestReview.verdict,
+        round: latestReview.round,
+        isolated: Boolean(latestReview.isolated),
+        reason: latestReview.reason,
+        summary: latestReview.summary,
+        error: latestReview.error,
+        logPath: latestReview.logPath,
+        queueId: latestReview.queueId,
+        jobId: latestReview.jobId,
+        finishedAt: latestReview.finishedAt,
+      });
+    }
+  }
+  const blocked = reportTasks
+    .filter((task) => task.status === "blocked")
+    .map((task) => ({
+      taskId: task.taskId,
+      title: task.title,
+      reason: task.blockedReason || "blocked",
+    }));
+  const needsDecision = reportTasks
+    .filter((task) => task.status === "needs_decision")
+    .map((task) => ({
+      taskId: task.taskId,
+      title: task.title,
+      reason:
+        task.decision?.reason ||
+        task.skipReason ||
+        task.error ||
+        "needs decision",
+      decision: task.decision,
+    }));
+  const unverified = [];
+  for (let index = 0; index < rawTasks.length; index += 1) {
+    const raw = rawTasks[index];
+    const task = reportTasks[index];
+    if (task.status !== "done") {
+      let reason = task.error || task.summary || task.status;
+      if (task.status === "needs_decision") {
+        reason = task.decision?.reason || task.skipReason || reason;
+      } else if (task.status === "blocked") {
+        reason = task.blockedReason || reason;
+      } else if (task.status === "skipped") {
+        reason = task.skipReason || reason;
+      } else if (task.status === "pending" || task.status === "running") {
+        reason = `Task is ${task.status} (${task.phase}).`;
+      }
+      unverified.push({
+        taskId: task.taskId,
+        title: task.title,
+        status: task.status,
+        phase: task.phase,
+        reason: redactGoalText(reason, 800),
+      });
+    } else if (
+      goalTaskUsesAutoStages(raw) &&
+      !(
+        task.verification?.verdict === "PASS" &&
+        task.review?.verdict === "PASS"
+      )
+    ) {
+      unverified.push({
+        taskId: task.taskId,
+        title: task.title,
+        status: task.status,
+        phase: task.phase,
+        reason: "Missing passing verifier/reviewer verdict for this tier.",
+      });
+    }
+  }
+  const artifacts = reportTasks
+    .filter(
+      (task) =>
+        task.reportPath ||
+        task.logPath ||
+        (Array.isArray(task.evidence) && task.evidence.length > 0),
+    )
+    .map((task) => ({
+      taskId: task.taskId,
+      title: task.title,
+      reportPath: task.reportPath,
+      logPath: task.logPath,
+      evidence: task.evidence,
+    }));
+  const nextSteps = [];
+  for (const task of reportTasks) {
+    if (task.status === "needs_decision") {
+      nextSteps.push(
+        redactGoalText(
+          `Resolve needs_decision for task ${task.taskId} (${task.title}): ${
+            task.decision?.reason || task.skipReason || "decision required"
+          }`,
+          500,
+        ),
+      );
+    } else if (task.status === "blocked") {
+      nextSteps.push(
+        redactGoalText(
+          `Unblock task ${task.taskId} (${task.title}): ${
+            task.blockedReason || "blocked"
+          }`,
+          500,
+        ),
+      );
+    } else if (task.status === "failed") {
+      nextSteps.push(
+        redactGoalText(
+          `Inspect failed task ${task.taskId} (${task.title}): ${
+            task.error || task.summary || "failed"
+          }`,
+          500,
+        ),
+      );
+    } else if (task.status === "cancelled") {
+      nextSteps.push(
+        redactGoalText(
+          `Review cancelled task ${task.taskId} (${task.title}): ${
+            task.error || task.summary || "cancelled"
+          }`,
+          500,
+        ),
+      );
+    } else if (task.status === "skipped") {
+      nextSteps.push(
+        redactGoalText(
+          `Review skipped task ${task.taskId} (${task.title}): ${
+            task.skipReason || "skipped"
+          }`,
+          500,
+        ),
+      );
+    } else if (task.status === "pending" || task.status === "running") {
+      nextSteps.push(
+        redactGoalText(
+          `Wait for task ${task.taskId} (${task.title}) to finish (${task.status}/${task.phase})`,
+          500,
+        ),
+      );
+    } else if (task.status === "done") {
+      const missing = unverified.find((item) => item.taskId === task.taskId);
+      if (missing) {
+        nextSteps.push(
+          redactGoalText(
+            `Verify/review task ${task.taskId} (${task.title}): ${missing.reason}`,
+            500,
+          ),
+        );
+      }
+    }
+  }
+  return {
+    reportVersion: GOAL_REPORT_VERSION,
+    final,
+    goalId: typeof source.goalId === "string" ? source.goalId : "",
+    title: redactGoalText(source.title || "", 500),
+    objective: redactGoalText(source.objective || "", 4000),
+    status,
+    startedAt: source.startedAt ?? null,
+    finishedAt,
+    deadline: source.deadline ?? null,
+    deadlineMode: goalDeadlineMode(source),
+    stopPolicy: goalReportStopPolicy(source),
+    decisionPolicy: goalReportDecisionPolicy(source),
+    taskCounts: goalTaskCounts(rawTasks),
+    tasks: reportTasks,
+    verification,
+    review,
+    blocked,
+    needsDecision,
+    nextSteps,
+    artifacts,
+    unverified,
+    wake: goalReportWake(source),
+    shutdown: goalReportShutdown(source),
+  };
+}
+
+function goalReport(goal, options = {}) {
+  return buildGoalReport(goal, options);
+}
+
+function sanitizeGoalOutputText(value, maxChars = 4000) {
+  const redacted = redactGoalSensitive(value);
+  if (redacted.length <= maxChars) return redacted;
+  return `${redacted.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function sanitizeGoalOutputValue(value, depth = 0) {
+  if (depth > 20) return null;
+  if (typeof value === "string") return sanitizeGoalOutputText(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeGoalOutputValue(item, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    const output = {};
+    for (const [key, item] of Object.entries(value)) {
+      output[key] = sanitizeGoalOutputValue(item, depth + 1);
+    }
+    return output;
+  }
+  return value;
+}
+
+function sanitizeGoalForOutput(goal) {
+  const safe = sanitizeGoalOutputValue(goal);
+  return safe && typeof safe === "object" && !Array.isArray(safe) ? safe : {};
+}
+
+function formatGoalReportMarkdown(report) {
+  const r = report || {};
+  const lines = [];
+  const add = (line = "") => lines.push(line);
+  add(`# Goal 报告：${r.goalId || ""}`);
+  add();
+  add("## 目标概览");
+  add(`- 标题：${r.title || ""}`);
+  add(`- 状态：${r.status || ""}${r.final ? "（终态）" : "（进行中）"}`);
+  add(`- 报告版本：${r.reportVersion ?? 1}`);
+  add(`- 目标：${r.objective || ""}`);
+  add(`- 开始时间：${r.startedAt || "-"}`);
+  add(`- 结束时间：${r.finishedAt || "-"}`);
+  add(`- 截止时间：${r.deadline || "无（完成即结束）"}（${r.deadlineMode || "all-terminal"}）`);
+  add(`- 停止策略：${JSON.stringify(r.stopPolicy || {})}`);
+  add(`- 决策策略：${JSON.stringify(r.decisionPolicy || {})}`);
+  add();
+  add("## 任务与计数");
+  add(
+    `计数：${Object.entries(r.taskCounts || {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join(", ")}`,
+  );
+  for (const task of r.tasks || []) {
+    const bits = [
+      `[${task.status}] ${task.taskId} (${task.role}/${task.tier}) ${task.title}`,
+      `phase=${task.phase}`,
+      `round=${task.round}/${task.maxReworkRounds}`,
+    ];
+    if (task.lastVerdict) bits.push(`verdict=${task.lastVerdict}`);
+    if (task.decision?.reason) bits.push(`decision=${task.decision.reason}`);
+    if (task.blockedReason) bits.push(`blocked=${task.blockedReason}`);
+    if (task.skipReason) bits.push(`skip=${task.skipReason}`);
+    if (task.error) bits.push(`error=${task.error}`);
+    add(`- ${bits.join(" | ")}`);
+  }
+  add();
+  add("## 验证与审查");
+  if ((r.verification || []).length === 0) add("- 验证：无");
+  for (const item of r.verification || []) {
+    add(
+      `- 验证 ${item.taskId}：${item.status || "-"} / verdict=${item.verdict || "-"} / round=${item.round}${item.reason ? ` / ${item.reason}` : ""}`,
+    );
+  }
+  if ((r.review || []).length === 0) add("- 审查：无");
+  for (const item of r.review || []) {
+    add(
+      `- 审查 ${item.taskId}：${item.status || "-"} / verdict=${item.verdict || "-"} / round=${item.round} / isolated=${Boolean(item.isolated)}${item.reason ? ` / ${item.reason}` : ""}`,
+    );
+  }
+  add();
+  add("## 阻塞");
+  if ((r.blocked || []).length === 0) add("- 无");
+  for (const item of r.blocked || []) {
+    add(`- ${item.taskId}（${item.title}）：${item.reason}`);
+  }
+  add();
+  add("## 待确认");
+  if ((r.needsDecision || []).length === 0) add("- 无");
+  for (const item of r.needsDecision || []) {
+    add(`- ${item.taskId}（${item.title}）：${item.reason}`);
+  }
+  add();
+  add("## 次日建议");
+  if ((r.nextSteps || []).length === 0) add("- 无待办");
+  for (const step of r.nextSteps || []) add(`- ${step}`);
+  add();
+  add("## 产物/日志");
+  if ((r.artifacts || []).length === 0) add("- 无");
+  for (const item of r.artifacts || []) {
+    add(
+      `- ${item.taskId}：report=${item.reportPath || "-"} / log=${item.logPath || "-"}${item.evidence?.length ? ` / evidence=${item.evidence.join(", ")}` : ""}`,
+    );
+  }
+  add();
+  add("## 未验证项");
+  if ((r.unverified || []).length === 0) add("- 无");
+  for (const item of r.unverified || []) {
+    add(`- ${item.taskId}（${item.title}）[${item.status}/${item.phase}]：${item.reason}`);
+  }
+  add();
+  add("## 唤醒/关机状态");
+  add(
+    `- 唤醒：status=${r.wake?.status || "-"} agent=${r.wake?.agent || "-"} finishedAt=${r.wake?.finishedAt || "-"}${r.wake?.error ? ` error=${r.wake.error}` : ""}`,
+  );
+  add(
+    `- 关机：enabled=${Boolean(r.shutdown?.enabled)} authorized=${Boolean(r.shutdown?.authorized)} status=${r.shutdown?.status || "-"} requestedAt=${r.shutdown?.requestedAt || "-"} finishedAt=${r.shutdown?.finishedAt || "-"}${r.shutdown?.error ? ` error=${r.shutdown.error}` : ""}`,
+  );
+  if (r.shutdown?.program || (r.shutdown?.args || []).length) {
+    add(
+      `- 关机计划：platform=${r.shutdown?.platform || "-"} program=${r.shutdown?.program || "-"} args=${(r.shutdown?.args || []).join(" ")} dryRun=${Boolean(r.shutdown?.dryRun)}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function renderGoalReportText(report) {
+  const r = report || {};
+  const lines = [];
+  const add = (line = "") => lines.push(line);
+  add(`Goal 报告：${r.goalId || ""}`);
+  add("== 目标概览 ==");
+  add(`标题：${r.title || ""}`);
+  add(`状态：${r.status || ""}${r.final ? "（终态）" : "（进行中）"}`);
+  add(`目标：${r.objective || ""}`);
+  add(`开始时间：${r.startedAt || "-"}`);
+  add(`结束时间：${r.finishedAt || "-"}`);
+  add(`截止时间：${r.deadline || "无（完成即结束）"}（${r.deadlineMode || "all-terminal"}）`);
+  add(`停止策略：${JSON.stringify(r.stopPolicy || {})}`);
+  add(`决策策略：${JSON.stringify(r.decisionPolicy || {})}`);
+  add("== 任务与计数 ==");
+  add(
+    `计数：${Object.entries(r.taskCounts || {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join(", ")}`,
+  );
+  for (const task of r.tasks || []) {
+    add(
+      `- [${task.status}] ${task.taskId} (${task.role}/${task.tier}) ${task.title} | phase=${task.phase} | round=${task.round}/${task.maxReworkRounds}${task.lastVerdict ? ` | verdict=${task.lastVerdict}` : ""}${task.decision?.reason ? ` | decision=${task.decision.reason}` : ""}${task.blockedReason ? ` | blocked=${task.blockedReason}` : ""}${task.skipReason ? ` | skip=${task.skipReason}` : ""}${task.error ? ` | error=${task.error}` : ""}`,
+    );
+  }
+  add("== 验证与审查 ==");
+  if ((r.verification || []).length === 0) add("验证：无");
+  for (const item of r.verification || []) {
+    add(
+      `- 验证 ${item.taskId}：${item.status || "-"} / verdict=${item.verdict || "-"} / round=${item.round}${item.reason ? ` / ${item.reason}` : ""}`,
+    );
+  }
+  if ((r.review || []).length === 0) add("审查：无");
+  for (const item of r.review || []) {
+    add(
+      `- 审查 ${item.taskId}：${item.status || "-"} / verdict=${item.verdict || "-"} / round=${item.round} / isolated=${Boolean(item.isolated)}${item.reason ? ` / ${item.reason}` : ""}`,
+    );
+  }
+  add("== 阻塞 ==");
+  if ((r.blocked || []).length === 0) add("无");
+  for (const item of r.blocked || []) add(`- ${item.taskId}（${item.title}）：${item.reason}`);
+  add("== 待确认 ==");
+  if ((r.needsDecision || []).length === 0) add("无");
+  for (const item of r.needsDecision || []) add(`- ${item.taskId}（${item.title}）：${item.reason}`);
+  add("== 次日建议 ==");
+  if ((r.nextSteps || []).length === 0) add("无待办");
+  for (const step of r.nextSteps || []) add(`- ${step}`);
+  add("== 产物/日志 ==");
+  if ((r.artifacts || []).length === 0) add("无");
+  for (const item of r.artifacts || []) {
+    add(
+      `- ${item.taskId}：report=${item.reportPath || "-"} / log=${item.logPath || "-"}${item.evidence?.length ? ` / evidence=${item.evidence.join(", ")}` : ""}`,
+    );
+  }
+  add("== 未验证项 ==");
+  if ((r.unverified || []).length === 0) add("无");
+  for (const item of r.unverified || []) {
+    add(`- ${item.taskId}（${item.title}）[${item.status}/${item.phase}]：${item.reason}`);
+  }
+  add("== 唤醒/关机状态 ==");
+  add(
+    `唤醒：status=${r.wake?.status || "-"} agent=${r.wake?.agent || "-"} finishedAt=${r.wake?.finishedAt || "-"}${r.wake?.error ? ` error=${r.wake.error}` : ""}`,
+  );
+  add(
+    `关机：enabled=${Boolean(r.shutdown?.enabled)} authorized=${Boolean(r.shutdown?.authorized)} status=${r.shutdown?.status || "-"} requestedAt=${r.shutdown?.requestedAt || "-"} finishedAt=${r.shutdown?.finishedAt || "-"}${r.shutdown?.error ? ` error=${r.shutdown.error}` : ""}`,
+  );
+  if (r.shutdown?.program || (r.shutdown?.args || []).length) {
+    add(
+      `关机计划：platform=${r.shutdown?.platform || "-"} program=${r.shutdown?.program || "-"} args=${(r.shutdown?.args || []).join(" ")} dryRun=${Boolean(r.shutdown?.dryRun)}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function goalShutdownInvocationProgramIsAbsolute(platform, program) {
+  if (typeof program !== "string" || !program.trim()) return false;
+  return platform === "win32"
+    ? path.win32.isAbsolute(program)
+    : path.posix.isAbsolute(program);
+}
+
+function isGoalShutdownInvocationSafe(invocation, platform) {
+  if (!invocation || invocation.supported !== true) return false;
+  if (!Array.isArray(invocation.args)) return false;
+  return goalShutdownInvocationProgramIsAbsolute(platform, invocation.program);
+}
+
+function buildGoalShutdownInvocation(platform = process.platform, options = {}) {
+  const env = options.env || process.env;
+  const exists =
+    typeof options.existsSync === "function"
+      ? options.existsSync
+      : (candidate) => fs.existsSync(candidate);
+  const unsupported = (reason) => ({
+    supported: false,
+    platform,
+    program: "",
+    args: [],
+    timeoutMs: 0,
+    reason,
+  });
+  if (platform === "win32") {
+    const rawRoot = env.SystemRoot || env.windir || "C:\\Windows";
+    const root =
+      typeof rawRoot === "string" && rawRoot.trim()
+        ? rawRoot.trim()
+        : "C:\\Windows";
+    if (!path.win32.isAbsolute(root)) {
+      return unsupported("Invalid Windows system root for shutdown.exe.");
+    }
+    const program = path.win32.join(root, "System32", "shutdown.exe");
+    if (!path.win32.isAbsolute(program) || !exists(program)) {
+      return unsupported("System shutdown.exe was not found under System32.");
+    }
+    return {
+      supported: true,
+      platform,
+      program,
+      args: ["/s", "/t", "60"],
+      timeoutMs: GOAL_SHUTDOWN_TIMEOUT_MS,
+    };
+  }
+  if (platform === "linux") {
+    for (const candidate of ["/usr/bin/systemctl", "/bin/systemctl"]) {
+      if (path.posix.isAbsolute(candidate) && exists(candidate)) {
+        return {
+          supported: true,
+          platform,
+          program: candidate,
+          args: ["poweroff", "--no-wall"],
+          timeoutMs: GOAL_SHUTDOWN_TIMEOUT_MS,
+        };
+      }
+    }
+    return unsupported("systemctl was not found at /usr/bin or /bin.");
+  }
+  return unsupported(`Shutdown is not supported on platform ${platform}.`);
+}
+
+function isGoalShutdownDryRun(env = process.env) {
+  const raw = String(env?.AISWITCH_COLLAB_SHUTDOWN_DRY_RUN || "")
+    .trim()
+    .toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+function goalShutdownAttempted(goal) {
+  const shutdown = goal?.shutdown;
+  if (!shutdown || typeof shutdown !== "object") return false;
+  if (shutdown.requestedAt || shutdown.finishedAt) return true;
+  return [
+    "pending",
+    "requested",
+    "dry_run",
+    "failed",
+    "unsupported",
+    "not_authorized",
+    "skipped",
+  ].includes(shutdown.status);
+}
+
+function shouldRunGoalShutdown(goal, env = process.env) {
+  if (!goal || !GOAL_TERMINAL_STATUSES.has(goal.status)) {
+    return { ok: false, reason: "not_terminal" };
+  }
+  if (goal.stopPolicy?.shutdown !== true) {
+    return { ok: false, reason: "not_requested" };
+  }
+  if (!goal.shutdownAuthorizedAt) {
+    return { ok: false, reason: "not_authorized" };
+  }
+  if (goal.shutdown?.status === "pending") {
+    return { ok: false, reason: "pending_recovery" };
+  }
+  if (goalShutdownAttempted(goal)) {
+    return { ok: false, reason: "already_attempted" };
+  }
+  return { ok: true, reason: "allowed" };
+}
+
+function recoverPendingGoalShutdown(goal, now = new Date().toISOString()) {
+  if (!goal || goal.shutdown?.status !== "pending") return false;
+  goal.shutdown = {
+    ...goal.shutdown,
+    status: "failed",
+    finishedAt: now,
+    error: redactGoalText(
+      "Shutdown attempt was interrupted before completion; not retried.",
+      1000,
+    ),
+    recoveredFromPending: true,
+  };
+  goal.updatedAt = now;
+  if (goal.finalReport) {
+    goal.finalReport = buildGoalReport(goal, { final: true });
+  }
+  return true;
+}
+
+function goalShutdownRunnerSucceeded(result) {
+  if (!result || typeof result !== "object") return false;
+  if (result.ok === true) return true;
+  if (result.ok === false) return false;
+  if (result.error) return false;
+  return result.status === 0;
+}
+
+function runGoalShutdownHook(goal, options = {}) {
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const now = options.now || new Date().toISOString();
+  const invocation = buildGoalShutdownInvocation(platform, {
+    env: options.systemEnv || env,
+    existsSync: options.existsSync,
+  });
+  const dryRun =
+    options.dryRun !== undefined
+      ? Boolean(options.dryRun)
+      : isGoalShutdownDryRun(env);
+  const base = {
+    enabled: true,
+    authorized: true,
+    authorizedAt: goal?.shutdownAuthorizedAt || null,
+    requestedAt: now,
+    finishedAt: null,
+    error: "",
+    platform: invocation.platform,
+    program: invocation.program,
+    args: [...invocation.args],
+    dryRun,
+  };
+  if (!invocation.supported) {
+    goal.shutdown = {
+      ...base,
+      status: "unsupported",
+      finishedAt: now,
+      error: redactGoalText(
+        invocation.reason || `Shutdown is not supported on platform ${platform}.`,
+        1000,
+      ),
+    };
+    return goal.shutdown;
+  }
+  if (!isGoalShutdownInvocationSafe(invocation, platform)) {
+    goal.shutdown = {
+      ...base,
+      status: "failed",
+      finishedAt: now,
+      error:
+        "Refusing to run shutdown command with a non-absolute program path.",
+    };
+    return goal.shutdown;
+  }
+  if (dryRun) {
+    goal.shutdown = {
+      ...base,
+      status: "dry_run",
+      finishedAt: now,
+      error: "",
+    };
+    return goal.shutdown;
+  }
+  let result;
+  try {
+    if (typeof options.runner === "function") {
+      result = options.runner(invocation, {
+        platform,
+        env,
+        timeoutMs: invocation.timeoutMs,
+      });
+    } else {
+      result = spawnSync(invocation.program, invocation.args, {
+        shell: false,
+        windowsHide: true,
+        timeout: invocation.timeoutMs,
+        encoding: "utf8",
+      });
+    }
+  } catch (error) {
+    goal.shutdown = {
+      ...base,
+      status: "failed",
+      finishedAt: now,
+      error: redactGoalText(error?.message || String(error), 1000),
+    };
+    return goal.shutdown;
+  }
+  if (goalShutdownRunnerSucceeded(result)) {
+    goal.shutdown = {
+      ...base,
+      status: "requested",
+      finishedAt: now,
+      error: "",
+    };
+    return goal.shutdown;
+  }
+  let errorMessage = "";
+  if (result?.error) {
+    const code = result.error.code || "";
+    const message = result.error.message || String(result.error);
+    errorMessage =
+      code === "ETIMEDOUT" || /timed out/i.test(String(message))
+        ? `Shutdown command timed out after ${invocation.timeoutMs}ms`
+        : message;
+  } else if (typeof result?.error === "string") {
+    errorMessage = result.error;
+  } else if (result?.stderr) {
+    errorMessage = String(result.stderr).trim();
+  } else if (result?.stdout) {
+    errorMessage = String(result.stdout).trim();
+  } else if (typeof result?.status === "number") {
+    errorMessage = `Shutdown command exited with code ${result.status}`;
+  } else if (result?.message) {
+    errorMessage = String(result.message);
+  }
+  if (!errorMessage) errorMessage = "Shutdown command failed.";
+  goal.shutdown = {
+    ...base,
+    status: "failed",
+    finishedAt: now,
+    error: redactGoalText(errorMessage, 1000),
+  };
+  return goal.shutdown;
+}
+
+function maybeRunGoalShutdown(project, state, goal, options = {}) {
+  if (!goal || typeof goal !== "object") return false;
+  const now = options.now || new Date().toISOString();
+  if (goal.shutdown?.status === "pending") {
+    if (recoverPendingGoalShutdown(goal, now)) {
+      writeGoalState(project, state);
+    }
+    return false;
+  }
+  const env = options.env || process.env;
+  const decision = shouldRunGoalShutdown(goal, env);
+  if (!decision.ok) {
+    if (!goal.shutdown || (!goal.shutdown.status && !goal.shutdown.requestedAt)) {
+      const enabled = goal.stopPolicy?.shutdown === true;
+      const authorized = Boolean(goal.shutdownAuthorizedAt);
+      goal.shutdown = {
+        enabled,
+        authorized,
+        authorizedAt: goal.shutdownAuthorizedAt || null,
+        status: !enabled
+          ? "not_requested"
+          : !authorized
+            ? "not_authorized"
+            : "not_started",
+        requestedAt: null,
+        finishedAt: null,
+        error: "",
+        platform: options.platform || process.platform,
+        program: "",
+        args: [],
+        dryRun: false,
+      };
+      goal.updatedAt = now;
+      if (goal.finalReport) {
+        goal.finalReport = buildGoalReport(goal, { final: true });
+      }
+      writeGoalState(project, state);
+    }
+    return false;
+  }
+  const platform = options.platform || process.platform;
+  const invocation = buildGoalShutdownInvocation(platform, {
+    env: options.systemEnv || env,
+    existsSync: options.existsSync,
+  });
+  const dryRun =
+    options.dryRun !== undefined
+      ? Boolean(options.dryRun)
+      : isGoalShutdownDryRun(env);
+  goal.shutdown = {
+    enabled: true,
+    authorized: true,
+    authorizedAt: goal.shutdownAuthorizedAt || null,
+    status: "pending",
+    requestedAt: now,
+    finishedAt: null,
+    error: "",
+    platform: invocation.platform,
+    program: invocation.program,
+    args: [...invocation.args],
+    dryRun,
+  };
+  goal.updatedAt = now;
+  if (goal.finalReport) {
+    goal.finalReport = buildGoalReport(goal, { final: true });
+  }
+  // Persist the pending attempt marker before invoking the fixed command so a
+  // crash can never cause a second shutdown attempt on resume.
+  writeGoalState(project, state);
+  runGoalShutdownHook(goal, {
+    ...options,
+    platform,
+    env,
+    now,
+    dryRun,
+  });
+  goal.updatedAt = new Date().toISOString();
+  if (goal.finalReport) {
+    goal.finalReport = buildGoalReport(goal, { final: true });
+  }
+  writeGoalState(project, state);
+  return (
+    goal.shutdown?.status === "requested" ||
+    goal.shutdown?.status === "dry_run"
+  );
+}
+
+function buildGoalFinalSummary(goal, status) {
+  const counts = goalTaskCounts(goal.tasks);
+  const parts = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => `${key}=${count}`);
+  return `Goal ${goal.goalId} ${status} (${parts.join(", ")})`;
+}
+
+function buildGoalFinalWakePrompt(goal, finalStatus = goal.status) {
+  const report = buildGoalReport(goal, {
+    final: true,
+    status: finalStatus,
+  });
+  const lines = [
+    "[aiswitch-collab] Goal final completion event — this is not a new user task.",
+    `Goal ${report.goalId} (${report.title}) finished with status: ${report.status}.`,
+    `Objective: ${report.objective}`,
+    `Deadline: ${report.deadline || "none"}`,
+    `Task counts: ${Object.entries(report.taskCounts || {})
+      .map(([key, count]) => `${key}=${count}`)
+      .join(", ")}`,
+    "Tasks:",
+  ];
+  for (const task of report.tasks || []) {
+    const detail = truncateText(task.error || task.summary || "", 200);
+    const extra = [];
+    if (detail) extra.push(detail);
+    if (task.decision?.reason) extra.push(`decision: ${task.decision.reason}`);
+    if (task.blockedReason) extra.push(`blocked: ${task.blockedReason}`);
+    const stages = [];
+    if (task.phase) stages.push(`phase=${task.phase}`);
+    if (Number.isInteger(task.round)) stages.push(`round=${task.round}`);
+    if (task.verification?.verdict) {
+      stages.push(`verify=${task.verification.verdict}`);
+    }
+    if (task.review?.verdict) stages.push(`review=${task.review.verdict}`);
+    lines.push(
+      `- ${task.taskId} [${task.role}/${task.tier}] ${task.status}${stages.length ? ` (${stages.join(", ")})` : ""}${extra.length ? ` — ${extra.join("; ")}` : ""}${task.logPath ? ` (log: ${task.logPath})` : ""}`,
+    );
+  }
+  if ((report.verification || []).length > 0) {
+    lines.push(
+      `Verification: ${report.verification
+        .map((item) => `${item.taskId}=${item.verdict || item.status || "-"}`)
+        .join(", ")}`,
+    );
+  }
+  if ((report.review || []).length > 0) {
+    lines.push(
+      `Review: ${report.review
+        .map((item) => `${item.taskId}=${item.verdict || item.status || "-"}`)
+        .join(", ")}`,
+    );
+  }
+  if ((report.blocked || []).length > 0) {
+    lines.push(
+      `Blocked: ${report.blocked
+        .map((item) => `${item.taskId} (${item.reason})`)
+        .join("; ")}`,
+    );
+  }
+  if ((report.needsDecision || []).length > 0) {
+    lines.push(
+      `Needs decision: ${report.needsDecision
+        .map((item) => `${item.taskId} (${item.reason})`)
+        .join("; ")}`,
+    );
+  }
+  if ((report.nextSteps || []).length > 0) {
+    lines.push("Next steps:");
+    for (const step of report.nextSteps) lines.push(`- ${step}`);
+  }
+  if ((report.unverified || []).length > 0) {
+    lines.push(
+      `Unverified: ${report.unverified
+        .map((item) => `${item.taskId} (${item.reason})`)
+        .join("; ")}`,
+    );
+  }
+  lines.push(
+    `Wake: status=${report.wake.status}${report.wake.error ? ` error=${report.wake.error}` : ""}`,
+  );
+  lines.push(
+    `Shutdown: enabled=${Boolean(report.shutdown.enabled)} authorized=${Boolean(report.shutdown.authorized)} status=${report.shutdown.status}`,
+  );
+  if (goal.summary) lines.push(`Summary: ${goal.summary}`);
+  lines.push(
+    "Report the final Goal status and task summary to the user. Do not treat this as a new user request and do not start new Goal tasks automatically.",
+  );
+  return lines.join("\n");
+}
+
+function sendGoalFinalWake(project, goal, finalStatus = goal.status) {
+  if (
+    goal.wakeFinishedAt ||
+    ["success", "failed", "unavailable", "skipped"].includes(goal.wakeStatus)
+  ) {
+    return { woken: false, wakeStatus: goal.wakeStatus || "skipped" };
+  }
+  const main =
+    goal.mainAgent && goal.mainSessionId
+      ? { agent: goal.mainAgent, sessionId: goal.mainSessionId }
+      : detectMainAgent(process.env);
+  const finishedAt = new Date().toISOString();
+  if (!main?.agent || !main?.sessionId) {
+    goal.wakeStatus = "unavailable";
+    goal.wakeAgent = main?.agent || "";
+    goal.wakeError = "Main agent session not detected for Goal final wake.";
+    goal.wakeFinishedAt = finishedAt;
+    goal.updatedAt = finishedAt;
+    return { woken: false, wakeStatus: "unavailable" };
+  }
+  let wake;
+  try {
+    wake = runWakeWithPrompt(
+      {
+        agent: main.agent,
+        sessionId: main.sessionId,
+        prompt: buildGoalFinalWakePrompt(goal, finalStatus),
+        cwd: project,
+      },
+      process.env,
+    );
+  } catch (error) {
+    wake = { ok: false, error: error?.message || String(error) };
+  }
+  goal.wakeStatus = wake.ok ? "success" : "failed";
+  goal.wakeAgent = main.agent;
+  goal.wakeError = wake.ok
+    ? ""
+    : truncateText(wake.error || "Wake command failed", 1000);
+  goal.wakeFinishedAt = finishedAt;
+  goal.updatedAt = finishedAt;
+  return { woken: true, wakeStatus: goal.wakeStatus, wakeError: goal.wakeError };
+}
+
+function finalizeGoalLocked(project, state, goal, status, nowMs) {
+  const now = new Date().toISOString();
+  const wakeAlreadyAttempted =
+    Boolean(goal.wakeFinishedAt) ||
+    ["success", "failed", "unavailable", "skipped"].includes(goal.wakeStatus);
+  if (!wakeAlreadyAttempted) {
+    // Persist a finalize intent + wake claim before running the wake command.
+    // Keep status "running" until the wake returns so observers never see a
+    // terminal Goal before its single final wake has completed; if the process
+    // dies mid-wake, resume sees finalizePendingStatus and completes without
+    // sending a duplicate wake.
+    goal.finalizePendingStatus = status;
+    goal.wakeStatus = "pending";
+    goal.finalWakeClaimedAt = now;
+    goal.updatedAt = now;
+    writeGoalState(project, state);
+    sendGoalFinalWake(project, goal, status);
+  }
+  goal.status = status;
+  goal.finishedAt = now;
+  goal.updatedAt = new Date().toISOString();
+  goal.stopping = false;
+  delete goal.finalizePendingStatus;
+  goal.summary = buildGoalFinalSummary(goal, status);
+  goal.finalReport = buildGoalReport(goal, { final: true });
+  // Persist terminal state and the complete report before any optional
+  // shutdown attempt.
+  writeGoalState(project, state);
+  try {
+    maybeRunGoalShutdown(project, state, goal);
+  } catch {}
+  return goal;
+}
+
+function goalEntryDispatchAllowed(project, goalId, nowMs = Date.now()) {
+  if (!goalId) return true;
+  const result = readGoalState(project);
+  if (!result.ok) return false;
+  const goal = result.state.goals.find((item) => item.goalId === goalId);
+  if (!goal || goal.status !== "running") return false;
+  if (goal.deadline) {
+    const deadlineMs = Date.parse(goal.deadline);
+    if (Number.isFinite(deadlineMs) && nowMs >= deadlineMs) return false;
+  }
+  return true;
+}
+
+async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
+  let changed = false;
+  if (GOAL_TERMINAL_STATUSES.has(goal.status) || goal.status !== "running") {
+    return { changed: false, goal };
+  }
+  if (goal.finalizePendingStatus) {
+    if (!goal.wakeFinishedAt) {
+      goal.wakeStatus = "failed";
+      goal.wakeError =
+        "Final wake was interrupted before completion; not retried to avoid duplicate wake.";
+      goal.wakeFinishedAt = new Date().toISOString();
+    }
+    finalizeGoalLocked(
+      project,
+      state,
+      goal,
+      goal.finalizePendingStatus,
+      nowMs,
+    );
+    return { changed: true, goal };
+  }
+  reconcileQueue(project);
+  let pendingDispatchTried = false;
+  for (let pass = 0; pass < 25; pass += 1) {
+    const now = new Date().toISOString();
+    const queueEntries = readQueueEntries(project);
+    for (const task of goal.tasks) {
+      if (syncGoalTaskFromQueue(project, goal, task, queueEntries, now)) {
+        changed = true;
+      }
+    }
+    if (propagateGoalBlocked(goal, now)) changed = true;
+
+    const currentNowMs = Math.max(nowMs, Date.now());
+    const deadline = applyGoalDeadlinePolicy(
+      project,
+      goal,
+      readQueueEntries(project),
+      currentNowMs,
+      now,
+    );
+    if (deadline.queueChanged || deadline.taskChanged) changed = true;
+    if (deadline.expired) {
+      if (deadline.stillRunning) {
+        goal.updatedAt = now;
+        writeGoalState(project, state);
+        return { changed: true, goal };
+      }
+      // Final resync before writing the terminal deadline snapshot.
+      const finalNow = new Date().toISOString();
+      const latestEntries = readQueueEntries(project);
+      for (const task of goal.tasks) {
+        if (GOAL_TASK_TERMINAL_STATUSES.has(task.status)) continue;
+        if (syncGoalTaskFromQueue(project, goal, task, latestEntries, finalNow)) {
+          changed = true;
+        }
+      }
+      // A final resync may advance an auto task to a pending stage (for example
+      // verifier PASS -> reviewing pending with no queue entry yet). Re-apply
+      // the deadline pending policy so deadline_reached never leaves such a
+      // task pending without a decision/block marker.
+      const deadlineAfterResync = applyGoalDeadlinePolicy(
+        project,
+        goal,
+        readQueueEntries(project),
+        currentNowMs,
+        finalNow,
+      );
+      if (deadlineAfterResync.queueChanged || deadlineAfterResync.taskChanged) {
+        changed = true;
+      }
+      const finalEntries = readQueueEntries(project);
+      const stillRunningNow = goal.tasks.some((task) => {
+        if (task.status !== "running") return false;
+        const entry = goalQueueEntryForTask(goal, task, finalEntries);
+        return !entry || entry.status === "running";
+      });
+      if (stillRunningNow) {
+        goal.updatedAt = finalNow;
+        writeGoalState(project, state);
+        return { changed: true, goal };
+      }
+      finalizeGoalLocked(project, state, goal, "deadline_reached", currentNowMs);
+      return { changed: true, goal };
+    }
+
+    const entriesNow = readQueueEntries(project);
+    const readyTasks = goal.tasks.filter((task) => {
+      if (task.status !== "pending" || task.queueId) return false;
+      if ((task.phase || "implementation") !== "implementation") return false;
+      if (goalQueueEntryForTask(goal, task, entriesNow)) return false;
+      const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+      return deps.every((depId) => goalTaskById(goal, depId)?.status === "done");
+    });
+    let enqueuedAny = false;
+    for (const task of readyTasks) {
+      const result = enqueueGoalTask(project, goal, task, entriesNow, now);
+      if (result.changed) changed = true;
+      if (result.created) enqueuedAny = true;
+      if (result.error) changed = true;
+    }
+    const phaseEntriesNow = readQueueEntries(project);
+    for (const task of goal.tasks) {
+      if (!goalTaskUsesAutoStages(task)) continue;
+      if (GOAL_TASK_TERMINAL_STATUSES.has(task.status)) continue;
+      if (task.status !== "pending" || task.blockedReason) continue;
+      const expectedPhase = goalTaskExpectedEntryPhase(task);
+      if (!expectedPhase || expectedPhase === "implementation") continue;
+      if (goalQueueEntryForTask(goal, task, phaseEntriesNow)) continue;
+      const result = enqueueGoalGeneratedTask(
+        project,
+        goal,
+        task,
+        phaseEntriesNow,
+        now,
+      );
+      if (result.changed) changed = true;
+      if (result.created) enqueuedAny = true;
+      if (result.error) changed = true;
+    }
+    const pendingGoalEntries = readQueueEntries(project).filter(
+      (entry) =>
+        entry.goalId === goal.goalId &&
+        entry.status === "pending" &&
+        !entry.cancelRequested &&
+        !entry.goalDeadlineKept &&
+        !entry.blocked,
+    );
+    const shouldDispatch =
+      enqueuedAny || (pendingGoalEntries.length > 0 && !pendingDispatchTried);
+    if (shouldDispatch) {
+      if (enqueuedAny) {
+        goal.updatedAt = now;
+        writeGoalState(project, state);
+      }
+      await dispatchQueue(project, { skipGoalAdvance: true });
+      if (enqueuedAny || pendingGoalEntries.length > 0) {
+        pendingDispatchTried = true;
+      }
+      continue;
+    }
+    break;
+  }
+
+  const finalNow = new Date().toISOString();
+  const terminal = goal.tasks.every((task) =>
+    GOAL_TASK_TERMINAL_STATUSES.has(task.status),
+  );
+  if (terminal) {
+    const allDone = goal.tasks.every((task) => task.status === "done");
+    finalizeGoalLocked(
+      project,
+      state,
+      goal,
+      allDone ? "completed" : "completed_with_issues",
+      Math.max(nowMs, Date.now()),
+    );
+    return { changed: true, goal };
+  }
+  if (changed) {
+    goal.updatedAt = finalNow;
+    writeGoalState(project, state);
+  }
+  return { changed, goal };
+}
+
+async function advanceRunningGoals(project) {
+  const initial = readGoalState(project);
+  if (!initial.ok) return { ok: false, code: initial.code, error: initial.error };
+  if (initial.state.goals.some((goal) => goal.shutdown?.status === "pending")) {
+    const recoveryLock = acquireGoalLock(project);
+    if (recoveryLock) {
+      try {
+        const loaded = readGoalState(project);
+        if (loaded.ok) {
+          let recovered = false;
+          const recoveryNow = new Date().toISOString();
+          for (const goal of loaded.state.goals) {
+            if (recoverPendingGoalShutdown(goal, recoveryNow)) {
+              recovered = true;
+            }
+          }
+          if (recovered) writeGoalState(project, loaded.state);
+        }
+      } finally {
+        releaseGoalLock(recoveryLock);
+      }
+    }
+  }
+  const runningIds = initial.state.goals
+    .filter((goal) => goal.status === "running")
+    .map((goal) => goal.goalId);
+  if (runningIds.length === 0) return { ok: true, advanced: 0 };
+  let advanced = 0;
+  for (const goalId of runningIds) {
+    const lockFile = acquireGoalLock(project);
+    if (!lockFile) continue;
+    try {
+      const loaded = readGoalState(project);
+      if (!loaded.ok) continue;
+      const goal = loaded.state.goals.find((item) => item.goalId === goalId);
+      if (!goal || goal.status !== "running") continue;
+      await advanceGoalLocked(project, loaded.state, goal, Date.now());
+      advanced += 1;
+    } finally {
+      releaseGoalLock(lockFile);
+    }
+  }
+  return { ok: true, advanced };
+}
+
+async function goalStartCommand(project, key, args, options = {}) {
+  const goalId = (
+    pickArg(args, "--goal-id", "") ||
+    pickArg(args, "--id", "") ||
+    pickArg(args, "--goal", "")
+  ).trim();
+  if (!goalId) {
+    printJson(
+      goalFailure("GOAL_ID_REQUIRED", "goal start requires --goal-id <goal-id>.", {
+        project,
+        projectKey: key,
+      }),
+    );
+    return 2;
+  }
+  if (options.allowStart === false && hasFlag(args, "--allow-shutdown")) {
+    printJson(
+      goalFailure(
+        "GOAL_ALLOW_SHUTDOWN_ONLY_FOR_START",
+        "goal advance does not accept --allow-shutdown; use goal start --allow-shutdown to authorize shutdown.",
+        { project, projectKey: key, goalId },
+      ),
+    );
+    return 2;
+  }
+  const lockFile = acquireGoalLock(project);
+  if (!lockFile) {
+    printJson(
+      goalFailure("GOAL_LOCK_BUSY", "Another Goal operation is in progress for this project.", {
+        project,
+        projectKey: key,
+        goalId,
+      }),
+    );
+    return 2;
+  }
+  try {
+    const stateResult = readGoalState(project);
+    if (!stateResult.ok) {
+      printJson({ ...stateResult, project, projectKey: key, goalId });
+      return 2;
+    }
+    const state = stateResult.state;
+    const goal = state.goals.find((item) => item.goalId === goalId);
+    if (!goal) {
+      printJson(
+        goalFailure("GOAL_NOT_FOUND", `Goal not found: ${goalId}`, {
+          project,
+          projectKey: key,
+          goalId,
+        }),
+      );
+      return 2;
+    }
+    if (recoverPendingGoalShutdown(goal, new Date().toISOString())) {
+      writeGoalState(project, state);
+    }
+    if (GOAL_TERMINAL_STATUSES.has(goal.status)) {
+      printJson(
+        goalFailure(
+          "GOAL_ALREADY_FINISHED",
+          `Goal '${goalId}' is already ${goal.status}; it cannot be started again.`,
+          {
+            project,
+            projectKey: key,
+            goalId,
+            status: goal.status,
+          },
+        ),
+      );
+      return 2;
+    }
+    if (goal.status === "active" && options.allowStart === false) {
+      printJson(
+        goalFailure(
+          "GOAL_NOT_STARTED",
+          `Goal '${goalId}' is active; use goal start to start it before goal advance.`,
+          {
+            project,
+            projectKey: key,
+            goalId,
+            status: goal.status,
+          },
+        ),
+      );
+      return 2;
+    }
+    const otherRunning = state.goals.find(
+      (item) => item.goalId !== goalId && item.status === "running",
+    );
+    if (otherRunning) {
+      printJson(
+        goalFailure(
+          "GOAL_RUNNING_CONFLICT",
+          `Another Goal is already running for this project: ${otherRunning.goalId}.`,
+          {
+            project,
+            projectKey: key,
+            goalId,
+            runningGoalId: otherRunning.goalId,
+          },
+        ),
+      );
+      return 2;
+    }
+    const now = new Date().toISOString();
+    let changed = false;
+    if (
+      hasFlag(args, "--allow-shutdown") &&
+      !goal.shutdownAuthorizedAt
+    ) {
+      goal.shutdownAuthorizedAt = now;
+      goal.updatedAt = now;
+      changed = true;
+    }
+    if (goal.status !== "running") {
+      goal.status = "running";
+      goal.startedAt = goal.startedAt || now;
+      goal.updatedAt = now;
+      changed = true;
+    }
+    const main = detectMainAgent(process.env);
+    if (main?.agent && main?.sessionId) {
+      if (!goal.mainAgent) {
+        goal.mainAgent = main.agent;
+        changed = true;
+      }
+      if (!goal.mainSessionId) {
+        goal.mainSessionId = main.sessionId;
+        changed = true;
+      }
+    }
+    if (changed) writeGoalState(project, state);
+    await advanceGoalLocked(project, state, goal, Date.now());
+    writeGoalState(project, state);
+    printJson({
+      ok: true,
+      project,
+      projectKey: key,
+      goalId: goal.goalId,
+      status: goal.status,
+      deadline: goal.deadline ?? null,
+      deadlineMode: goalDeadlineMode(goal),
+      taskCount: goal.tasks.length,
+      taskCounts: goalTaskCounts(goal.tasks),
+      tasks: goal.tasks.map(goalTaskSummary),
+      shutdownAuthorizedAt: goal.shutdownAuthorizedAt || null,
+      goal,
+      message:
+        goal.status === "running"
+          ? "Goal is running; ready tasks are queued and dispatched automatically."
+          : `Goal reached terminal status: ${goal.status}.`,
+    });
+    return 0;
+  } finally {
+    releaseGoalLock(lockFile);
+  }
+}
+
+async function goalDecisionCommand(project, key, args) {
+  const goalId = (
+    pickArg(args, "--goal-id", "") ||
+    pickArg(args, "--id", "") ||
+    pickArg(args, "--goal", "")
+  ).trim();
+  if (!goalId) {
+    printJson(
+      goalFailure("GOAL_ID_REQUIRED", "goal decision requires --goal-id <goal-id>.", {
+        project,
+        projectKey: key,
+      }),
+    );
+    return 2;
+  }
+  const taskId = (
+    pickArg(args, "--task-id", "") ||
+    pickArg(args, "--task", "")
+  ).trim();
+  if (!taskId) {
+    printJson(
+      goalFailure("GOAL_TASK_ID_REQUIRED", "goal decision requires --task-id <taskId>.", {
+        project,
+        projectKey: key,
+        goalId,
+      }),
+    );
+    return 2;
+  }
+  const reason = String(pickArg(args, "--reason", "") || "").trim();
+  if (!reason) {
+    printJson(
+      goalFailure("GOAL_DECISION_REASON_REQUIRED", "goal decision requires --reason <text>.", {
+        project,
+        projectKey: key,
+        goalId,
+        taskId,
+      }),
+    );
+    return 2;
+  }
+  const lockFile = acquireGoalLock(project);
+  if (!lockFile) {
+    printJson(
+      goalFailure("GOAL_LOCK_BUSY", "Another Goal operation is in progress for this project.", {
+        project,
+        projectKey: key,
+        goalId,
+      }),
+    );
+    return 2;
+  }
+  try {
+    const stateResult = readGoalState(project);
+    if (!stateResult.ok) {
+      printJson({ ...stateResult, project, projectKey: key, goalId });
+      return 2;
+    }
+    const state = stateResult.state;
+    const goal = state.goals.find((item) => item.goalId === goalId);
+    if (!goal) {
+      printJson(
+        goalFailure("GOAL_NOT_FOUND", `Goal not found: ${goalId}`, {
+          project,
+          projectKey: key,
+          goalId,
+        }),
+      );
+      return 2;
+    }
+    if (recoverPendingGoalShutdown(goal, new Date().toISOString())) {
+      writeGoalState(project, state);
+    }
+    if (GOAL_TERMINAL_STATUSES.has(goal.status)) {
+      printJson(
+        goalFailure(
+          "GOAL_ALREADY_FINISHED",
+          `Goal '${goalId}' is already ${goal.status}; decisions cannot be recorded.`,
+          { project, projectKey: key, goalId, status: goal.status },
+        ),
+      );
+      return 2;
+    }
+    const task = goalTaskById(goal, taskId);
+    if (!task) {
+      printJson(
+        goalFailure("GOAL_TASK_NOT_FOUND", `Goal task not found: ${taskId}`, {
+          project,
+          projectKey: key,
+          goalId,
+          taskId,
+        }),
+      );
+      return 2;
+    }
+    if (task.status !== "pending" && task.status !== "blocked") {
+      printJson(
+        goalFailure(
+          "INVALID_GOAL_TASK_STATE",
+          `Goal task '${taskId}' is ${task.status}; only pending or blocked tasks can be marked needs_decision.`,
+          {
+            project,
+            projectKey: key,
+            goalId,
+            taskId,
+            status: task.status,
+          },
+        ),
+      );
+      return 2;
+    }
+    const now = new Date().toISOString();
+    let queueEntries = reconcileQueue(project);
+    const entry = goalQueueEntryForTask(goal, task, queueEntries);
+    if (entry?.status === "running") {
+      printJson(
+        goalFailure(
+          "INVALID_GOAL_TASK_STATE",
+          `Goal task '${taskId}' already has a running queue task; wait for it or cancel it first.`,
+          {
+            project,
+            projectKey: key,
+            goalId,
+            taskId,
+            status: "running",
+          },
+        ),
+      );
+      return 2;
+    }
+    if (entry && entry.status === "pending") {
+      entry.status = "cancelled";
+      entry.cancelRequested = true;
+      entry.cancelledAt = entry.cancelledAt || now;
+      entry.finishedAt = now;
+      entry.updatedAt = now;
+      entry.blocked = false;
+      entry.blockedReason = "";
+      writeQueueEntries(project, queueEntries);
+    }
+    task.status = "needs_decision";
+    task.phase = "needs_decision";
+    task.decision = { required: true, reason, recordedAt: now };
+    task.skipReason = reason;
+    task.finishedAt = now;
+    task.updatedAt = now;
+    for (const other of goal.tasks) {
+      if (
+        other.taskId !== taskId &&
+        Array.isArray(other.dependsOn) &&
+        other.dependsOn.includes(taskId) &&
+        (other.status === "pending" || other.status === "blocked")
+      ) {
+        other.status = "blocked";
+        other.phase = "blocked";
+        other.blockedReason = `Depends on ${taskId} which needs a decision: ${reason}`;
+        other.finishedAt = now;
+        other.updatedAt = now;
+      }
+    }
+    goal.updatedAt = now;
+    if (goal.status === "running") {
+      writeGoalState(project, state);
+      await advanceGoalLocked(project, state, goal, Date.now());
+      writeGoalState(project, state);
+    } else {
+      propagateGoalBlocked(goal, now);
+      writeGoalState(project, state);
+    }
+    printJson({
+      ok: true,
+      project,
+      projectKey: key,
+      goalId,
+      taskId,
+      status: task.status,
+      decision: task.decision,
+      skipReason: task.skipReason,
+      goalStatus: goal.status,
+      taskCounts: goalTaskCounts(goal.tasks),
+      task,
+      goal,
+    });
+    return 0;
+  } finally {
+    releaseGoalLock(lockFile);
+  }
+}
+
+function goalReportCommand(project, key, args) {
+  const goalId = (
+    pickArg(args, "--goal-id", "") ||
+    pickArg(args, "--id", "") ||
+    pickArg(args, "--goal", "")
+  ).trim();
+  if (!goalId) {
+    printJson(
+      goalFailure("GOAL_ID_REQUIRED", "goal report requires --goal-id <goal-id>.", {
+        project,
+        projectKey: key,
+      }),
+    );
+    return 2;
+  }
+  const rawFormat = String(pickArg(args, "--format", "json") || "json")
+    .trim()
+    .toLowerCase();
+  const format =
+    rawFormat === "md" ? "markdown" : rawFormat;
+  if (!["json", "markdown", "text"].includes(format)) {
+    printJson(
+      goalFailure(
+        "INVALID_GOAL_REPORT_FORMAT",
+        `Unsupported report format '${rawFormat}'. Use json, markdown, or text.`,
+        { project, projectKey: key, goalId, format: rawFormat },
+      ),
+    );
+    return 2;
+  }
+  // Pure read: no Goal lock, no state/queue/mailbox writes.
+  const stateResult = readGoalState(project);
+  if (!stateResult.ok) {
+    printJson({ ...stateResult, project, projectKey: key, goalId });
+    return 2;
+  }
+  const goal = stateResult.state.goals.find(
+    (item) => item.goalId === goalId,
+  );
+  if (!goal) {
+    printJson(
+      goalFailure("GOAL_NOT_FOUND", `Goal not found: ${goalId}`, {
+        project,
+        projectKey: key,
+        goalId,
+      }),
+    );
+    return 2;
+  }
+  const report = buildGoalReport(goal, { final: GOAL_TERMINAL_STATUSES.has(goal.status) });
+  if (format === "json") {
+    printJson({
+      ok: true,
+      project,
+      projectKey: key,
+      goalId,
+      format,
+      report,
+      ...report,
+    });
+    return 0;
+  }
+  const text =
+    format === "markdown"
+      ? formatGoalReportMarkdown(report)
+      : renderGoalReportText(report);
+  process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+  return 0;
+}
+
+async function goalCommand(args) {
+  const action = args[0] && !args[0].startsWith("-") ? args[0] : "";
+  if (
+    !action ||
+    action === "help" ||
+    args.includes("--help") ||
+    args.includes("-h")
+  ) {
+    usage();
+    return 0;
+  }
+  const project = normalizeProject(pickArg(args, "--project", process.cwd()));
+  const key = projectKey(project);
+  if (action === "report") {
+    return goalReportCommand(project, key, args);
+  }
+  if (action === "start") {
+    return await goalStartCommand(project, key, args, { allowStart: true });
+  }
+  if (action === "advance") {
+    return await goalStartCommand(project, key, args, { allowStart: false });
+  }
+  if (action === "decision") {
+    return await goalDecisionCommand(project, key, args);
+  }
+  if (action === "create") {
+    const fileArg = pickArg(args, "--file", "").trim();
+    if (!fileArg) {
+      printJson(
+        goalFailure("GOAL_FILE_REQUIRED", "goal create requires --file <spec.json>.", {
+          project,
+          projectKey: key,
+        }),
+      );
+      return 2;
+    }
+    let rawSpec;
+    try {
+      rawSpec = fs.readFileSync(path.resolve(fileArg), "utf8");
+    } catch (error) {
+      printJson(
+        goalFailure(
+          "GOAL_SPEC_READ_FAILED",
+          `Cannot read goal spec file ${fileArg}: ${error?.message || error}`,
+          { project, projectKey: key },
+        ),
+      );
+      return 2;
+    }
+    let parsedSpec;
+    try {
+      parsedSpec = JSON.parse(rawSpec);
+    } catch (error) {
+      printJson(
+        goalFailure(
+          "INVALID_GOAL_SPEC",
+          `Goal spec is not valid JSON: ${error?.message || error}`,
+          { project, projectKey: key },
+        ),
+      );
+      return 2;
+    }
+    const validated = validateGoalSpec(parsedSpec);
+    if (!validated.ok) {
+      printJson({ ...validated, project, projectKey: key });
+      return 2;
+    }
+    const spec = validated.spec;
+    const specHash = goalSpecHash(spec);
+    const lockFile = acquireGoalLock(project);
+    if (!lockFile) {
+      printJson(
+        goalFailure(
+          "GOAL_LOCK_BUSY",
+          "Another Goal operation is in progress for this project.",
+          { project, projectKey: key, goalId: spec.goalId },
+        ),
+      );
+      return 2;
+    }
+    try {
+      const stateResult = readGoalState(project);
+      if (!stateResult.ok) {
+        printJson({ ...stateResult, project, projectKey: key });
+        return 2;
+      }
+      const state = stateResult.state;
+      const existing = state.goals.find((goal) => goal.goalId === spec.goalId);
+      if (existing) {
+        if (existing.specHash === specHash) {
+          printJson({
+            ok: true,
+            created: false,
+            existing: true,
+            project,
+            projectKey: key,
+            goalId: spec.goalId,
+            specHash,
+            status: existing.status,
+            deadline: existing.deadline ?? null,
+            deadlineMode: goalDeadlineMode(existing),
+            taskCount: existing.tasks.length,
+            tasks: existing.tasks.map(goalTaskSummary),
+            message: "Goal already exists with identical spec.",
+          });
+          return 0;
+        }
+        printJson(
+          goalFailure(
+            "GOAL_CONFLICT",
+            `Goal '${spec.goalId}' already exists with a different spec.`,
+            {
+              project,
+              projectKey: key,
+              goalId: spec.goalId,
+              specHash,
+              existingSpecHash: existing.specHash,
+            },
+          ),
+        );
+        return 2;
+      }
+      const now = new Date().toISOString();
+      const goal = buildGoalRecord(spec, specHash, now);
+      state.goals.push(goal);
+      try {
+        writeGoalState(project, state);
+      } catch (error) {
+        printJson(
+          goalFailure(
+            "GOAL_STATE_WRITE_FAILED",
+            `Cannot write goal state: ${error?.message || error}`,
+            { project, projectKey: key, goalId: spec.goalId },
+          ),
+        );
+        return 2;
+      }
+      printJson({
+        ok: true,
+        created: true,
+        existing: false,
+        project,
+        projectKey: key,
+        goalId: goal.goalId,
+        specHash,
+        status: goal.status,
+        deadline: goal.deadline,
+        deadlineMode: goalDeadlineMode(goal),
+        taskCount: goal.tasks.length,
+        tasks: goal.tasks.map(goalTaskSummary),
+        message:
+          "Goal created in goal state only; no tasks were queued or dispatched.",
+      });
+      return 0;
+    } finally {
+      releaseGoalLock(lockFile);
+    }
+  }
+  if (action === "list") {
+    const stateResult = readGoalState(project);
+    if (!stateResult.ok) {
+      printJson({ ...stateResult, project, projectKey: key });
+      return 2;
+    }
+    const goals = stateResult.state.goals.map(goalSummary);
+    printJson({
+      ok: true,
+      project,
+      projectKey: key,
+      goalCount: goals.length,
+      goals,
+    });
+    return 0;
+  }
+  if (action === "status") {
+    const stateResult = readGoalState(project);
+    if (!stateResult.ok) {
+      printJson({ ...stateResult, project, projectKey: key });
+      return 2;
+    }
+    const goals = stateResult.state.goals;
+    const requestedGoalId = (
+      pickArg(args, "--goal-id", "") ||
+      pickArg(args, "--id", "") ||
+      pickArg(args, "--goal", "")
+    ).trim();
+    let goal = null;
+    if (requestedGoalId) {
+      goal = goals.find((item) => item.goalId === requestedGoalId) || null;
+      if (!goal) {
+        printJson(
+          goalFailure("GOAL_NOT_FOUND", `Goal not found: ${requestedGoalId}`, {
+            project,
+            projectKey: key,
+            goalId: requestedGoalId,
+          }),
+        );
+        return 2;
+      }
+    } else if (goals.length === 0) {
+      printJson(
+        goalFailure("GOAL_NOT_FOUND", "No goals found for this project.", {
+          project,
+          projectKey: key,
+        }),
+      );
+      return 2;
+    } else if (goals.length > 1) {
+      printJson(
+        goalFailure(
+          "GOAL_ID_REQUIRED",
+          "Multiple goals exist for this project; specify --goal-id <goal-id>.",
+          { project, projectKey: key },
+        ),
+      );
+      return 2;
+    } else {
+      goal = goals[0];
+    }
+    const safeGoal = sanitizeGoalForOutput(goal);
+    const tasks = Array.isArray(safeGoal.tasks) ? safeGoal.tasks : [];
+    printJson({
+      ok: true,
+      project,
+      projectKey: key,
+      goalId: safeGoal.goalId,
+      status: safeGoal.status,
+      deadline: safeGoal.deadline ?? null,
+      deadlineMode: goalDeadlineMode(goal),
+      taskCount: tasks.length,
+      taskCounts: goalTaskCounts(tasks),
+      tasks,
+      goal: safeGoal,
+    });
+    return 0;
+  }
+  printJson(
+    goalFailure(
+      "INVALID_GOAL_ACTION",
+      `Unknown goal action '${action}'. Use create, list, status, report, start, advance, or decision.`,
+      { project, projectKey: key },
+    ),
+  );
+  return 2;
+}
+
 function usage() {
   console.log(
-    "Usage: node aiswitch-collab.mjs <send|append|enqueue|queue|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
+    "Usage: node aiswitch-collab.mjs <send|append|enqueue|queue|goal|status|project|jobs|result|reset|config|roles|sync-instructions|run-job> [options]",
   );
   console.log(
     "  send --project <dir> [--role <role>] [--write|--read-only] [--notify-on-done] (--task-file <file> | --prompt <text>) [--no-wake] [--wait]",
@@ -4186,6 +8471,36 @@ function usage() {
   console.log("  queue list --project <dir>");
   console.log("  queue cancel --project <dir> --id <task-id>");
   console.log("  queue retry --project <dir> --id <task-id>");
+  console.log("  goal create --project <dir> --file <spec.json>");
+  console.log("  goal list --project <dir>");
+  console.log("  goal status --project <dir> [--goal-id <id>]");
+  console.log(
+    "  goal report --project <dir> --goal-id <id> [--format json|markdown|text]  (pure read; default json)",
+  );
+  console.log(
+    "  goal start --project <dir> --goal-id <id> [--allow-shutdown]",
+  );
+  console.log(
+    "  goal decision --project <dir> --goal-id <id> --task-id <taskId> --reason <text>",
+  );
+  console.log(
+    "  goal advance --project <dir> --goal-id <id>  (reconcile/resume a running Goal)",
+  );
+  console.log(
+    "  goal create writes projects/goals/<projectKey>.json; goal list/status/report are pure reads; goal start/advance/decision drive ready tasks through the existing queue.",
+  );
+  console.log(
+    "  M3 routing: work tasks (coder, coder-frontend, coder-backend, coder-docs, builder) at T2 run verifier then isolated blind reviewer (default 1 rework round); T3 runs verifier then isolated blind final reviewer (default 2 rework rounds, hard cap 2, needs_decision at limit); T0/T1/T4 and explicit explore/verifier/reviewer tasks have no auto stages or auto rework.",
+  );
+  console.log(
+    "  M3 verdict: generated verifier/reviewer briefs require a final summary line GOAL_VERDICT: PASS or GOAL_VERDICT: FAIL: <reason>; FAIL, missing verdict, failed, or cancelled stages trigger rework or needs_decision.",
+  );
+  console.log(
+    "  M3 limits: effective rework cap = T0/T1/T4 0, T2 default 1, T3 default 2 (hard cap 2); task.maxRetries > 0 is capped by the tier cap. optional, stopPolicy.waitForRunning, and decisionPolicy remain stored-only; no optional special handling, alternate wait semantics, auto decision skipping, or unlimited retries are executed.",
+  );
+  console.log(
+    "  M4 report/shutdown: goal report renders JSON/markdown/text progress or final report (pure read). Optional shutdown is disabled by default and requires BOTH stopPolicy.shutdown=true AND an explicit goal start --allow-shutdown authorization (persisted as shutdownAuthorizedAt); otherwise shutdown status is not_requested/not_authorized and no command runs. Supported platforms: Windows (shutdown.exe /s /t 60) and Linux (systemctl poweroff --no-wall); other platforms record unsupported. Tests/dry-run use AISWITCH_COLLAB_SHUTDOWN_DRY_RUN=1 and never spawn a real shutdown; crash-pending attempts recover as failed without retry.",
+  );
   console.log("  status --project <dir> [--role <role>]");
   console.log("  jobs --project <dir> [--role <role>]");
   console.log("  result [--job <id>] [--project <dir>] [--role <role>]");
@@ -4238,6 +8553,7 @@ async function main() {
     printJson({ bridgeVersion: BRIDGE_VERSION });
     return 0;
   }
+  if (command === "goal") return await goalCommand(argv.slice(1));
   const config = loadConfig();
   if (command === "config") {
     const model = pickArg(argv, "--model");
@@ -4443,6 +8759,26 @@ export {
   setProjectActivated,
   ensureProjectActivated,
   normalizeProject,
+  goalCommand,
+  goalSpecHash,
+  goalStatePath,
+  goalTaskCounts,
+  goalReport,
+  buildGoalReport,
+  sanitizeGoalForOutput,
+  formatGoalReportMarkdown,
+  renderGoalReportText,
+  buildGoalShutdownInvocation,
+  goalShutdownInvocationProgramIsAbsolute,
+  isGoalShutdownInvocationSafe,
+  isGoalShutdownDryRun,
+  shouldRunGoalShutdown,
+  goalReportShutdown,
+  recoverPendingGoalShutdown,
+  runGoalShutdownHook,
+  maybeRunGoalShutdown,
+  readGoalState,
+  validateGoalSpec,
   collabInstructionBlock,
   syncCollabInstructionFiles,
   syncAllCollabInstructionFiles,

@@ -4,7 +4,10 @@ use crate::app_config::AppType;
 use crate::config::{atomic_write, get_home_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -15,7 +18,7 @@ const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 const DEFAULT_THINKING: &str = "high";
 const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const ROLE_LIBRARY_VERSION: u64 = 2;
-pub(crate) const BRIDGE_VERSION: &str = "1.13.0";
+pub(crate) const BRIDGE_VERSION: &str = "1.17.0";
 pub(crate) const SKILL_VERSION: &str = "1.13.0";
 const MAX_ROLE_DESCRIPTION_CHARS: usize = 200;
 const MAX_ROLE_PROMPT_CHARS: usize = 10000;
@@ -138,6 +141,35 @@ pub struct CollabProjectModeStatus {
     pub activated: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabGoalSummary {
+    pub goal_id: String,
+    pub title: String,
+    pub status: String,
+    pub deadline: Option<String>,
+    pub deadline_mode: String,
+    pub spec_hash: String,
+    pub task_count: u64,
+    pub task_counts: BTreeMap<String, u64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabGoalProject {
+    pub project: String,
+    pub goals: Vec<CollabGoalSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabGoalsResponse {
+    pub projects: Vec<CollabGoalProject>,
+    pub warnings: Vec<String>,
+}
+
 pub(crate) fn collab_root_dir() -> PathBuf {
     get_home_dir().join(".aiswitch-collab")
 }
@@ -178,13 +210,334 @@ fn skill_path(app: &AppType) -> PathBuf {
     skill_dir(app).join("SKILL.md")
 }
 
-pub(crate) fn find_pi_cli() -> Option<PathBuf> {
-    if let Ok(value) = std::env::var("AISWITCH_PI_CLI") {
-        let path = PathBuf::from(value);
-        if path.is_file() {
-            return Some(path);
+const PI_CLI_FALLBACK_REL: &str = "dist/bundle/cli.js";
+const PI_CLI_BIN_NAME: &str = "pi";
+
+fn read_limited_text(path: &Path, limit: u64) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn is_node_js_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    if let Some(ext) = path.extension().and_then(OsStr::to_str) {
+        if matches!(ext.to_ascii_lowercase().as_str(), "js" | "mjs" | "cjs") {
+            return true;
         }
     }
+    let Some(head) = read_limited_text(path, 512) else {
+        return false;
+    };
+    head.starts_with("#!")
+        && head
+            .lines()
+            .next()
+            .is_some_and(|line| line.to_ascii_lowercase().contains("node"))
+}
+
+fn wrapper_js_target(wrapper: &Path) -> Option<PathBuf> {
+    let text = read_limited_text(wrapper, 64 * 1024)?;
+    if !text.to_ascii_lowercase().contains("node") {
+        return None;
+    }
+    let dir = wrapper.parent().unwrap_or_else(|| Path::new("."));
+    let dir_text = dir.to_string_lossy();
+    let dir_with_sep = format!("{}{}", dir_text, std::path::MAIN_SEPARATOR);
+
+    let mut tokens = Vec::new();
+    let mut start = None;
+    for (index, ch) in text.char_indices() {
+        let boundary = ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '(' | ')' | ';' | ',');
+        if boundary {
+            if let Some(token_start) = start.take() {
+                tokens.push(&text[token_start..index]);
+            }
+        } else if start.is_none() {
+            start = Some(index);
+        }
+    }
+    if let Some(token_start) = start {
+        tokens.push(&text[token_start..]);
+    }
+
+    for token in tokens {
+        let token = token.trim_matches(|ch| matches!(ch, '"' | '\'' | '`'));
+        let lower = token.to_ascii_lowercase();
+        if !(lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".cjs")) {
+            continue;
+        }
+        let expanded = token
+            .replace("${basedir}", &dir_text)
+            .replace("$basedir", &dir_text)
+            .replace("%~dp0", &dir_with_sep)
+            .replace("%dp0%", &dir_with_sep);
+        let candidate = PathBuf::from(&expanded);
+        let candidate = if candidate.is_absolute() {
+            candidate
+        } else {
+            dir.join(candidate)
+        };
+        if candidate.is_file() && is_node_js_file(&candidate) {
+            return Some(candidate.canonicalize().unwrap_or(candidate));
+        }
+    }
+    None
+}
+
+/// 把候选路径规范成 node 可直接执行的 JS 入口：
+/// - JS 文件本身直接返回；
+/// - 符号链接优先解析到真实 JS 入口；
+/// - shell/`.cmd` wrapper 尝试解析其中引用的 `.js` 入口；
+/// - 无法确认可由 node 执行时返回 None，调用方继续扫描后续候选而不是返回非 JS 路径。
+fn resolve_pi_node_entry(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let is_symlink = std::fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        if let Ok(real) = path.canonicalize() {
+            if is_node_js_file(&real) {
+                return Some(real);
+            }
+            if let Some(target) = wrapper_js_target(&real) {
+                return Some(target);
+            }
+        }
+    }
+    if is_node_js_file(path) {
+        return Some(path.to_path_buf());
+    }
+    wrapper_js_target(path)
+}
+
+fn package_bin_entry(package_dir: &Path) -> Option<PathBuf> {
+    if let Some(manifest) = read_limited_text(&package_dir.join("package.json"), 1024 * 1024)
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    {
+        let bin = manifest.get("bin");
+        let bin_rel = match bin {
+            Some(Value::String(path)) => Some(path.as_str()),
+            Some(Value::Object(map)) => {
+                map.get(PI_CLI_BIN_NAME)
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        (map.len() == 1)
+                            .then(|| map.values().next().and_then(Value::as_str))
+                            .flatten()
+                    })
+            }
+            _ => None,
+        };
+        if let Some(rel) = bin_rel {
+            let entry = package_dir.join(rel);
+            if let Some(resolved) = resolve_pi_node_entry(&entry) {
+                return Some(resolved);
+            }
+        }
+    }
+    let fallback = package_dir.join(PI_CLI_FALLBACK_REL);
+    fallback
+        .is_file()
+        .then(|| resolve_pi_node_entry(&fallback).unwrap_or(fallback))
+}
+
+fn pi_entry_under_root(root: &Path) -> Option<PathBuf> {
+    let direct = root.join(PI_CLI_FALLBACK_REL);
+    if direct.is_file() {
+        return Some(resolve_pi_node_entry(&direct).unwrap_or(direct));
+    }
+    if let Some(entry) = package_bin_entry(root) {
+        return Some(entry);
+    }
+    let nested = root
+        .join("node_modules")
+        .join("@earendil-works")
+        .join("pi-coding-agent");
+    let nested_direct = nested.join(PI_CLI_FALLBACK_REL);
+    if nested_direct.is_file() {
+        return Some(resolve_pi_node_entry(&nested_direct).unwrap_or(nested_direct));
+    }
+    package_bin_entry(&nested)
+}
+
+fn find_pi_cli_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
+    roots.iter().find_map(|root| pi_entry_under_root(root))
+}
+
+fn resolve_explicit_pi_cli(value: Option<&OsStr>) -> Option<PathBuf> {
+    let path = PathBuf::from(value?);
+    if !path.is_file() {
+        return None;
+    }
+    // 显式覆盖也必须是 node 可执行的 JS 入口；无法解析时跳过，避免遮蔽真实安装。
+    resolve_pi_node_entry(&path)
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !path.as_os_str().is_empty() && !paths.iter().any(|existing| existing == &path) {
+        paths.push(path);
+    }
+}
+
+/// 在给定 PATH 目录中查找可由 `node` 执行的 `pi` JS 入口（含软链真实目标或可解析 wrapper）。
+/// 非 JS 文件或无法解析 JS 路径的 wrapper 会被跳过并继续扫描后续目录，不返回不可用路径。
+#[cfg(any(not(target_os = "windows"), test))]
+fn find_pi_cli_on_path(path_dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in path_dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(PI_CLI_BIN_NAME);
+        if !candidate.is_file() {
+            continue;
+        }
+        if let Some(resolved) = resolve_pi_node_entry(&candidate) {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn prefix_from_bin_dir(dir: &Path) -> Option<PathBuf> {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+        .then(|| dir.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn extend_unix_pi_bin_dirs(bin_dirs: &mut Vec<PathBuf>, home: &Path) {
+    if !home.as_os_str().is_empty() {
+        push_unique_path(bin_dirs, home.join(".local").join("bin"));
+        push_unique_path(bin_dirs, home.join(".npm-global").join("bin"));
+        push_unique_path(bin_dirs, home.join(".local").join("share").join("pnpm"));
+        push_unique_path(
+            bin_dirs,
+            home.join(".local").join("share").join("pnpm").join("bin"),
+        );
+    }
+    push_unique_path(bin_dirs, PathBuf::from("/usr/local/bin"));
+    push_unique_path(bin_dirs, PathBuf::from("/usr/bin"));
+    push_unique_path(bin_dirs, PathBuf::from("/opt/homebrew/bin"));
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn collect_unix_pi_prefixes(
+    home: &Path,
+    path_dirs: &[PathBuf],
+    configured_npm_bin: Option<&Path>,
+    env_prefixes: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut prefixes = Vec::new();
+    for prefix in env_prefixes {
+        if prefix.is_absolute() {
+            push_unique_path(&mut prefixes, prefix.clone());
+        }
+    }
+    if let Some(bin_dir) = configured_npm_bin {
+        let prefix = prefix_from_bin_dir(bin_dir).unwrap_or_else(|| bin_dir.to_path_buf());
+        push_unique_path(&mut prefixes, prefix);
+    }
+    for dir in path_dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if let Some(prefix) = prefix_from_bin_dir(dir) {
+            push_unique_path(&mut prefixes, prefix);
+        }
+    }
+    if !home.as_os_str().is_empty() {
+        push_unique_path(&mut prefixes, home.join(".local"));
+        push_unique_path(&mut prefixes, home.join(".npm-global"));
+    }
+    push_unique_path(&mut prefixes, PathBuf::from("/usr/local"));
+    push_unique_path(&mut prefixes, PathBuf::from("/usr"));
+    prefixes
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn unix_pi_package_roots(prefixes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for prefix in prefixes {
+        push_unique_path(
+            &mut roots,
+            prefix
+                .join("lib")
+                .join("node_modules")
+                .join("@earendil-works")
+                .join("pi-coding-agent"),
+        );
+        push_unique_path(
+            &mut roots,
+            prefix
+                .join("node_modules")
+                .join("@earendil-works")
+                .join("pi-coding-agent"),
+        );
+    }
+    roots
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn npm_prefix_envs() -> Vec<PathBuf> {
+    let mut prefixes = Vec::new();
+    for key in ["NPM_CONFIG_PREFIX", "npm_config_prefix"] {
+        if let Some(value) = std::env::var_os(key).filter(|value| !value.is_empty()) {
+            push_unique_path(&mut prefixes, PathBuf::from(value));
+        }
+    }
+    prefixes
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn find_pi_cli_in_unix_locations(
+    home: &Path,
+    path_dirs: &[PathBuf],
+    configured_npm_bin: Option<&Path>,
+    env_prefixes: &[PathBuf],
+) -> Option<PathBuf> {
+    if let Some(found) = find_pi_cli_on_path(path_dirs) {
+        return Some(found);
+    }
+    let mut bin_dirs = path_dirs.to_vec();
+    extend_unix_pi_bin_dirs(&mut bin_dirs, home);
+    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+        let pnpm_home = PathBuf::from(pnpm_home);
+        push_unique_path(&mut bin_dirs, pnpm_home.clone());
+        push_unique_path(&mut bin_dirs, pnpm_home.join("bin"));
+    }
+    if let Some(configured) = configured_npm_bin {
+        push_unique_path(&mut bin_dirs, configured.to_path_buf());
+    }
+    if let Some(found) = find_pi_cli_on_path(&bin_dirs) {
+        return Some(found);
+    }
+    let prefixes = collect_unix_pi_prefixes(home, path_dirs, configured_npm_bin, env_prefixes);
+    find_pi_cli_in_roots(&unix_pi_package_roots(&prefixes))
+}
+
+pub(crate) fn find_pi_cli() -> Option<PathBuf> {
+    if let Some(found) = resolve_explicit_pi_cli(
+        std::env::var_os("AISWITCH_PI_CLI")
+            .filter(|value| !value.is_empty())
+            .as_deref(),
+    ) {
+        return Some(found);
+    }
+
+    let home = get_home_dir();
     let mut roots = Vec::new();
     if let Some(dir) = crate::commands::misc::program_locations::managed_program_dir("pi") {
         roots.push(PathBuf::from(dir));
@@ -198,22 +551,32 @@ pub(crate) fn find_pi_cli() -> Option<PathBuf> {
                 .join("pi-coding-agent"),
         );
     }
-    roots.push(get_home_dir().join(".pi").join("agent"));
-    for root in roots {
-        for candidate in [
-            root.join("dist").join("bundle").join("cli.js"),
-            root.join("node_modules")
-                .join("@earendil-works")
-                .join("pi-coding-agent")
-                .join("dist")
-                .join("bundle")
-                .join("cli.js"),
-        ] {
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    roots.push(home.join(".pi").join("agent"));
+    if let Some(found) = find_pi_cli_in_roots(&roots) {
+        return Some(found);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        // 只有非测试运行时才触发共享的 `npm prefix -g` 缓存查询，避免单测启动登录 shell/npm。
+        let configured_npm_bin = if cfg!(test) {
+            None
+        } else {
+            crate::commands::misc::configured_npm_global_bin_dir()
+        };
+        if let Some(found) = find_pi_cli_in_unix_locations(
+            &home,
+            &path_dirs,
+            configured_npm_bin.as_deref(),
+            &npm_prefix_envs(),
+        ) {
+            return Some(found);
         }
     }
+
     None
 }
 
@@ -1472,6 +1835,364 @@ fn run_bridge_json(project: &str, args: &[&str]) -> Result<Value, String> {
     })
 }
 
+const GOAL_TASK_STATUS_KEYS: [&str; 8] = [
+    "pending",
+    "running",
+    "done",
+    "failed",
+    "cancelled",
+    "blocked",
+    "skipped",
+    "needs_decision",
+];
+
+fn sanitize_goal_warning_text(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed = cleaned.trim();
+    let mut output = String::new();
+    for ch in trimmed.chars().take(200) {
+        output.push(ch);
+    }
+    if trimmed.chars().count() > 200 {
+        output.push('…');
+    }
+    output
+}
+
+fn parse_goal_summary(
+    value: &Value,
+    file_label: &str,
+    project_label: &str,
+    index: usize,
+    warnings: &mut Vec<String>,
+) -> Option<CollabGoalSummary> {
+    let goal = match value.as_object() {
+        Some(goal) => goal,
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal[{index}]: expected object"
+            ));
+            return None;
+        }
+    };
+    let goal_id = match goal.get("goalId").and_then(Value::as_str) {
+        Some(goal_id) if !goal_id.trim().is_empty() => goal_id.trim().to_string(),
+        _ => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal[{index}]: missing or invalid goalId"
+            ));
+            return None;
+        }
+    };
+    let goal_label = sanitize_goal_warning_text(&goal_id);
+    let title = match goal.get("title").and_then(Value::as_str) {
+        Some(title) => title.to_string(),
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid title"
+            ));
+            return None;
+        }
+    };
+    let status = match goal.get("status").and_then(Value::as_str) {
+        Some(status) if !status.trim().is_empty() => status.trim().to_string(),
+        _ => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid status"
+            ));
+            return None;
+        }
+    };
+    let deadline = match goal.get("deadline") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(deadline)) => Some(deadline.clone()),
+        Some(_) => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: invalid deadline"
+            ));
+            return None;
+        }
+    };
+    let spec_hash = match goal.get("specHash").and_then(Value::as_str) {
+        Some(spec_hash) => spec_hash.to_string(),
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid specHash"
+            ));
+            return None;
+        }
+    };
+    let created_at = match goal.get("createdAt").and_then(Value::as_str) {
+        Some(created_at) => created_at.to_string(),
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid createdAt"
+            ));
+            return None;
+        }
+    };
+    let updated_at = match goal.get("updatedAt").and_then(Value::as_str) {
+        Some(updated_at) => updated_at.to_string(),
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid updatedAt"
+            ));
+            return None;
+        }
+    };
+    let tasks = match goal.get("tasks").and_then(Value::as_array) {
+        Some(tasks) => tasks,
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}] goal {goal_label}: missing or invalid tasks"
+            ));
+            return None;
+        }
+    };
+    let deadline_mode = match goal.get("deadlineMode").and_then(Value::as_str) {
+        Some("deadline") => "deadline".to_string(),
+        Some("all-terminal") => "all-terminal".to_string(),
+        _ => {
+            if deadline.is_some() {
+                "deadline".to_string()
+            } else {
+                "all-terminal".to_string()
+            }
+        }
+    };
+    let mut task_counts: BTreeMap<String, u64> = GOAL_TASK_STATUS_KEYS
+        .iter()
+        .map(|status| ((*status).to_string(), 0))
+        .collect();
+    for task in tasks {
+        let task_status = task
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("pending");
+        *task_counts.entry(task_status.to_string()).or_insert(0) += 1;
+    }
+    Some(CollabGoalSummary {
+        goal_id,
+        title,
+        status,
+        deadline,
+        deadline_mode,
+        spec_hash,
+        task_count: tasks.len() as u64,
+        task_counts,
+        created_at,
+        updated_at,
+    })
+}
+
+fn scan_goal_state_file(
+    path: &Path,
+    file_label: &str,
+    project_goals: &mut BTreeMap<String, Vec<CollabGoalSummary>>,
+    warnings: &mut Vec<String>,
+) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            warnings.push(format!(
+                "{file_label}: cannot read goal state file: {error}"
+            ));
+            return;
+        }
+    };
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => {
+            warnings.push(format!("{file_label}: invalid goal state JSON: {error}"));
+            return;
+        }
+    };
+    let Some(root) = parsed.as_object() else {
+        warnings.push(format!(
+            "{file_label}: invalid goal state root (expected object)"
+        ));
+        return;
+    };
+    match root.get("version") {
+        Some(Value::Number(number)) if number.as_u64() == Some(1) => {}
+        Some(Value::Number(number)) => {
+            warnings.push(format!(
+                "{file_label}: unsupported goal state version {number}"
+            ));
+            return;
+        }
+        Some(other) => {
+            warnings.push(format!(
+                "{file_label}: unsupported goal state version {}",
+                sanitize_goal_warning_text(&other.to_string())
+            ));
+            return;
+        }
+        None => {
+            warnings.push(format!("{file_label}: missing or invalid version"));
+            return;
+        }
+    }
+    let project = match root.get("project").and_then(Value::as_str) {
+        Some(project) if !project.trim().is_empty() => project.trim().to_string(),
+        _ => {
+            warnings.push(format!("{file_label}: missing or invalid project"));
+            return;
+        }
+    };
+    let project_label = sanitize_goal_warning_text(&project);
+    let goals = match root.get("goals").and_then(Value::as_array) {
+        Some(goals) => goals,
+        None => {
+            warnings.push(format!(
+                "{file_label} [{project_label}]: missing or invalid goals array"
+            ));
+            return;
+        }
+    };
+    let mut summaries = Vec::new();
+    for (index, goal_value) in goals.iter().enumerate() {
+        if let Some(summary) =
+            parse_goal_summary(goal_value, file_label, &project_label, index, warnings)
+        {
+            summaries.push(summary);
+        }
+    }
+    if !summaries.is_empty() || goals.is_empty() {
+        project_goals.entry(project).or_default().extend(summaries);
+    }
+}
+
+fn get_collab_goals_inner() -> CollabGoalsResponse {
+    let goals_dir = projects_dir().join("goals");
+    let mut project_goals: BTreeMap<String, Vec<CollabGoalSummary>> = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let entries = match std::fs::read_dir(&goals_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return CollabGoalsResponse {
+                projects: Vec::new(),
+                warnings: Vec::new(),
+            };
+        }
+        Err(error) => {
+            warnings.push(format!("goals directory: cannot read: {error}"));
+            return CollabGoalsResponse {
+                projects: Vec::new(),
+                warnings,
+            };
+        }
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        let is_json = path.extension().and_then(OsStr::to_str) == Some("json");
+        if !is_json {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or("unknown.json");
+        let file_label = sanitize_goal_warning_text(file_name);
+        match entry.file_type() {
+            Ok(file_type) if file_type.is_symlink() => {
+                warnings.push(format!(
+                    "{file_label}: skipped symbolic link goal state file"
+                ));
+            }
+            Ok(file_type) if file_type.is_file() => files.push(path),
+            Ok(_) => {}
+            Err(error) => {
+                warnings.push(format!(
+                    "{file_label}: cannot inspect goal state file: {error}"
+                ));
+            }
+        }
+    }
+    for path in files {
+        let file_name = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or("unknown.json");
+        let file_label = sanitize_goal_warning_text(file_name);
+        scan_goal_state_file(&path, &file_label, &mut project_goals, &mut warnings);
+    }
+    let mut projects = Vec::new();
+    for (project, mut goals) in project_goals {
+        goals.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| left.goal_id.cmp(&right.goal_id))
+        });
+        projects.push(CollabGoalProject { project, goals });
+    }
+    CollabGoalsResponse { projects, warnings }
+}
+
+fn get_collab_goal_inner(project: String, goal_id: String) -> Result<Value, String> {
+    let project = normalize_project_path(&project);
+    if project.is_empty() {
+        return Err("项目路径不能为空".to_string());
+    }
+    let goal_id = goal_id.trim();
+    if goal_id.is_empty() {
+        return Err("Goal id 不能为空".to_string());
+    }
+    let value = match run_bridge_json(&project, &["goal", "status", "--goal-id", goal_id]) {
+        Ok(value) => value,
+        Err(error) => {
+            let lower = error.to_ascii_lowercase();
+            if lower.contains("unknown goal action")
+                || lower.contains("unknown command")
+                || lower.contains("invalid_goal_action")
+            {
+                return Err(format!(
+                    "{error}（协作桥接器可能过旧，请更新协作桥接器 / bridge may be outdated; update the bridge）"
+                ));
+            }
+            return Err(error);
+        }
+    };
+    let mut goal = value
+        .get("goal")
+        .cloned()
+        .ok_or_else(|| format!("协作桥接器返回缺少 goal 对象: {goal_id}"))?;
+    if !goal.is_object() {
+        return Err(format!("协作桥接器返回的 goal 无效: {goal_id}"));
+    }
+    if goal.get("deadlineMode").and_then(Value::as_str).is_none() {
+        let wrapper_mode = value
+            .get("deadlineMode")
+            .and_then(Value::as_str)
+            .filter(|mode| matches!(*mode, "deadline" | "all-terminal"))
+            .map(str::to_string);
+        let derived_mode = if goal.get("deadline").and_then(Value::as_str).is_some() {
+            "deadline"
+        } else {
+            "all-terminal"
+        };
+        let mode = wrapper_mode.unwrap_or_else(|| derived_mode.to_string());
+        if let Some(object) = goal.as_object_mut() {
+            object.insert("deadlineMode".to_string(), Value::String(mode));
+        }
+    }
+    match goal.get("goalId").and_then(Value::as_str) {
+        Some(returned_id) if returned_id == goal_id => Ok(goal),
+        Some(returned_id) => Err(format!(
+            "协作桥接器返回的 goalId 不匹配: expected {goal_id}, got {returned_id}"
+        )),
+        None => Err(format!("协作桥接器返回的 goal 缺少 goalId: {goal_id}")),
+    }
+}
+
 fn parse_queue_entry(value: &Value) -> CollabQueueEntry {
     let text = |key: &str| {
         value
@@ -1655,6 +2376,20 @@ pub async fn get_collab_queue(project: String) -> Result<CollabQueueStatus, Stri
     tauri::async_runtime::spawn_blocking(move || get_collab_queue_inner(project))
         .await
         .map_err(|error| format!("读取协作队列失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn get_collab_goals() -> Result<CollabGoalsResponse, String> {
+    tauri::async_runtime::spawn_blocking(get_collab_goals_inner)
+        .await
+        .map_err(|error| format!("读取协作 Goal 列表失败: {error}"))
+}
+
+#[tauri::command]
+pub async fn get_collab_goal(project: String, goal_id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || get_collab_goal_inner(project, goal_id))
+        .await
+        .map_err(|error| format!("读取协作 Goal 详情失败: {error}"))?
 }
 
 #[tauri::command]
@@ -2536,5 +3271,731 @@ mod tests {
         assert!(status.bridge_installed);
         assert!(status.apps.iter().all(|app| app.installed));
         assert!(!get_home_dir().join(".codex").join("config.toml").exists());
+    }
+
+    fn write_test_file(path: &Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, content).expect("write test file");
+    }
+
+    #[test]
+    fn pi_cli_lookup_supports_explicit_and_existing_windows_roots() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let explicit = root.path().join("explicit/cli.js");
+        write_test_file(&explicit, "#!/usr/bin/env node\nconsole.log('pi')\n");
+        assert_eq!(
+            resolve_explicit_pi_cli(Some(explicit.as_os_str())),
+            Some(explicit.clone())
+        );
+        assert_eq!(
+            resolve_explicit_pi_cli(Some(root.path().join("missing").as_os_str())),
+            None
+        );
+
+        // 显式覆盖指向 wrapper 时解析到其中的 JS 入口
+        let target = root
+            .path()
+            .join("prefix/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        write_test_file(&target, "console.log('pi')\n");
+        let explicit_wrapper = root.path().join("prefix/bin/pi");
+        write_test_file(
+            &explicit_wrapper,
+            "#!/bin/sh\nexec node \"$basedir/../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js\" \"$@\"\n",
+        );
+        assert_eq!(
+            resolve_explicit_pi_cli(Some(explicit_wrapper.as_os_str())),
+            Some(target.canonicalize().unwrap())
+        );
+
+        // Windows 原有两处布局保持不变：managed 根直接 dist 与 ~/.pi/agent 嵌套 node_modules
+        let managed = root.path().join("managed");
+        write_test_file(
+            &managed.join("dist/bundle/cli.js"),
+            "console.log('managed')\n",
+        );
+        let agent = root.path().join(".pi/agent");
+        write_test_file(
+            &agent.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
+            "console.log('agent')\n",
+        );
+        assert_eq!(
+            find_pi_cli_in_roots(&[managed.clone(), agent.clone()]),
+            Some(managed.join("dist/bundle/cli.js"))
+        );
+        assert_eq!(
+            find_pi_cli_in_roots(std::slice::from_ref(&agent)),
+            Some(agent.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"))
+        );
+
+        // package.json 的 bin 字段优先于默认 dist 路径
+        let package = root.path().join("pkg");
+        write_test_file(
+            &package.join("package.json"),
+            r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"bin/custom-cli.js"}}"#,
+        );
+        write_test_file(
+            &package.join("bin/custom-cli.js"),
+            "console.log('custom')\n",
+        );
+        assert_eq!(
+            pi_entry_under_root(&package),
+            Some(package.join("bin/custom-cli.js"))
+        );
+    }
+
+    #[test]
+    fn pi_cli_lookup_resolves_path_wrapper_symlink_and_js_entry() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let target = root
+            .path()
+            .join("prefix/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        write_test_file(&target, "#!/usr/bin/env node\nconsole.log('pi')\n");
+        let canonical_target = target.canonicalize().expect("canonical target");
+
+        let wrapper = root.path().join("prefix/bin/pi");
+        write_test_file(
+            &wrapper,
+            "#!/bin/sh\nexec node \"$basedir/../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js\" \"$@\"\n",
+        );
+        assert_eq!(
+            resolve_pi_node_entry(&wrapper),
+            Some(canonical_target.clone())
+        );
+        let wrapper_dir = wrapper.parent().unwrap().to_path_buf();
+        assert_eq!(
+            find_pi_cli_on_path(std::slice::from_ref(&wrapper_dir)),
+            Some(canonical_target.clone())
+        );
+
+        let direct_js = root.path().join("direct/pi");
+        write_test_file(&direct_js, "#!/usr/bin/env node\nconsole.log('direct')\n");
+        let direct_dir = direct_js.parent().unwrap().to_path_buf();
+        assert_eq!(
+            find_pi_cli_on_path(std::slice::from_ref(&direct_dir)),
+            Some(direct_js)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_dir = root.path().join("link-bin");
+            std::fs::create_dir_all(&link_dir).unwrap();
+            let link = link_dir.join("pi");
+            symlink(&target, &link).expect("create symlink");
+            assert_eq!(
+                find_pi_cli_on_path(std::slice::from_ref(&link_dir)),
+                Some(canonical_target)
+            );
+        }
+
+        // 无法解析的 shell wrapper 不再作为非 JS 兜底返回
+        let fallback_dir = root.path().join("fallback-bin");
+        let fallback = fallback_dir.join("pi");
+        write_test_file(&fallback, "#!/bin/sh\necho not-node\n");
+        assert_eq!(resolve_pi_node_entry(&fallback), None);
+        assert_eq!(
+            find_pi_cli_on_path(std::slice::from_ref(&fallback_dir)),
+            None
+        );
+    }
+
+    #[test]
+    fn pi_cli_lookup_on_path_skips_non_js_and_continues_to_later_js_entry() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let bad_wrapper_dir = root.path().join("bin-bad-wrapper");
+        write_test_file(&bad_wrapper_dir.join("pi"), "#!/bin/sh\necho not-node\n");
+        let bad_plain_dir = root.path().join("bin-plain");
+        write_test_file(&bad_plain_dir.join("pi"), "not a node script\n");
+        let good_dir = root.path().join("bin-good");
+        let good_pi = good_dir.join("pi");
+        write_test_file(&good_pi, "#!/usr/bin/env node\nconsole.log('real pi')\n");
+
+        // 前面的同名非 JS/wrapper 必须跳过，继续找到后面的真实 JS 入口
+        assert_eq!(
+            find_pi_cli_on_path(&[
+                bad_wrapper_dir.clone(),
+                bad_plain_dir.clone(),
+                good_dir.clone(),
+            ]),
+            Some(good_pi)
+        );
+        // 全部为非 JS 时返回 None，而不是误报文件存在
+        assert_eq!(
+            find_pi_cli_on_path(&[bad_wrapper_dir.clone(), bad_plain_dir.clone()]),
+            None
+        );
+
+        // 显式覆盖指向无法解析的非 JS wrapper 时也跳过，不遮蔽真实安装
+        assert_eq!(
+            resolve_explicit_pi_cli(Some(bad_wrapper_dir.join("pi").as_os_str())),
+            None
+        );
+        let home = root.path().join("home");
+        let local_pi = home.join(".local/bin/pi");
+        write_test_file(&local_pi, "#!/usr/bin/env node\nconsole.log('local')\n");
+        assert_eq!(
+            find_pi_cli_in_unix_locations(&home, std::slice::from_ref(&bad_wrapper_dir), None, &[]),
+            Some(local_pi)
+        );
+    }
+
+    #[test]
+    fn pi_cli_lookup_finds_local_bin_and_npm_prefix_variants() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let home = root.path().join("home");
+        let local_pi = home.join(".local/bin/pi");
+        write_test_file(&local_pi, "#!/usr/bin/env node\nconsole.log('local')\n");
+        assert_eq!(
+            find_pi_cli_in_unix_locations(&home, &[], None, &[]),
+            Some(local_pi)
+        );
+
+        // 自定义 npm 前缀（如 /opt/openbot-tools/node26）可由 `npm prefix -g` 的 bin 目录推导
+        let custom_prefix = root.path().join("openbot-tools/node26");
+        write_test_file(
+            &custom_prefix
+                .join("lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
+            "console.log('custom-prefix')\n",
+        );
+        let empty_home = root.path().join("empty-home");
+        assert_eq!(
+            find_pi_cli_in_unix_locations(&empty_home, &[], Some(&custom_prefix.join("bin")), &[],),
+            Some(
+                custom_prefix
+                    .join("lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+            )
+        );
+
+        // PATH 中的 npm/node 前缀也可推导（未安装 pi 软链，直接找包入口）
+        let path_prefix = root.path().join("tools/node22");
+        let package_entry =
+            path_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent/bin/from-path.js");
+        write_test_file(
+            &path_prefix.join("lib/node_modules/@earendil-works/pi-coding-agent/package.json"),
+            r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"bin/from-path.js"}}"#,
+        );
+        write_test_file(&package_entry, "console.log('from-path')\n");
+        assert_eq!(
+            find_pi_cli_in_unix_locations(&empty_home, &[path_prefix.join("bin")], None, &[],),
+            Some(package_entry)
+        );
+
+        // NPM_CONFIG_PREFIX 环境式显式前缀
+        let env_prefix = root.path().join("env-prefix");
+        write_test_file(
+            &env_prefix.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"),
+            "console.log('env-prefix')\n",
+        );
+        assert_eq!(
+            find_pi_cli_in_unix_locations(
+                &empty_home,
+                &[],
+                None,
+                std::slice::from_ref(&env_prefix),
+            ),
+            Some(
+                env_prefix.join("node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+            )
+        );
+    }
+
+    fn m4b_collect_files(root: &Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(root: &Path, dir: &Path, output: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, output);
+                } else if path.is_file() {
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    output.push((relative, std::fs::read(&path).unwrap_or_default()));
+                }
+            }
+        }
+        let mut output = Vec::new();
+        walk(root, root, &mut output);
+        output
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn collab_goals_returns_empty_when_goals_directory_is_missing() {
+        let _home = crate::test_support::TestHome::new();
+        let response = get_collab_goals_inner();
+        assert!(response.projects.is_empty());
+        assert!(response.warnings.is_empty());
+        assert!(!collab_root_dir().join("projects").join("goals").exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn collab_goals_scans_projects_without_workers_sorts_and_serializes_camel_case() {
+        let _home = crate::test_support::TestHome::new();
+        let goals_dir = projects_dir().join("goals");
+        std::fs::create_dir_all(&goals_dir).expect("create goals dir");
+        let alpha = json!({
+            "version": 1,
+            "project": "A:/alpha-project",
+            "goals": [
+                {
+                    "goalId": "g-old",
+                    "title": "Old goal",
+                    "status": "completed",
+                    "deadline": "2026-12-31T00:00:00.000Z",
+                    "specHash": "hash-old",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-01T00:00:00.000Z",
+                    "tasks": [{"taskId": "t1", "status": "done"}]
+                },
+                {
+                    "goalId": "g-b",
+                    "title": "Goal B",
+                    "status": "completed_with_issues",
+                    "deadline": null,
+                    "specHash": "hash-b",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-02T00:00:00.000Z",
+                    "tasks": [
+                        {"taskId": "t1", "status": "done"},
+                        {"taskId": "t2", "status": "pending"},
+                        {"taskId": "t3", "status": "blocked"}
+                    ]
+                },
+                {
+                    "goalId": "g-a",
+                    "title": "Goal A",
+                    "status": "running",
+                    "deadline": null,
+                    "specHash": "hash-a",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-02T00:00:00.000Z",
+                    "tasks": [{"taskId": "t1", "status": "running"}]
+                }
+            ]
+        });
+        std::fs::write(
+            goals_dir.join("01-alpha.json"),
+            serde_json::to_string_pretty(&alpha).expect("serialize alpha"),
+        )
+        .expect("write alpha goal state");
+        let beta = json!({
+            "version": 1,
+            "project": "D:/beta-project",
+            "goals": [
+                {
+                    "goalId": "h1",
+                    "title": "Beta goal",
+                    "status": "active",
+                    "deadline": null,
+                    "specHash": "hash-h1",
+                    "createdAt": "2026-02-01T00:00:00.000Z",
+                    "updatedAt": "2026-02-01T00:00:00.000Z",
+                    "tasks": []
+                }
+            ]
+        });
+        std::fs::write(
+            goals_dir.join("02-beta.json"),
+            serde_json::to_string_pretty(&beta).expect("serialize beta"),
+        )
+        .expect("write beta goal state");
+        let before = m4b_collect_files(&collab_root_dir());
+
+        let response = get_collab_goals_inner();
+        assert!(
+            response.warnings.is_empty(),
+            "warnings: {:?}",
+            response.warnings
+        );
+        assert_eq!(response.projects.len(), 2);
+        assert_eq!(response.projects[0].project, "A:/alpha-project");
+        assert_eq!(
+            response.projects[0]
+                .goals
+                .iter()
+                .map(|goal| goal.goal_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["g-a", "g-b", "g-old"]
+        );
+        assert_eq!(response.projects[1].project, "D:/beta-project");
+        let goal_a = &response.projects[0].goals[0];
+        assert_eq!(goal_a.title, "Goal A");
+        assert_eq!(goal_a.status, "running");
+        assert_eq!(goal_a.deadline, None);
+        assert_eq!(goal_a.deadline_mode, "all-terminal");
+        assert_eq!(goal_a.spec_hash, "hash-a");
+        assert_eq!(goal_a.task_count, 1);
+        assert_eq!(goal_a.task_counts.get("running"), Some(&1));
+        assert_eq!(goal_a.task_counts.get("done"), Some(&0));
+        assert_eq!(goal_a.task_counts.len(), 8);
+
+        let goal_b = &response.projects[0].goals[1];
+        assert_eq!(goal_b.status, "completed_with_issues");
+        assert_eq!(goal_b.deadline, None);
+        assert_eq!(goal_b.deadline_mode, "all-terminal");
+        assert_eq!(goal_b.task_count, 3);
+        assert_eq!(goal_b.task_counts.get("done"), Some(&1));
+        assert_eq!(goal_b.task_counts.get("pending"), Some(&1));
+        assert_eq!(goal_b.task_counts.get("blocked"), Some(&1));
+        assert_eq!(goal_b.task_counts.get("failed"), Some(&0));
+
+        let goal_old = &response.projects[0].goals[2];
+        assert_eq!(
+            goal_old.deadline.as_deref(),
+            Some("2026-12-31T00:00:00.000Z")
+        );
+        assert_eq!(goal_old.deadline_mode, "deadline");
+
+        let serialized = serde_json::to_value(&response).expect("serialize response");
+        assert!(serialized.get("projects").is_some());
+        assert!(serialized.get("warnings").is_some());
+        let project_value = &serialized["projects"][0];
+        assert!(project_value.get("project").is_some());
+        assert!(project_value.get("goals").is_some());
+        let goal_value = &project_value["goals"][1];
+        for key in [
+            "goalId",
+            "title",
+            "status",
+            "deadline",
+            "deadlineMode",
+            "specHash",
+            "taskCount",
+            "taskCounts",
+            "createdAt",
+            "updatedAt",
+        ] {
+            assert!(goal_value.get(key).is_some(), "missing key {key}");
+        }
+        assert!(goal_value["deadline"].is_null());
+        assert_eq!(goal_value["taskCount"], 3);
+        assert_eq!(goal_value["taskCounts"]["done"], 1);
+
+        let after = m4b_collect_files(&collab_root_dir());
+        assert_eq!(before, after, "goal scan must be pure read");
+        assert!(!collab_root_dir().join("locks").exists());
+        assert!(!collab_root_dir().join("AGENTS.md").exists());
+        assert!(!projects_dir().join("worker.json").exists());
+        assert!(!projects_dir().join("any.queue.json").exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn collab_goals_warns_on_corrupt_unsupported_and_missing_fields_without_writes() {
+        let _home = crate::test_support::TestHome::new();
+        let goals_dir = projects_dir().join("goals");
+        std::fs::create_dir_all(&goals_dir).expect("create goals dir");
+        let valid = json!({
+            "version": 1,
+            "project": "D:/valid-project",
+            "goals": [{
+                "goalId": "valid-goal",
+                "title": "Valid goal",
+                "status": "completed",
+                "deadline": null,
+                "specHash": "hash-valid",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "tasks": [{"taskId": "t1", "status": "done"}]
+            }]
+        });
+        std::fs::write(
+            goals_dir.join("01-valid.json"),
+            serde_json::to_string_pretty(&valid).expect("serialize valid"),
+        )
+        .expect("write valid goal state");
+        let broken_content = "{ broken secret=RAW_FILE_SECRET_SHOULD_NOT_LEAK";
+        std::fs::write(goals_dir.join("02-broken.json"), broken_content)
+            .expect("write broken goal state");
+        std::fs::write(
+            goals_dir.join("03-unsupported.json"),
+            serde_json::to_string_pretty(&json!({
+                "version": 2,
+                "project": "D:/old-project",
+                "goals": []
+            }))
+            .expect("serialize unsupported"),
+        )
+        .expect("write unsupported goal state");
+        std::fs::write(
+            goals_dir.join("04-missing.json"),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "project": "D:/missing-project",
+                "goals": [{
+                    "goalId": "bad-goal",
+                    "title": "SECRET_TITLE_SHOULD_NOT_LEAK"
+                }]
+            }))
+            .expect("serialize missing"),
+        )
+        .expect("write missing goal state");
+        std::fs::write(
+            goals_dir.join("05-mixed.json"),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "project": "D:/mixed-project",
+                "goals": [
+                    {
+                        "goalId": "mixed-ok",
+                        "title": "Mixed valid",
+                        "status": "completed",
+                        "deadline": null,
+                        "specHash": "hash-mixed",
+                        "createdAt": "2026-01-03T00:00:00.000Z",
+                        "updatedAt": "2026-01-03T00:00:00.000Z",
+                        "tasks": [{"taskId": "t1", "status": "done"}]
+                    },
+                    {
+                        "goalId": "mixed-bad",
+                        "title": "Mixed invalid",
+                        "status": "running",
+                        "deadline": null,
+                        "specHash": "hash-mixed-bad",
+                        "createdAt": "2026-01-03T00:00:00.000Z",
+                        "updatedAt": "2026-01-03T00:00:00.000Z"
+                    },
+                    {
+                        "goalId": "bad\nid-0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                        "title": "Control chars",
+                        "status": "running",
+                        "deadline": null,
+                        "specHash": "hash-control",
+                        "createdAt": "2026-01-03T00:00:00.000Z",
+                        "updatedAt": "2026-01-03T00:00:00.000Z"
+                    }
+                ]
+            }))
+            .expect("serialize mixed"),
+        )
+        .expect("write mixed goal state");
+        let before = m4b_collect_files(&collab_root_dir());
+
+        let response = get_collab_goals_inner();
+        assert_eq!(response.projects.len(), 2);
+        assert_eq!(response.projects[0].project, "D:/mixed-project");
+        assert_eq!(response.projects[0].goals.len(), 1);
+        assert_eq!(response.projects[0].goals[0].goal_id, "mixed-ok");
+        assert_eq!(response.projects[1].project, "D:/valid-project");
+        assert_eq!(response.projects[1].goals[0].goal_id, "valid-goal");
+        let joined = response.warnings.join("\n");
+        assert!(joined.contains("02-broken.json"));
+        assert!(joined.contains("invalid goal state JSON"));
+        assert!(joined.contains("03-unsupported.json"));
+        assert!(joined.contains("unsupported goal state version 2"));
+        assert!(joined.contains("04-missing.json"));
+        assert!(joined.contains("bad-goal"));
+        assert!(joined.contains("missing or invalid status"));
+        assert!(joined.contains("05-mixed.json"));
+        assert!(joined.contains("mixed-bad"));
+        assert!(joined.contains("missing or invalid tasks"));
+        assert!(joined.contains("bad id"));
+        assert!(response
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains('\n') && !warning.contains('\r')));
+        assert!(response
+            .warnings
+            .iter()
+            .all(|warning| warning.chars().count() < 400));
+        assert!(!joined.contains("RAW_FILE_SECRET_SHOULD_NOT_LEAK"));
+        assert!(!joined.contains("SECRET_TITLE_SHOULD_NOT_LEAK"));
+        assert_eq!(
+            std::fs::read_to_string(goals_dir.join("02-broken.json")).expect("read broken back"),
+            broken_content
+        );
+        let after = m4b_collect_files(&collab_root_dir());
+        assert_eq!(before, after, "warning scan must not write anything");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn collab_goal_reads_goal_from_bridge_and_passes_expected_arguments() {
+        let _home = crate::test_support::TestHome::new();
+        let not_installed = get_collab_goal_inner("D:/proj".to_string(), "g1".to_string())
+            .expect_err("bridge missing should fail");
+        assert!(not_installed.contains("尚未安装"));
+
+        let root = collab_root_dir();
+        std::fs::create_dir_all(&root).expect("create collab root");
+        let args_file = root.join("m4b-args.log");
+        let _env = crate::test_support::EnvVars::new().set(
+            "MOCK_COLLAB_BRIDGE_ARGS_FILE",
+            args_file.to_string_lossy().to_string(),
+        );
+        let mock_bridge = r#"import fs from 'node:fs';
+const args = process.argv.slice(2);
+const log = process.env.MOCK_COLLAB_BRIDGE_ARGS_FILE;
+if (log) fs.appendFileSync(log, JSON.stringify(args) + '\n');
+const goalIndex = args.indexOf('--goal-id');
+const goalId = goalIndex >= 0 ? args[goalIndex + 1] : '';
+const projectIndex = args.indexOf('--project');
+const project = projectIndex >= 0 ? args[projectIndex + 1] : '';
+if (args[0] === 'goal' && args[1] === 'status') {
+  if (goalId === 'missing') {
+    console.log(JSON.stringify({ ok: false, code: 'GOAL_NOT_FOUND', error: 'Goal not found: missing' }));
+    process.exit(2);
+  }
+  if (goalId === 'old') {
+    console.log(JSON.stringify({ ok: false, code: 'INVALID_GOAL_ACTION', error: "Unknown goal action 'status'. Use create, list, or status." }));
+    process.exit(2);
+  }
+  if (goalId === 'plainfail') {
+    console.error('boom plain bridge failure');
+    process.exit(3);
+  }
+  if (goalId === 'nogal') {
+    console.log(JSON.stringify({ ok: true, goalId, deadlineMode: 'deadline' }));
+    process.exit(0);
+  }
+  if (goalId === 'badshape') {
+    console.log(JSON.stringify({ ok: true, goalId, deadlineMode: 'deadline', goal: { goalId: 'other', title: 'Other' } }));
+    process.exit(0);
+  }
+  if (goalId === 'hasmode') {
+    console.log(JSON.stringify({
+      ok: true,
+      goalId,
+      deadlineMode: 'deadline',
+      goal: { goalId, title: 'Has mode', deadline: '2026-12-31T00:00:00.000Z', deadlineMode: 'all-terminal' }
+    }));
+    process.exit(0);
+  }
+  if (goalId === 'derive') {
+    console.log(JSON.stringify({
+      ok: true,
+      goalId,
+      goal: { goalId, title: 'Derived', deadline: '2026-12-31T00:00:00.000Z' }
+    }));
+    process.exit(0);
+  }
+  if (goalId === 'derive-none') {
+    console.log(JSON.stringify({
+      ok: true,
+      goalId,
+      goal: { goalId, title: 'Derived none', deadline: null }
+    }));
+    process.exit(0);
+  }
+  console.log(JSON.stringify({
+    ok: true,
+    goalId,
+    deadlineMode: 'deadline',
+    goal: {
+      goalId,
+      title: 'Mock Goal',
+      status: 'completed',
+      deadline: '2026-12-31T00:00:00.000Z',
+      project,
+      tasks: [],
+      finalReport: { reportVersion: 1, final: true },
+      wake: { status: 'unavailable' },
+      shutdown: { status: 'not_requested' }
+    }
+  }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ ok: false, error: 'unexpected command' }));
+process.exit(2);
+"#;
+        std::fs::write(bridge_path(), mock_bridge).expect("write mock bridge");
+
+        let goal = get_collab_goal_inner("  \"D:/proj\"  ".to_string(), "g1".to_string())
+            .expect("mock bridge should return goal");
+        assert_eq!(goal["goalId"], "g1");
+        assert_eq!(goal["title"], "Mock Goal");
+        assert_eq!(goal["project"], "D:/proj");
+        assert_eq!(goal["deadlineMode"], "deadline");
+        assert_eq!(goal["finalReport"]["reportVersion"], 1);
+        assert_eq!(goal["shutdown"]["status"], "not_requested");
+        let has_mode = get_collab_goal_inner("D:/proj".to_string(), "hasmode".to_string())
+            .expect("existing goal deadlineMode should be preserved");
+        assert_eq!(has_mode["deadlineMode"], "all-terminal");
+        let derived = get_collab_goal_inner("D:/proj".to_string(), "derive".to_string())
+            .expect("deadlineMode should derive from deadline");
+        assert_eq!(derived["deadlineMode"], "deadline");
+        let derived_none = get_collab_goal_inner("D:/proj".to_string(), "derive-none".to_string())
+            .expect("deadlineMode should derive all-terminal without deadline");
+        assert_eq!(derived_none["deadlineMode"], "all-terminal");
+        let logged = std::fs::read_to_string(&args_file).expect("read args log");
+        let args_value: Value =
+            serde_json::from_str(logged.lines().next().expect("args line")).expect("parse args");
+        assert_eq!(
+            args_value,
+            json!(["goal", "status", "--goal-id", "g1", "--project", "D:/proj"])
+        );
+
+        let missing = get_collab_goal_inner("D:/proj".to_string(), "missing".to_string())
+            .expect_err("missing goal should fail");
+        assert!(missing.contains("Goal not found: missing"));
+        let old = get_collab_goal_inner("D:/proj".to_string(), "old".to_string())
+            .expect_err("old bridge should fail");
+        assert!(old.contains("更新协作桥接器"));
+        let plain = get_collab_goal_inner("D:/proj".to_string(), "plainfail".to_string())
+            .expect_err("plain failure should fail");
+        assert!(plain.contains("boom plain bridge failure"));
+        let no_goal = get_collab_goal_inner("D:/proj".to_string(), "nogal".to_string())
+            .expect_err("missing goal object should fail");
+        assert!(no_goal.contains("缺少 goal"));
+        let bad_shape = get_collab_goal_inner("D:/proj".to_string(), "badshape".to_string())
+            .expect_err("goalId mismatch should fail");
+        assert!(bad_shape.contains("goalId 不匹配"));
+        let empty_goal = get_collab_goal_inner("D:/proj".to_string(), "   ".to_string())
+            .expect_err("empty goal id should fail");
+        assert!(empty_goal.contains("Goal id"));
+        let empty_project = get_collab_goal_inner("   ".to_string(), "g1".to_string())
+            .expect_err("empty project should fail");
+        assert!(empty_project.contains("项目路径"));
+        assert!(!projects_dir().join("goals").exists());
+        assert!(!root.join("locks").exists());
+        assert!(!root.join("AGENTS.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn collab_goals_skips_symlink_goal_state_files() {
+        use std::os::unix::fs::symlink;
+
+        let _home = crate::test_support::TestHome::new();
+        let goals_dir = projects_dir().join("goals");
+        std::fs::create_dir_all(&goals_dir).expect("create goals dir");
+        let outside = collab_root_dir().join("outside-goal.json");
+        std::fs::write(
+            &outside,
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "project": "D:/outside-project",
+                "goals": [{
+                    "goalId": "outside-goal",
+                    "title": "Outside",
+                    "status": "completed",
+                    "deadline": null,
+                    "specHash": "hash-outside",
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "updatedAt": "2026-01-01T00:00:00.000Z",
+                    "tasks": []
+                }]
+            }))
+            .expect("serialize outside"),
+        )
+        .expect("write outside goal state");
+        symlink(&outside, goals_dir.join("linked.json")).expect("create symlink");
+        let response = get_collab_goals_inner();
+        assert!(response.projects.is_empty());
+        assert!(response
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("linked.json") && warning.contains("symbolic link")));
     }
 }

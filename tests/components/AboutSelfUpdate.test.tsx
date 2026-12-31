@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  linux: false,
   installUpdateAndRestart: vi.fn(async () => true),
   checkUpdates: vi.fn(),
   openPortableUpdateDownload: vi.fn(),
@@ -15,6 +16,11 @@ const mocks = vi.hoisted(() => ({
     updateInfo: {
       availableVersion: "4.0.53.4",
       notes: "修复说明",
+      releaseUrl: "",
+      platform: "",
+      packageKind: null as string | null,
+      assetKind: null as string | null,
+      installMode: "auto" as "auto" | "manual",
     },
     checkUpdate: vi.fn(),
     resetDismiss: vi.fn(),
@@ -32,6 +38,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "4.0.53+3" }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  isLinux: () => mocks.linux,
+}));
 vi.mock("@/lib/api", () => ({
   settingsApi: {
     installUpdateAndRestart: mocks.installUpdateAndRestart,
@@ -58,9 +68,15 @@ describe("AIswitch+ self update", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.updateState.hasUpdate = true;
+    mocks.linux = false;
     mocks.updateState.updateInfo = {
       availableVersion: "4.0.53.4",
       notes: "修复说明",
+      releaseUrl: "",
+      platform: "",
+      packageKind: null,
+      assetKind: null,
+      installMode: "auto",
     };
     mocks.updateState.autoUpdateSupported = true;
     mocks.updateState.checkUpdate = mocks.checkUpdate;
@@ -156,5 +172,113 @@ describe("AIswitch+ self update", () => {
       expect(onAutoSave).toHaveBeenCalledWith({ autoUpdateEnabled: true }),
     );
     expect(mocks.refreshAutoUpdate).toHaveBeenCalled();
+  });
+
+  it("offers a Releases download instead of in-app install for a Linux AppImage", async () => {
+    mocks.linux = true;
+    mocks.updateState.autoUpdateSupported = false;
+    mocks.updateState.updateInfo = {
+      availableVersion: "4.0.53.4",
+      notes: "修复说明",
+      platform: "linux-x64",
+      packageKind: "appimage",
+      assetKind: "appimage",
+      installMode: "manual",
+      releaseUrl:
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
+    };
+    const onAutoSave = vi.fn(async () => true);
+    render(
+      <AboutSection
+        isPortable={false}
+        autoUpdateEnabled={false}
+        onAutoSave={onAutoSave}
+      />,
+    );
+    await screen.findAllByText(/4\.0\.53\.3/);
+
+    expect(
+      screen.getByText(/This AppImage can't be installed from inside the app/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Download and install/ }),
+    ).not.toBeInTheDocument();
+    const download = screen.getByRole("button", {
+      name: /Download v4\.0\.53\.4/,
+    });
+    fireEvent.click(download);
+    await waitFor(() =>
+      expect(mocks.openExternal).toHaveBeenCalledWith(
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
+      ),
+    );
+    expect(mocks.installUpdateAndRestart).not.toHaveBeenCalled();
+
+    expect(screen.getByRole("switch")).toBeDisabled();
+    expect(screen.getByText(/Not available on Linux/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["deb", "apt/dpkg"],
+    ["rpm", "dnf/rpm"],
+  ])(
+    "explains %s system package updates on Linux",
+    async (kind, packageManager) => {
+      mocks.linux = true;
+      mocks.updateState.autoUpdateSupported = false;
+      mocks.updateState.updateInfo = {
+        availableVersion: "4.0.53.4",
+        notes: "修复说明",
+        platform: "linux-x64",
+        packageKind: kind,
+        assetKind: kind,
+        installMode: "manual",
+        releaseUrl:
+          "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
+      };
+      render(<AboutSection isPortable={false} />);
+      await screen.findAllByText(/4\.0\.53\.3/);
+
+      expect(
+        screen.getByText(new RegExp(packageManager.replace("/", "\\/"))),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Download v4\.0\.53\.4/ }),
+      ).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: /Download and install/ }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps a Releases entry for Linux when the release has no matching asset", async () => {
+    mocks.linux = true;
+    mocks.updateState.autoUpdateSupported = false;
+    mocks.updateState.updateInfo = {
+      availableVersion: "4.0.53.4",
+      notes: "修复说明",
+      platform: "linux-x64",
+      packageKind: "appimage",
+      assetKind: null,
+      installMode: "manual",
+      releaseUrl:
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
+    };
+    render(<AboutSection isPortable={false} />);
+    await screen.findAllByText(/4\.0\.53\.3/);
+
+    expect(
+      screen.getByText(/No matching Linux package was found in this release/),
+    ).toBeInTheDocument();
+    const download = screen.getByRole("button", {
+      name: /Download v4\.0\.53\.4/,
+    });
+    fireEvent.click(download);
+    await waitFor(() =>
+      expect(mocks.openExternal).toHaveBeenCalledWith(
+        "https://github.com/boostemotion/aiswitch-plus/releases/tag/v4.0.53.4",
+      ),
+    );
+    expect(mocks.installUpdateAndRestart).not.toHaveBeenCalled();
   });
 });

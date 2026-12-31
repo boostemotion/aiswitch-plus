@@ -1,5 +1,26 @@
 use std::process::Command;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminalResumePlatform {
+    MacOs,
+    Linux,
+    Unsupported,
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+fn terminal_resume_platform_for(os: &str) -> TerminalResumePlatform {
+    match os {
+        "macos" => TerminalResumePlatform::MacOs,
+        "linux" => TerminalResumePlatform::Linux,
+        _ => TerminalResumePlatform::Unsupported,
+    }
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+fn unsupported_terminal_resume_error() -> String {
+    "Terminal resume is only supported on macOS".to_string()
+}
+
 pub fn launch_terminal(
     target: &str,
     command: &str,
@@ -10,8 +31,19 @@ pub fn launch_terminal(
         return Err("Resume command is empty".to_string());
     }
 
-    if !cfg!(target_os = "macos") {
-        return Err("Terminal resume is only supported on macOS".to_string());
+    match terminal_resume_platform_for(std::env::consts::OS) {
+        TerminalResumePlatform::Linux => {
+            let preferred = match target.trim() {
+                "" | "terminal" => None,
+                "custom" => return launch_custom(command, cwd, custom_config),
+                other => Some(other),
+            };
+            return crate::commands::launch_linux_session_resume_terminal(command, cwd, preferred);
+        }
+        TerminalResumePlatform::MacOs => {}
+        TerminalResumePlatform::Unsupported => {
+            return Err(unsupported_terminal_resume_error());
+        }
     }
 
     match target {
@@ -785,6 +817,34 @@ mod tests {
         assert_eq!(
             build_shell_command("claude --resume x", Some("/tmp/$(id -un)")),
             "cd '/tmp/$(id -un)' && claude --resume x"
+        );
+    }
+
+    #[test]
+    fn linux_uses_linux_terminal_resume_route_and_keeps_legacy_unsupported_error() {
+        assert_eq!(
+            terminal_resume_platform_for("linux"),
+            TerminalResumePlatform::Linux
+        );
+        assert_eq!(
+            terminal_resume_platform_for("macos"),
+            TerminalResumePlatform::MacOs
+        );
+        assert_eq!(
+            terminal_resume_platform_for("windows"),
+            TerminalResumePlatform::Unsupported
+        );
+        assert_eq!(
+            unsupported_terminal_resume_error(),
+            "Terminal resume is only supported on macOS"
+        );
+    }
+
+    #[test]
+    fn empty_resume_command_is_rejected_before_platform_dispatch() {
+        assert_eq!(
+            launch_terminal("terminal", "   ", None, None).unwrap_err(),
+            "Resume command is empty"
         );
     }
 }

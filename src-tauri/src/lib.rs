@@ -47,7 +47,10 @@ mod lightweight;
 mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
+// 未接线：保留模块与单测，待后续 Linux 更新任务接入；当前非 Windows 应用内
+// 安装入口在 commands::settings 中明确返回“暂不支持”，避免引用已移除的 updater API。
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 mod linux_rpm_update;
 #[cfg(target_os = "linux")]
 mod linux_window_geometry;
@@ -1526,6 +1529,8 @@ pub fn run() {
             commands::install_collab_all,
             commands::reset_collab_worker,
             commands::get_collab_queue,
+            commands::get_collab_goals,
+            commands::get_collab_goal,
             commands::set_collab_project_mode,
             commands::cancel_collab_queue_task,
             commands::retry_collab_queue_task,
@@ -1836,6 +1841,8 @@ pub fn run() {
             commands::get_usage_summary,
             commands::get_session_usage_summary,
             commands::get_usage_summary_by_app,
+            commands::get_usage_by_session,
+            commands::get_usage_by_project,
             commands::get_usage_trends,
             commands::get_usage_first_date,
             commands::get_provider_stats,

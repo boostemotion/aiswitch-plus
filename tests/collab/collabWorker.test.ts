@@ -19,10 +19,32 @@ if (pidFile) fs.appendFileSync(pidFile, JSON.stringify({ pid: process.pid, args 
 const argsLog = process.env.MOCK_PI_ARGS_LOG;
 if (argsLog) fs.appendFileSync(argsLog, JSON.stringify({ args }) + '\\n');
 const task = args[args.length - 1] || '';
+const isGoalVerifierTask = task.includes('[aiswitch-collab Goal verifier phase]');
+const isGoalReviewerTask = task.includes('[aiswitch-collab Goal reviewer phase');
+const fallbackModelAttempt = Boolean(process.env.MOCK_PI_FALLBACK_MODEL) && (args[args.indexOf('--model') + 1] || '').includes(process.env.MOCK_PI_FALLBACK_MODEL);
+if (isGoalVerifierTask && task.includes('MOCK_VERDICT_FALLBACK_PRIMARY_PASS') && !fallbackModelAttempt) {
+  console.log('GOAL_VERDICT: PASS');
+  console.error('MOCK_PI_FAILURE: primary attempt failed after pass decoy');
+  process.exit(7);
+}
 const sleepMs = Number(process.env.MOCK_PI_SLEEP_MS || 0);
 if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
 const slowMs = Number(process.env.MOCK_PI_SLOW_MS || 0);
 if (slowMs > 0 && task.includes('TASK_SLOW')) await new Promise((resolve) => setTimeout(resolve, slowMs));
+const verifierSlowMs = Number(process.env.MOCK_VERIFIER_SLOW_MS || 0);
+if (verifierSlowMs > 0 && isGoalVerifierTask && task.includes('MOCK_VERIFY_SLOW')) await new Promise((resolve) => setTimeout(resolve, verifierSlowMs));
+const reviewerSlowMs = Number(process.env.MOCK_REVIEWER_SLOW_MS || 0);
+if (reviewerSlowMs > 0 && isGoalReviewerTask && task.includes('MOCK_REVIEW_SLOW')) {
+  let shouldSlow = true;
+  const onceFile = process.env.MOCK_PI_REVIEWER_SLOW_ONCE_FILE;
+  if (onceFile) {
+    let n = 0;
+    try { n = Number(fs.readFileSync(onceFile, 'utf8')) || 0; } catch {}
+    shouldSlow = n < 1;
+    try { fs.writeFileSync(onceFile, String(n + 1)); } catch {}
+  }
+  if (shouldSlow) await new Promise((resolve) => setTimeout(resolve, reviewerSlowMs));
+}
 if (task.includes('TASK_FAIL_TWICE')) {
   const failFile = process.env.MOCK_PI_FAIL_TWICE_FILE;
   let failures = 0;
@@ -71,8 +93,43 @@ if (task.includes('TASK_REPORT')) {
   console.log('TASK_REPORT_FINDINGS');
   console.log('<!-- AISWITCH_REPORT_END -->');
 }
+const isGoalVerifier = isGoalVerifierTask;
+const isGoalReviewer = isGoalReviewerTask;
+let goalVerdict = '';
+if (isGoalVerifier || isGoalReviewer) {
+  const role = isGoalVerifier ? 'verifier' : 'reviewer';
+  const upper = role.toUpperCase();
+  let fail = task.includes('MOCK_VERDICT_ALWAYS_FAIL') || task.includes('MOCK_VERDICT_' + upper + '_FAIL_ALWAYS');
+  const missing = task.includes('MOCK_VERDICT_' + upper + '_MISSING');
+  const bump = (file, threshold) => {
+    let n = 0;
+    try { n = Number(fs.readFileSync(file, 'utf8')) || 0; } catch {}
+    try { fs.writeFileSync(file, String(n + 1)); } catch {}
+    return n < threshold;
+  };
+  if (!fail && task.includes('MOCK_VERDICT_' + upper + '_FAIL_ONCE')) {
+    const file = process.env['MOCK_PI_' + upper + '_FAIL_ONCE_FILE'];
+    if (file) fail = bump(file, 1);
+  }
+  if (!fail && task.includes('MOCK_VERDICT_' + upper + '_FAIL_TWICE')) {
+    const file = process.env['MOCK_PI_' + upper + '_FAIL_TWICE_FILE'];
+    if (file) fail = bump(file, 2);
+  }
+  const forceMissingFallback = isGoalVerifierTask && task.includes('MOCK_VERDICT_FALLBACK_PRIMARY_PASS') && fallbackModelAttempt;
+  if (!missing && !forceMissingFallback) {
+    goalVerdict = fail ? 'GOAL_VERDICT: FAIL: MOCK_PI_' + upper + '_FAIL' : 'GOAL_VERDICT: PASS';
+    if (process.env.MOCK_PI_VERDICT_RAW) goalVerdict = process.env.MOCK_PI_VERDICT_RAW;
+  }
+}
 console.log('MOCK_PI_COMPLETED');
-if (!task.includes('TASK_REPORT')) console.log('TASK_ECHO:' + task.trim().replace(/\\s+/g, ' '));
+if (process.env.MOCK_PI_IMPL_SECRET && task.includes('[aiswitch-collab Goal task]') && !isGoalVerifier && !isGoalReviewer) {
+  console.log(process.env.MOCK_PI_IMPL_SECRET);
+}
+if (!task.includes('TASK_REPORT')) {
+  const echoed = task.trim().replace(/\\s+/g, ' ').replace(/GOAL_VERDICT\\s*:/gi, 'GOAL_VERDICT_EXAMPLE:');
+  console.log('TASK_ECHO:' + echoed);
+}
+if (goalVerdict) console.log(goalVerdict);
 if (task.includes('TASK_LONG')) {
   console.log('MOCK_PI_LONG:' + 'x'.repeat(5000));
 }
@@ -138,6 +195,16 @@ function makeWorkspace() {
     "MOCK_PI_FAIL_MODEL_LIMIT",
     "MOCK_PI_FALLBACK_MODEL",
     "MOCK_PI_FAIL_FALLBACK",
+    "MOCK_PI_VERIFIER_FAIL_ONCE_FILE",
+    "MOCK_PI_VERIFIER_FAIL_TWICE_FILE",
+    "MOCK_PI_REVIEWER_FAIL_ONCE_FILE",
+    "MOCK_PI_REVIEWER_FAIL_TWICE_FILE",
+    "MOCK_PI_IMPL_SECRET",
+    "MOCK_PI_VERDICT_RAW",
+    "MOCK_VERIFIER_SLOW_MS",
+    "MOCK_REVIEWER_SLOW_MS",
+    "MOCK_PI_REVIEWER_SLOW_ONCE_FILE",
+    "AISWITCH_COLLAB_SHUTDOWN_DRY_RUN",
     "AISWITCH_COLLAB_FALLBACK_DELAY_MS",
     "MOCK_PI_SLOW_MS",
     "PI_CODING_AGENT_DIR",
@@ -151,6 +218,8 @@ function makeWorkspace() {
   // 测试必须把 Pi 的 agent 目录指到临时工作区内：即使某个用例误回退到真实
   // Pi CLI，也只能写临时目录，不许污染用户真实的 Pi 会话历史。
   env.PI_CODING_AGENT_DIR = path.join(root, "pi-agent");
+  // Never allow any test to invoke a real OS shutdown command.
+  env.AISWITCH_COLLAB_SHUTDOWN_DRY_RUN = "1";
   return { root, project, mockPi, mockWake, env };
 }
 
@@ -198,6 +267,64 @@ function stateFile(root: string, project: string, role = "coder") {
 
 function readState(root: string, project: string, role = "coder") {
   return JSON.parse(fs.readFileSync(stateFile(root, project, role), "utf8"));
+}
+
+function goalStateFile(root: string, project: string) {
+  return path.join(
+    root,
+    "projects",
+    "goals",
+    `${projectKey(project)}.json`,
+  );
+}
+
+function readGoalStateFile(root: string, project: string) {
+  return JSON.parse(fs.readFileSync(goalStateFile(root, project), "utf8"));
+}
+
+async function waitForGoal(
+  root: string,
+  project: string,
+  goalId: string,
+  predicate: (goal: any) => boolean,
+  timeoutMs = 30000,
+) {
+  const started = Date.now();
+  let last: any = null;
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const state = readGoalStateFile(root, project);
+      const goal = state.goals.find((item: any) => item.goalId === goalId);
+      if (goal) {
+        last = goal;
+        if (predicate(goal)) return goal;
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for goal ${goalId}; last=${JSON.stringify(last)}`,
+  );
+}
+
+function writeGoalSpec(root: string, name: string, spec: unknown) {
+  const file = path.join(root, name);
+  fs.writeFileSync(file, JSON.stringify(spec, null, 2), "utf8");
+  return file;
+}
+
+function createGoal(
+  root: string,
+  project: string,
+  env: NodeJS.ProcessEnv,
+  spec: any,
+) {
+  const file = writeGoalSpec(root, `${spec.goalId}.json`, spec);
+  return runBridge(
+    root,
+    ["goal", "create", "--project", project, "--file", file],
+    env,
+  );
 }
 
 function readJob(root: string, jobId: string) {
@@ -360,6 +487,23 @@ function readWakeLog(file: string) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+
+function goalBriefPhase(brief: string) {
+  const markers: Array<[string, string]> = [
+    ["implementation", "[aiswitch-collab Goal task]"],
+    ["verifier", "[aiswitch-collab Goal verifier phase]"],
+    ["reviewer", "[aiswitch-collab Goal reviewer phase"],
+    ["rework", "[aiswitch-collab Goal rework phase]"],
+  ];
+  let best: { phase: string; index: number } | null = null;
+  for (const [phase, marker] of markers) {
+    const index = brief.indexOf(marker);
+    if (index >= 0 && (!best || index < best.index)) {
+      best = { phase, index };
+    }
+  }
+  return best?.phase || "";
 }
 
 afterEach(() => {
@@ -1600,12 +1744,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.13.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.17.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.13.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.17.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1619,7 +1763,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.13.0");
+    expect(status.json.bridgeVersion).toBe("1.17.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -4275,4 +4419,6233 @@ describe("aiswitch-collab worker bridge v2", () => {
     const { job } = await waitForTerminal(root, project, sent.json.jobId);
     expect(job.status).toBe("done");
   });
+
+  it("creates goal specs with optional deadlines, defaults, and no queue/project side effects", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const wakeLog = path.join(root, "goal-wake.log");
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-test-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    const help = runBridge(root, ["goal", "--help"], env);
+    expect(help.result.status).toBe(0);
+    expect(help.result.stdout).toContain("goal create --project");
+    expect(help.result.stdout).toContain("goal list --project");
+    expect(help.result.stdout).toContain("goal status --project");
+
+    const specPath = path.join(root, "goal-alpha.json");
+    fs.writeFileSync(
+      specPath,
+      JSON.stringify(
+        {
+          goalId: "goal-alpha",
+          title: "Goal Alpha",
+          objective: "Validate and persist a goal without dispatch",
+          extraFutureField: { keep: true },
+          tasks: [
+            {
+              taskId: "t1",
+              title: "Implement",
+              role: "coder-backend",
+              tier: "T2",
+              allowedPaths: ["src-tauri/**"],
+              acceptance: "cargo test --lib",
+              maxRetries: 1,
+              optional: false,
+              futureTaskField: "ignored",
+            },
+            {
+              taskId: "t2",
+              role: "verifier",
+              tier: "T1",
+              dependsOn: ["t1"],
+              allowedPaths: ["tests/**"],
+              forbiddenPaths: ["src/**"],
+              acceptance: ["cargo test", "review diff"],
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    const created = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", specPath],
+      env,
+    );
+    expect(created.result.status).toBe(0);
+    expect(created.json).toMatchObject({
+      ok: true,
+      created: true,
+      existing: false,
+      project,
+      projectKey: projectKey(project),
+      goalId: "goal-alpha",
+      status: "active",
+      deadline: null,
+      deadlineMode: "all-terminal",
+      taskCount: 2,
+    });
+    expect(created.json.specHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(created.json.tasks).toEqual([
+      {
+        taskId: "t1",
+        title: "Implement",
+        role: "coder-backend",
+        tier: "T2",
+        status: "pending",
+        dependsOn: [],
+      },
+      {
+        taskId: "t2",
+        title: "t2",
+        role: "verifier",
+        tier: "T1",
+        status: "pending",
+        dependsOn: ["t1"],
+      },
+    ]);
+
+    const state = readGoalStateFile(root, project);
+    expect(state.version).toBe(1);
+    expect(state.project).toBe(project);
+    expect(state.goals).toHaveLength(1);
+    const goal = state.goals[0];
+    expect(goal).toMatchObject({
+      goalId: "goal-alpha",
+      specVersion: 1,
+      title: "Goal Alpha",
+      status: "active",
+      deadline: null,
+      specHash: created.json.specHash,
+      stopPolicy: {
+        pendingAtDeadline: "skip",
+        waitForRunning: true,
+        shutdown: false,
+      },
+      decisionPolicy: { onDecisionRequired: "skip-and-record" },
+    });
+    expect(goal.tasks[0]).toMatchObject({
+      taskId: "t1",
+      role: "coder-backend",
+      tier: "T2",
+      dependsOn: [],
+      allowedPaths: ["src-tauri/**"],
+      forbiddenPaths: [],
+      acceptance: ["cargo test --lib"],
+      maxRetries: 1,
+      optional: false,
+      status: "pending",
+      queueId: "",
+      jobId: "",
+      attempts: 0,
+      evidence: [],
+      summary: "",
+      error: "",
+      decision: null,
+      skipReason: "",
+      blockedReason: "",
+      startedAt: null,
+      finishedAt: null,
+    });
+    expect(typeof goal.tasks[0].updatedAt).toBe("string");
+    expect(goal.tasks[1].acceptance).toEqual(["cargo test", "review diff"]);
+
+    // Goal commands only write projects/goals/<projectKey>.json.
+    expect(fs.readdirSync(path.join(root, "projects"))).toEqual(["goals"]);
+    expect(fs.readdirSync(path.join(root, "projects", "goals"))).toEqual([
+      `${projectKey(project)}.json`,
+    ]);
+    expect(fs.readdirSync(path.join(root, "jobs"))).toEqual([]);
+    expect(fs.readdirSync(path.join(root, "locks"))).toEqual([]);
+    expect(
+      fs.existsSync(
+        path.join(root, "projects", `${projectKey(project)}.project.json`),
+      ),
+    ).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(root, "projects", `${projectKey(project)}.queue.json`),
+      ),
+    ).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(root, "projects", `${projectKey(project)}.mailbox.json`),
+      ),
+    ).toBe(false);
+    expect(fs.existsSync(path.join(project, "AGENTS.md"))).toBe(false);
+    expect(fs.existsSync(path.join(project, "CLAUDE.md"))).toBe(false);
+    expect(fs.existsSync(wakeLog)).toBe(false);
+
+    // Same goalId + same normalized spec is idempotent and leaves state bytes unchanged.
+    const beforeRepeat = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const repeated = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", specPath],
+      env,
+    );
+    expect(repeated.result.status).toBe(0);
+    expect(repeated.json).toMatchObject({
+      ok: true,
+      created: false,
+      existing: true,
+      goalId: "goal-alpha",
+      status: "active",
+      deadline: null,
+      taskCount: 2,
+    });
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      beforeRepeat,
+    );
+
+    // Same goalId with a different spec must conflict without overwriting.
+    const conflictPath = path.join(root, "goal-alpha-conflict.json");
+    fs.writeFileSync(
+      conflictPath,
+      JSON.stringify({
+        goalId: "goal-alpha",
+        title: "Goal Alpha",
+        objective: "Changed objective",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "cargo test --lib",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const conflict = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", conflictPath],
+      env,
+    );
+    expect(conflict.result.status).toBe(2);
+    expect(conflict.json.ok).toBe(false);
+    expect(conflict.json.code).toBe("GOAL_CONFLICT");
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      beforeRepeat,
+    );
+
+    // Explicit null deadline, timezone deadline normalization, custom policies and
+    // unknown extension fields are accepted.
+    const nullPath = path.join(root, "goal-null.json");
+    fs.writeFileSync(
+      nullPath,
+      JSON.stringify({
+        goalId: "goal-null",
+        title: "Null deadline",
+        objective: "Explicit null deadline",
+        deadline: null,
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const createdNull = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", nullPath],
+      env,
+    );
+    expect(createdNull.result.status).toBe(0);
+    expect(createdNull.json.deadline).toBeNull();
+
+    const tzPath = path.join(root, "goal-tz.json");
+    fs.writeFileSync(
+      tzPath,
+      JSON.stringify({
+        goalId: "goal-tz",
+        title: "Timezone deadline",
+        objective: "Normalize deadline to UTC",
+        deadline: "2026-12-31T07:00:00+08:00",
+        stopPolicy: {
+          pendingAtDeadline: "keep",
+          waitForRunning: false,
+          shutdown: true,
+        },
+        decisionPolicy: { onDecisionRequired: "skip-and-record" },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "builder",
+            tier: "T4",
+            allowedPaths: ["dist/**"],
+            acceptance: ["build passes"],
+            maxRetries: 2,
+            optional: true,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const createdTz = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", tzPath],
+      env,
+    );
+    expect(createdTz.result.status).toBe(0);
+    expect(createdTz.json.deadline).toBe("2026-12-30T23:00:00.000Z");
+    expect(createdTz.json.deadlineMode).toBe("deadline");
+    const tzState = readGoalStateFile(root, project);
+    const tzGoal = tzState.goals.find((item: any) => item.goalId === "goal-tz");
+    expect(tzGoal.deadline).toBe("2026-12-30T23:00:00.000Z");
+    expect(tzGoal.stopPolicy).toEqual({
+      pendingAtDeadline: "keep",
+      waitForRunning: false,
+      shutdown: true,
+    });
+    expect(tzGoal.tasks[0]).toMatchObject({
+      maxRetries: 2,
+      optional: true,
+      acceptance: ["build passes"],
+    });
+
+    const listed = runBridge(root, ["goal", "list", "--project", project], env);
+    expect(listed.result.status).toBe(0);
+    expect(listed.json.ok).toBe(true);
+    expect(listed.json.goalCount).toBe(3);
+    expect(
+      listed.json.goals.map((item: any) => item.goalId),
+    ).toEqual(["goal-alpha", "goal-null", "goal-tz"]);
+    const alphaSummary = listed.json.goals.find(
+      (item: any) => item.goalId === "goal-alpha",
+    );
+    expect(alphaSummary).toMatchObject({
+      goalId: "goal-alpha",
+      title: "Goal Alpha",
+      status: "active",
+      deadline: null,
+      deadlineMode: "all-terminal",
+      taskCount: 2,
+    });
+    expect(alphaSummary.taskCounts).toMatchObject({
+      pending: 2,
+      running: 0,
+      done: 0,
+      failed: 0,
+    });
+
+    // Multiple goals require explicit goal id for status.
+    const ambiguous = runBridge(
+      root,
+      ["goal", "status", "--project", project],
+      env,
+    );
+    expect(ambiguous.result.status).toBe(2);
+    expect(ambiguous.json.code).toBe("GOAL_ID_REQUIRED");
+
+    const status = runBridge(
+      root,
+      ["goal", "status", "--project", project, "--goal-id", "goal-alpha"],
+      env,
+    );
+    expect(status.result.status).toBe(0);
+    expect(status.json).toMatchObject({
+      ok: true,
+      project,
+      projectKey: projectKey(project),
+      goalId: "goal-alpha",
+      status: "active",
+      deadline: null,
+      deadlineMode: "all-terminal",
+      taskCount: 2,
+    });
+    expect(status.json.goal.goalId).toBe("goal-alpha");
+    expect(status.json.goal.tasks).toHaveLength(2);
+    expect(status.json.tasks).toHaveLength(2);
+    expect(status.json.taskCounts.pending).toBe(2);
+
+    const missing = runBridge(
+      root,
+      ["goal", "status", "--project", project, "--goal-id", "missing"],
+      env,
+    );
+    expect(missing.result.status).toBe(2);
+    expect(missing.json.code).toBe("GOAL_NOT_FOUND");
+
+    const invalidAction = runBridge(
+      root,
+      ["goal", "bogus", "--project", project],
+      env,
+    );
+    expect(invalidAction.result.status).toBe(2);
+    expect(invalidAction.json.code).toBe("INVALID_GOAL_ACTION");
+  });
+
+  it("validates goal specs, roles, dependencies, paths, deadlines and policies", () => {
+    const { root, project, env } = makeWorkspace();
+    const specFile = (name: string, spec: unknown) => {
+      const file = path.join(root, name);
+      fs.writeFileSync(
+        file,
+        typeof spec === "string" ? spec : JSON.stringify(spec, null, 2),
+        "utf8",
+      );
+      return file;
+    };
+    const runSpec = (name: string, spec: unknown) =>
+      runBridge(
+        root,
+        [
+          "goal",
+          "create",
+          "--project",
+          project,
+          "--file",
+          specFile(name, spec),
+        ],
+        env,
+      );
+    const baseSpec = () => ({
+      goalId: "goal-valid",
+      title: "Valid goal",
+      objective: "Validate specs",
+      tasks: [
+        {
+          taskId: "t1",
+          role: "coder-backend",
+          tier: "T2",
+          allowedPaths: ["src-tauri/**"],
+          acceptance: "cargo test",
+        },
+      ],
+    });
+    const expectFailure = (spec: unknown, code?: string) => {
+      const result = runSpec(`bad-${Math.random().toString(16).slice(2)}.json`, spec);
+      expect(result.result.status).toBe(2);
+      expect(result.json?.ok).toBe(false);
+      if (code) expect(result.json.code).toBe(code);
+    };
+
+    const missingFileArg = runBridge(
+      root,
+      ["goal", "create", "--project", project],
+      env,
+    );
+    expect(missingFileArg.result.status).toBe(2);
+    expect(missingFileArg.json.code).toBe("GOAL_FILE_REQUIRED");
+
+    const missingFile = runBridge(
+      root,
+      [
+        "goal",
+        "create",
+        "--project",
+        project,
+        "--file",
+        path.join(root, "does-not-exist.json"),
+      ],
+      env,
+    );
+    expect(missingFile.result.status).toBe(2);
+    expect(missingFile.json.code).toBe("GOAL_SPEC_READ_FAILED");
+
+    expectFailure("{ broken", "INVALID_GOAL_SPEC");
+    expectFailure([], "INVALID_GOAL_SPEC");
+    expectFailure({ ...baseSpec(), goalId: "../bad" }, "INVALID_GOAL_ID");
+    expectFailure({ ...baseSpec(), title: "  " }, "INVALID_GOAL_SPEC");
+    expectFailure({ ...baseSpec(), objective: "" }, "INVALID_GOAL_SPEC");
+    expectFailure({ ...baseSpec(), tasks: [] }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], role: "not-a-role" }],
+    }, "UNKNOWN_ROLE");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [baseSpec().tasks[0], baseSpec().tasks[0]],
+    }, "DUPLICATE_TASK_ID");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], dependsOn: ["missing"] }],
+    }, "DEPENDENCY_NOT_FOUND");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], dependsOn: ["t1"] }],
+    }, "DEPENDENCY_CYCLE");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [
+        { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
+        { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t1"] },
+      ],
+    }, "DEPENDENCY_CYCLE");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [
+        { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
+        { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t2"] },
+      ],
+    }, "DEPENDENCY_CYCLE");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [
+        {
+          ...baseSpec().tasks[0],
+          taskId: "t1",
+          dependsOn: ["t2", "t2"],
+        },
+        { ...baseSpec().tasks[0], taskId: "t2" },
+      ],
+    }, "INVALID_GOAL_SPEC");
+
+    for (const acceptance of ["", "   ", [], ["ok", ""], ["ok", 3]]) {
+      expectFailure({
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], acceptance }],
+      }, "INVALID_GOAL_SPEC");
+    }
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], tier: "T5" }],
+    }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], maxRetries: -1 }],
+    }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], maxRetries: 1.5 }],
+    }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      tasks: [{ ...baseSpec().tasks[0], optional: "yes" }],
+    }, "INVALID_GOAL_SPEC");
+
+    for (const allowedPaths of [
+      [],
+      ["/etc/passwd"],
+      ["C:\\temp\\file"],
+      ["\\\\server\\share\\file"],
+      ["../outside"],
+      ["a/../b"],
+      [""],
+      ["a\nb"],
+    ]) {
+      expectFailure({
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], allowedPaths }],
+      }, "INVALID_PATH_PATTERN");
+    }
+    for (const forbiddenPaths of [["/etc/passwd"], ["../x"], [""]]) {
+      expectFailure({
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], forbiddenPaths }],
+      }, "INVALID_PATH_PATTERN");
+    }
+
+    for (const deadline of [
+      "not-a-date",
+      "2026-12-31T07:00:00",
+      "2026-13-01T00:00:00Z",
+      "2026-12-31T07:00:00+99:00",
+    ]) {
+      expectFailure({ ...baseSpec(), deadline }, "INVALID_DEADLINE");
+    }
+    expectFailure({
+      ...baseSpec(),
+      stopPolicy: { pendingAtDeadline: "bogus" },
+    }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      stopPolicy: { waitForRunning: "yes" },
+    }, "INVALID_GOAL_SPEC");
+    expectFailure({
+      ...baseSpec(),
+      decisionPolicy: { onDecisionRequired: "ask" },
+    }, "INVALID_GOAL_SPEC");
+
+    // No invalid spec may create or overwrite goal state.
+    expect(fs.existsSync(goalStateFile(root, project))).toBe(false);
+
+    // Custom roles saved in roles.json are accepted; unknown roles are not.
+    fs.writeFileSync(
+      path.join(root, "roles.json"),
+      JSON.stringify(
+        {
+          version: 2,
+          roles: [
+            {
+              name: "goal-custom",
+              description: "Custom goal role",
+              prompt: "Do custom work",
+              access: "read-only",
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    const customRole = runSpec("goal-custom-role.json", {
+      ...baseSpec(),
+      goalId: "goal-custom-role",
+      tasks: [{ ...baseSpec().tasks[0], role: "goal-custom" }],
+    });
+    expect(customRole.result.status).toBe(0);
+    const customState = readGoalStateFile(root, project);
+    expect(customState.goals[0].tasks[0].role).toBe("goal-custom");
+  });
+
+  it("reports empty lists and refuses corrupt or unsupported goal state without overwriting", () => {
+    const empty = makeWorkspace();
+    const emptyList = runBridge(
+      empty.root,
+      ["goal", "list", "--project", empty.project],
+      empty.env,
+    );
+    expect(emptyList.result.status).toBe(0);
+    expect(emptyList.json).toMatchObject({
+      ok: true,
+      project: empty.project,
+      goalCount: 0,
+      goals: [],
+    });
+    expect(fs.existsSync(goalStateFile(empty.root, empty.project))).toBe(false);
+
+    const emptyStatus = runBridge(
+      empty.root,
+      ["goal", "status", "--project", empty.project],
+      empty.env,
+    );
+    expect(emptyStatus.result.status).toBe(2);
+    expect(emptyStatus.json.code).toBe("GOAL_NOT_FOUND");
+
+    const { root, project, env } = makeWorkspace();
+    const statePath = goalStateFile(root, project);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const specPath = path.join(root, "goal-spec.json");
+    fs.writeFileSync(
+      specPath,
+      JSON.stringify({
+        goalId: "goal-corrupt",
+        title: "Corrupt state",
+        objective: "Do not overwrite corrupt state",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "cargo test",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const corrupt = "{ broken";
+    fs.writeFileSync(statePath, corrupt, "utf8");
+    for (const args of [
+      ["goal", "create", "--project", project, "--file", specPath],
+      ["goal", "list", "--project", project],
+      ["goal", "status", "--project", project, "--goal-id", "goal-corrupt"],
+    ]) {
+      const result = runBridge(root, args, env);
+      expect(result.result.status).toBe(2);
+      expect(result.json.code).toBe("GOAL_STATE_CORRUPT");
+      expect(fs.readFileSync(statePath, "utf8")).toBe(corrupt);
+    }
+
+    const unsupported = JSON.stringify(
+      { version: 99, project, goals: [] },
+      null,
+      2,
+    );
+    fs.writeFileSync(statePath, unsupported, "utf8");
+    const unsupportedResult = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", specPath],
+      env,
+    );
+    expect(unsupportedResult.result.status).toBe(2);
+    expect(unsupportedResult.json.code).toBe(
+      "UNSUPPORTED_GOAL_STATE_VERSION",
+    );
+    expect(fs.readFileSync(statePath, "utf8")).toBe(unsupported);
+  });
+
+
+  it("goal start dispatches a DAG through the queue, sends one final wake, and keeps status/list read-only", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-dag-args.log");
+    const wakeLog = path.join(root, "goal-dag-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLEEP_MS = "250";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    const created = createGoal(root, project, env, {
+      goalId: "goal-dag",
+      title: "Goal DAG",
+      objective: "Run dependent and independent tasks automatically",
+      tasks: [
+        {
+          taskId: "t1",
+          role: "coder-backend",
+          tier: "T1",
+          allowedPaths: ["src-tauri/**"],
+          acceptance: "cargo test",
+        },
+        {
+          taskId: "t2",
+          role: "verifier",
+          tier: "T1",
+          dependsOn: ["t1"],
+          allowedPaths: ["tests/**"],
+          acceptance: "verify",
+        },
+        {
+          taskId: "t3",
+          role: "explore",
+          tier: "T0",
+          allowedPaths: ["docs/**"],
+          acceptance: "report",
+        },
+      ],
+    });
+    expect(created.result.status).toBe(0);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-dag"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    expect(start.json).toMatchObject({
+      ok: true,
+      goalId: "goal-dag",
+      status: "running",
+      taskCount: 3,
+    });
+
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-dag",
+      (item) => item.status === "completed",
+    );
+    expect(goal.tasks.map((task: any) => task.status)).toEqual([
+      "done",
+      "done",
+      "done",
+    ]);
+    for (const task of goal.tasks) {
+      expect(task.queueId).toBeTruthy();
+      expect(task.jobId).toBeTruthy();
+      expect(task.startedAt).toBeTruthy();
+      expect(task.finishedAt).toBeTruthy();
+      expect(task.updatedAt).toBeTruthy();
+    }
+    expect(goal.finalReport.status).toBe("completed");
+    expect(goal.finishedAt).toBeTruthy();
+    expect(goal.wakeStatus).toBe("success");
+    expect(goal.wakeFinishedAt).toBeTruthy();
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const taskIdOfCall = (call: any) => {
+      const task = String(call.args[call.args.length - 1] || "");
+      const match = task.match(/Goal task: (t\d+)/);
+      return match ? match[1] : "";
+    };
+    const dispatchedTaskIds = calls.map(taskIdOfCall);
+    expect(dispatchedTaskIds).toHaveLength(3);
+    expect([...dispatchedTaskIds].sort()).toEqual(["t1", "t2", "t3"]);
+    expect(dispatchedTaskIds.indexOf("t1")).toBeLessThan(
+      dispatchedTaskIds.indexOf("t2"),
+    );
+
+    const wakeEntries = readWakeLog(wakeLog);
+    expect(wakeEntries).toHaveLength(1);
+    expect(wakePrompt(wakeEntries[0])).toContain("Goal goal-dag");
+    expect(wakePrompt(wakeEntries[0])).toContain("completed");
+    expect(wakePrompt(wakeEntries[0])).toContain("done=3");
+
+    // goal status/list remain pure read operations.
+    const before = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const status = runBridge(
+      root,
+      ["goal", "status", "--project", project, "--goal-id", "goal-dag"],
+      env,
+    );
+    expect(status.result.status).toBe(0);
+    expect(status.json.goal.status).toBe("completed");
+    expect(status.json.taskCounts.done).toBe(3);
+    const list = runBridge(
+      root,
+      ["goal", "list", "--project", project],
+      env,
+    );
+    expect(list.result.status).toBe(0);
+    expect(list.json.goalCount).toBe(1);
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(before);
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+
+    const restart = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-dag"],
+      env,
+    );
+    expect(restart.result.status).toBe(2);
+    expect(restart.json.code).toBe("GOAL_ALREADY_FINISHED");
+  });
+
+  it("goal start maps failed tasks to blocked dependents and finishes completed_with_issues", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-fail-args.log");
+    const wakeLog = path.join(root, "goal-fail-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-fail",
+        title: "Goal failure",
+        objective: "Failed dependency blocks dependents, independent task continues",
+        tasks: [
+          {
+            taskId: "f1",
+            title: "Fail",
+            description: "TASK_FAIL",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "must fail",
+          },
+          {
+            taskId: "f2",
+            role: "verifier",
+            tier: "T1",
+            dependsOn: ["f1"],
+            allowedPaths: ["tests/**"],
+            acceptance: "blocked",
+          },
+          {
+            taskId: "f3",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-fail"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-fail",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("f1").status).toBe("failed");
+    expect(byId("f1").error).toContain("MOCK_PI_FAILURE");
+    expect(byId("f2").status).toBe("blocked");
+    expect(byId("f2").blockedReason).toContain("f1");
+    expect(byId("f3").status).toBe("done");
+    expect(goal.finalReport.status).toBe("completed_with_issues");
+    expect(goal.finalReport.taskCounts.failed).toBe(1);
+    expect(goal.finalReport.taskCounts.blocked).toBe(1);
+    expect(goal.finalReport.taskCounts.done).toBe(1);
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const briefs = calls.map((call: any) =>
+      String(call.args[call.args.length - 1] || ""),
+    );
+    expect(briefs.some((brief: string) => brief.includes("Goal task: f1"))).toBe(
+      true,
+    );
+    expect(briefs.some((brief: string) => brief.includes("Goal task: f2"))).toBe(
+      false,
+    );
+    expect(briefs.some((brief: string) => brief.includes("Goal task: f3"))).toBe(
+      true,
+    );
+
+    const wakeEntries = readWakeLog(wakeLog);
+    expect(wakeEntries).toHaveLength(1);
+    expect(wakePrompt(wakeEntries[0])).toContain("completed_with_issues");
+    expect(wakePrompt(wakeEntries[0])).toContain("failed=1");
+    expect(wakePrompt(wakeEntries[0])).toContain("blocked=1");
+  });
+
+  it("goal decision records needs_decision, blocks dependents, and lets independent tasks finish", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-decision-args.log");
+    const wakeLog = path.join(root, "goal-decision-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "1500";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-decision",
+        title: "Goal decision",
+        objective: "Record a decision without blocking independent work",
+        tasks: [
+          {
+            taskId: "t0",
+            title: "Slow task",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "slow done",
+          },
+          {
+            taskId: "d1",
+            role: "coder-backend",
+            tier: "T1",
+            dependsOn: ["t0"],
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "needs decision",
+          },
+          {
+            taskId: "d2",
+            role: "verifier",
+            tier: "T1",
+            dependsOn: ["d1"],
+            allowedPaths: ["tests/**"],
+            acceptance: "blocked by decision",
+          },
+          {
+            taskId: "i1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "independent report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-decision"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+
+    const decision = runBridge(
+      root,
+      [
+        "goal",
+        "decision",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-decision",
+        "--task-id",
+        "d1",
+        "--reason",
+        "User must choose option A or B",
+      ],
+      env,
+    );
+    expect(decision.result.status).toBe(0);
+    expect(decision.json).toMatchObject({
+      ok: true,
+      goalId: "goal-decision",
+      taskId: "d1",
+      status: "needs_decision",
+      decision: {
+        required: true,
+        reason: "User must choose option A or B",
+      },
+      skipReason: "User must choose option A or B",
+    });
+
+    // A running task cannot be marked needs_decision.
+    const invalidDecision = runBridge(
+      root,
+      [
+        "goal",
+        "decision",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-decision",
+        "--task-id",
+        "t0",
+        "--reason",
+        "too late",
+      ],
+      env,
+    );
+    expect(invalidDecision.result.status).toBe(2);
+    expect(invalidDecision.json.code).toBe("INVALID_GOAL_TASK_STATE");
+
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-decision",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("t0").status).toBe("done");
+    expect(byId("d1").status).toBe("needs_decision");
+    expect(byId("d1").decision.reason).toBe("User must choose option A or B");
+    expect(byId("d2").status).toBe("blocked");
+    expect(byId("d2").blockedReason).toContain("d1");
+    expect(byId("i1").status).toBe("done");
+    expect(goal.finalReport.taskCounts.needs_decision).toBe(1);
+    expect(goal.finalReport.taskCounts.blocked).toBe(1);
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const briefs = calls.map((call: any) =>
+      String(call.args[call.args.length - 1] || ""),
+    );
+    expect(briefs.some((brief: string) => brief.includes("Goal task: d1"))).toBe(
+      false,
+    );
+    expect(briefs.some((brief: string) => brief.includes("Goal task: d2"))).toBe(
+      false,
+    );
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+    expect(wakePrompt(readWakeLog(wakeLog)[0])).toContain("needs_decision=1");
+  });
+
+  it("goal deadline waits for the running task and skips pending and queued-pending tasks", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-deadline-args.log");
+    const wakeLog = path.join(root, "goal-deadline-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "1400";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-deadline",
+        title: "Goal deadline",
+        objective: "Do not dispatch after deadline and wait for running task",
+        deadline: new Date(Date.now() + 400).toISOString(),
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: false,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Running task",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "finish running",
+          },
+          {
+            taskId: "t2",
+            role: "verifier",
+            tier: "T1",
+            dependsOn: ["t1"],
+            allowedPaths: ["tests/**"],
+            acceptance: "skipped pending",
+          },
+          {
+            taskId: "t3",
+            role: "verifier",
+            tier: "T1",
+            allowedPaths: ["tests/**"],
+            acceptance: "queued pending",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-deadline"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    expect(start.json.status).toBe("running");
+
+    // While t1 is still running past the deadline, its queue entry stays running and t3 remains queued.
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    const midGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-deadline",
+    );
+    expect(midGoal.status).toBe("running");
+    const midQueue = readQueueEntries(root, project);
+    expect(midQueue.find((entry: any) => entry.goalTaskId === "t1").status).toBe(
+      "running",
+    );
+    expect(midQueue.find((entry: any) => entry.goalTaskId === "t3").status).toBe(
+      "pending",
+    );
+    expect(
+      midGoal.tasks.find((task: any) => task.taskId === "t3").status,
+    ).toBe("pending");
+
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-deadline",
+      (item) => item.status === "deadline_reached",
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("t1").status).toBe("done");
+    expect(byId("t2").status).toBe("skipped");
+    expect(byId("t2").skipReason).toBe("deadline");
+    expect(byId("t3").status).toBe("skipped");
+    expect(byId("t3").skipReason).toBe("deadline");
+    const queueEntries = readQueueEntries(root, project);
+    expect(
+      queueEntries.find((entry: any) => entry.goalTaskId === "t1").status,
+    ).toBe("done");
+    expect(
+      queueEntries.find((entry: any) => entry.goalTaskId === "t3").status,
+    ).toBe("cancelled");
+    expect(goal.deadlineReachedAt).toBeTruthy();
+    expect(goal.finalReport.status).toBe("deadline_reached");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(1);
+    expect(String(calls[0].args[calls[0].args.length - 1])).toContain(
+      "Goal task: t1",
+    );
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+    expect(wakePrompt(readWakeLog(wakeLog)[0])).toContain("deadline_reached");
+  });
+
+  it("goal deadline supports cancel and keep policies for pending tasks", async () => {
+    for (const policy of ["cancel", "keep"]) {
+      const { root, project, env } = makeWorkspace();
+      expect(
+        createGoal(root, project, env, {
+          goalId: `goal-${policy}`,
+          title: `Goal ${policy}`,
+          objective: `Deadline pending policy ${policy}`,
+          deadline: new Date(Date.now() - 60000).toISOString(),
+          stopPolicy: {
+            pendingAtDeadline: policy,
+            waitForRunning: true,
+            shutdown: false,
+          },
+          tasks: [
+            {
+              taskId: "t1",
+              role: "explore",
+              tier: "T0",
+              allowedPaths: ["docs/**"],
+              acceptance: "report",
+            },
+          ],
+        }).result.status,
+      ).toBe(0);
+      const start = runBridge(
+        root,
+        ["goal", "start", "--project", project, "--goal-id", `goal-${policy}`],
+        env,
+      );
+      expect(start.result.status).toBe(0);
+      const goal = await waitForGoal(
+        root,
+        project,
+        `goal-${policy}`,
+        (item) => item.status === "deadline_reached",
+      );
+      const task = goal.tasks[0];
+      if (policy === "cancel") {
+        expect(task.status).toBe("cancelled");
+        expect(task.skipReason).toBe("deadline");
+      } else {
+        expect(task.status).toBe("pending");
+        expect(task.blockedReason).toContain("deadline");
+      }
+      expect(goal.finalReport.status).toBe("deadline_reached");
+    }
+  });
+
+  it("goal queue dispatch gate blocks expired goal entries until resume reconciles them", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "goal-gate-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-gate",
+        title: "Goal gate",
+        objective: "Block expired goal queue entry dispatch",
+        deadline: new Date(Date.now() - 60000).toISOString(),
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: false,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-gate");
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    goal.tasks[0].status = "running";
+    goal.tasks[0].queueId = "q-goal-gate";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueEntry = {
+      id: "q-goal-gate",
+      project,
+      role: "explore",
+      brief: "Goal task: t1 expired",
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "read-only",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: false,
+      summary: "",
+      error: "",
+      logPath: "",
+      roleSource: "builtin",
+      roleDefinition: {
+        name: "explore",
+        description: "Research",
+        prompt: "Read only",
+        access: "read-only",
+      },
+      rolePrompt: "Read only",
+      roleDescription: "Research",
+      notifyOnDone: false,
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+      wakeStatus: "skipped",
+      wakeAgent: "",
+      wakeError: "",
+      wakeFinishedAt: null,
+      goalId: "goal-gate",
+      goalTaskId: "t1",
+    };
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(queueFile, `${JSON.stringify([queueEntry], null, 2)}\n`, "utf8");
+
+    // A normal queue activity triggers dispatchQueue but must not dispatch the expired Goal entry.
+    const enqueued = runBridge(
+      root,
+      [
+        "enqueue",
+        "--project",
+        project,
+        "--role",
+        "explore",
+        "--prompt",
+        "TASK_OK non-goal task",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(enqueued.result.status).toBe(0);
+    const afterDispatch = readQueueEntries(root, project);
+    expect(
+      afterDispatch.find((entry: any) => entry.id === "q-goal-gate").status,
+    ).toBe("pending");
+    const briefs = fs.existsSync(argsLog)
+      ? fs
+          .readFileSync(argsLog, "utf8")
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => String(JSON.parse(line).args.at(-1) || ""))
+      : [];
+    expect(briefs.some((brief) => brief.includes("Goal task: t1"))).toBe(false);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-gate"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    expect(start.json.status).toBe("deadline_reached");
+    const finalGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-gate",
+    );
+    expect(finalGoal.tasks[0].status).toBe("skipped");
+    expect(
+      readQueueEntries(root, project).find(
+        (entry: any) => entry.id === "q-goal-gate",
+      ).status,
+    ).toBe("cancelled");
+  });
+
+  it("goal start resumes persisted state, reconciles missing queue entries, and does not duplicate dispatch", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-resume-args.log");
+    const wakeLog = path.join(root, "goal-resume-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-resume",
+        title: "Goal resume",
+        objective: "Reconcile queue and job state after restart",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "done before restart",
+          },
+          {
+            taskId: "t2",
+            role: "verifier",
+            tier: "T1",
+            allowedPaths: ["tests/**"],
+            acceptance: "missing queue entry",
+          },
+          {
+            taskId: "t3",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "new ready task",
+          },
+          {
+            taskId: "t4",
+            role: "builder",
+            tier: "T3",
+            dependsOn: ["t2"],
+            allowedPaths: ["dist/**"],
+            acceptance: "blocked by missing task",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-resume");
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    const task = (id: string) => goal.tasks.find((item: any) => item.taskId === id);
+    task("t1").status = "running";
+    task("t1").queueId = "q-done-1";
+    task("t1").jobId = "job-done-1";
+    task("t2").status = "running";
+    task("t2").queueId = "q-missing-2";
+    task("t2").jobId = "job-missing-2";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    const now = new Date().toISOString();
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(
+        [
+          {
+            id: "q-done-1",
+            project,
+            role: "coder-backend",
+            brief: "Goal task: t1 already completed",
+            briefFile: "",
+            priority: 0,
+            dependsOn: [],
+            attempts: 1,
+            blocked: false,
+            blockedReason: "",
+            accessMode: "exclusive",
+            status: "done",
+            jobId: "job-done-1",
+            createdAt: now,
+            updatedAt: now,
+            startedAt: now,
+            finishedAt: now,
+            cancelledAt: null,
+            cancelRequested: false,
+            summary: "completed before restart",
+            error: "",
+            logPath: "",
+            notifyOnDone: false,
+            noWake: true,
+            mainAgent: "",
+            mainSessionId: "",
+            wakeStatus: "skipped",
+            wakeAgent: "",
+            wakeError: "",
+            wakeFinishedAt: null,
+            goalId: "goal-resume",
+            goalTaskId: "t1",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-resume"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    expect(start.json.status).toBe("running");
+
+    const finished = await waitForGoal(
+      root,
+      project,
+      "goal-resume",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      finished.tasks.find((item: any) => item.taskId === id);
+    expect(byId("t1").status).toBe("done");
+    expect(byId("t1").summary).toBe("completed before restart");
+    expect(byId("t2").status).toBe("failed");
+    expect(byId("t2").error).toContain("disappeared");
+    expect(byId("t3").status).toBe("done");
+    expect(byId("t4").status).toBe("blocked");
+    expect(byId("t4").blockedReason).toContain("t2");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const briefs = calls.map((call: any) =>
+      String(call.args[call.args.length - 1] || ""),
+    );
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toContain("Goal task: t3");
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+  });
+
+  it("goal start is idempotent while running and rejects a second running Goal in the same project", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-idem-args.log");
+    const wakeLog = path.join(root, "goal-idem-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "700";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-idem-1",
+        title: "Goal idem 1",
+        objective: "Idempotent start",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Slow",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "slow",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-idem-2",
+        title: "Goal idem 2",
+        objective: "Second goal conflict",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const first = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-idem-1"],
+      env,
+    );
+    expect(first.result.status).toBe(0);
+    expect(first.json.status).toBe("running");
+
+    const repeat = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-idem-1"],
+      env,
+    );
+    expect(repeat.result.status).toBe(0);
+    expect(repeat.json.status).toBe("running");
+
+    const conflict = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-idem-2"],
+      env,
+    );
+    expect(conflict.result.status).toBe(2);
+    expect(conflict.json.code).toBe("GOAL_RUNNING_CONFLICT");
+
+    await waitForGoal(
+      root,
+      project,
+      "goal-idem-1",
+      (item) => item.status === "completed",
+    );
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(1);
+    expect(String(calls[0].args[calls[0].args.length - 1])).toContain(
+      "goal-idem-1",
+    );
+
+    const second = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-idem-2"],
+      env,
+    );
+    expect(second.result.status).toBe(0);
+    const secondGoal = await waitForGoal(
+      root,
+      project,
+      "goal-idem-2",
+      (item) => item.status === "completed",
+    );
+    expect(secondGoal.tasks[0].status).toBe("done");
+  });
+
+
+  it("goal start maps cancelled queue tasks to cancelled Goal tasks", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-cancel-args.log");
+    const wakeLog = path.join(root, "goal-cancel-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-cancel",
+        title: "Goal cancel",
+        objective: "Map cancelled queue entry to cancelled goal task",
+        tasks: [
+          {
+            taskId: "c1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "cancelled",
+          },
+          {
+            taskId: "i1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-cancel");
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    const c1 = goal.tasks.find((task: any) => task.taskId === "c1");
+    c1.status = "running";
+    c1.queueId = "q-cancel-1";
+    c1.jobId = "job-cancel-1";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(
+        [
+          {
+            id: "q-cancel-1",
+            project,
+            role: "coder-backend",
+            brief: "Goal task: c1 cancelled before restart",
+            briefFile: "",
+            priority: 0,
+            dependsOn: [],
+            attempts: 1,
+            blocked: false,
+            blockedReason: "",
+            accessMode: "exclusive",
+            status: "cancelled",
+            jobId: "job-cancel-1",
+            createdAt: now,
+            updatedAt: now,
+            startedAt: now,
+            finishedAt: now,
+            cancelledAt: now,
+            cancelRequested: true,
+            summary: "cancelled before restart",
+            error: "cancelled before restart",
+            logPath: "",
+            notifyOnDone: false,
+            noWake: true,
+            mainAgent: "",
+            mainSessionId: "",
+            wakeStatus: "skipped",
+            wakeAgent: "",
+            wakeError: "",
+            wakeFinishedAt: null,
+            goalId: "goal-cancel",
+            goalTaskId: "c1",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-cancel"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goalDone = await waitForGoal(
+      root,
+      project,
+      "goal-cancel",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      goalDone.tasks.find((task: any) => task.taskId === id);
+    expect(byId("c1").status).toBe("cancelled");
+    expect(byId("c1").error).toContain("cancelled before restart");
+    expect(byId("i1").status).toBe("done");
+    expect(goalDone.finalReport.taskCounts.cancelled).toBe(1);
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+  });
+
+
+  it("goal deadline keep parks queued-pending tasks without suppressing normal queue batch wakes", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "goal-keep-args.log");
+    const wakeLog = path.join(root, "goal-keep-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "1200";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-keep-queue",
+        title: "Goal keep queue",
+        objective: "Keep pending queued task at deadline without blocking non-goal wake",
+        deadline: new Date(Date.now() + 400).toISOString(),
+        stopPolicy: {
+          pendingAtDeadline: "keep",
+          waitForRunning: true,
+          shutdown: false,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Slow running",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "finish",
+          },
+          {
+            taskId: "t2",
+            role: "verifier",
+            tier: "T1",
+            allowedPaths: ["tests/**"],
+            acceptance: "queued pending",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-keep-queue"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const initial = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-keep-queue",
+    );
+    expect(
+      initial.tasks.find((task: any) => task.taskId === "t1").status,
+    ).toBe("running");
+    expect(
+      initial.tasks.find((task: any) => task.taskId === "t2").status,
+    ).toBe("pending");
+    const initialQueue = readQueueEntries(root, project);
+    expect(
+      initialQueue.find((entry: any) => entry.goalTaskId === "t2").status,
+    ).toBe("pending");
+
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-keep-queue",
+      (item) => item.status === "deadline_reached",
+    );
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(t2.status).toBe("pending");
+    expect(t2.blockedReason).toContain("stopPolicy");
+    const queueAfterGoal = readQueueEntries(root, project);
+    const parkedEntry = queueAfterGoal.find(
+      (entry: any) => entry.goalTaskId === "t2",
+    );
+    expect(parkedEntry.status).toBe("pending");
+    expect(parkedEntry.blocked).toBe(true);
+    expect(parkedEntry.blockedReason).toContain("stopPolicy");
+    expect(parkedEntry.goalDeadlineKept).toBe(true);
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+
+    // A normal non-Goal queued task must still drain and trigger its own batch wake.
+    const enqueued = runBridge(
+      root,
+      [
+        "enqueue",
+        "--project",
+        project,
+        "--role",
+        "explore",
+        "--prompt",
+        "TASK_OK normal batch wake after goal keep",
+      ],
+      env,
+    );
+    expect(enqueued.result.status).toBe(0);
+    const normalQueueId = enqueued.json.id;
+    const started = Date.now();
+    while (Date.now() - started < 15000) {
+      if (fs.existsSync(wakeLog) && readWakeLog(wakeLog).length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const wakeEntries = readWakeLog(wakeLog);
+    expect(wakeEntries).toHaveLength(2);
+    expect(wakePrompt(wakeEntries[1])).toContain("Queue batch completion event");
+    expect(wakePrompt(wakeEntries[1])).toContain(normalQueueId);
+    expect(wakePrompt(wakeEntries[1])).not.toContain("Goal task: t2");
+
+    // Parked Goal entry is still never dispatched by normal queue activity.
+    const finalQueue = readQueueEntries(root, project);
+    expect(
+      finalQueue.find((entry: any) => entry.goalTaskId === "t2").status,
+    ).toBe("pending");
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(
+      briefs.some((brief) => brief.includes("Goal task: t2")),
+    ).toBe(false);
+  });
+
+  it("goal start and queue list dispatch an existing unexpired pending Goal queue entry after restart", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "goal-resume-pending-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+
+    const makePendingGoal = (goalId: string, queueId: string) => {
+      expect(
+        createGoal(root, project, env, {
+          goalId,
+          title: `Goal ${goalId}`,
+          objective: "Resume pending goal queue entry",
+          deadline: new Date(Date.now() + 60000).toISOString(),
+          tasks: [
+            {
+              taskId: "t1",
+              role: "explore",
+              tier: "T0",
+              allowedPaths: ["docs/**"],
+              acceptance: "report",
+            },
+          ],
+        }).result.status,
+      ).toBe(0);
+      const state = readGoalStateFile(root, project);
+      const goal = state.goals.find((item: any) => item.goalId === goalId);
+      goal.status = "running";
+      goal.startedAt = new Date().toISOString();
+      goal.tasks[0].status = "pending";
+      goal.tasks[0].queueId = queueId;
+      fs.writeFileSync(
+        goalStateFile(root, project),
+        `${JSON.stringify(state, null, 2)}\n`,
+        "utf8",
+      );
+      const queueFile = path.join(
+        root,
+        "projects",
+        `${projectKey(project)}.queue.json`,
+      );
+      const now = new Date().toISOString();
+      const existingQueue = fs.existsSync(queueFile)
+        ? JSON.parse(fs.readFileSync(queueFile, "utf8"))
+        : [];
+      existingQueue.push({
+        id: queueId,
+        project,
+        role: "explore",
+        brief: `Goal task: t1 for ${goalId}`,
+        briefFile: "",
+        priority: 0,
+        dependsOn: [],
+        attempts: 0,
+        blocked: false,
+        blockedReason: "",
+        accessMode: "read-only",
+        status: "pending",
+        jobId: "",
+        createdAt: now,
+        updatedAt: now,
+        startedAt: null,
+        finishedAt: null,
+        cancelledAt: null,
+        cancelRequested: false,
+        summary: "",
+        error: "",
+        logPath: "",
+        roleSource: "builtin",
+        roleDefinition: {
+          name: "explore",
+          description: "Research",
+          prompt: "Read only",
+          access: "read-only",
+        },
+        rolePrompt: "Read only",
+        roleDescription: "Research",
+        notifyOnDone: false,
+        noWake: true,
+        mainAgent: "",
+        mainSessionId: "",
+        wakeStatus: "skipped",
+        wakeAgent: "",
+        wakeError: "",
+        wakeFinishedAt: null,
+        goalId,
+        goalTaskId: "t1",
+      });
+      fs.writeFileSync(
+        queueFile,
+        `${JSON.stringify(existingQueue, null, 2)}\n`,
+        "utf8",
+      );
+    };
+
+    makePendingGoal("goal-pending-1", "q-goal-pending-1");
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-pending-1"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const first = await waitForGoal(
+      root,
+      project,
+      "goal-pending-1",
+      (item) => item.status === "completed",
+    );
+    expect(first.tasks[0].status).toBe("done");
+
+    makePendingGoal("goal-pending-2", "q-goal-pending-2");
+    const listed = runBridge(
+      root,
+      ["queue", "list", "--project", project],
+      env,
+    );
+    expect(listed.result.status).toBe(0);
+    const second = await waitForGoal(
+      root,
+      project,
+      "goal-pending-2",
+      (item) => item.status === "completed",
+    );
+    expect(second.tasks[0].status).toBe("done");
+
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(briefs.filter((brief) => brief.includes("goal-pending-1"))).toHaveLength(1);
+    expect(briefs.filter((brief) => brief.includes("goal-pending-2"))).toHaveLength(1);
+  });
+
+  it("goal deadline final report uses latest terminal queue state", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-race",
+        title: "Goal race",
+        objective: "Deadline final snapshot sees completed queue entry",
+        deadline: new Date(Date.now() - 60000).toISOString(),
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "done before deadline reconcile",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-race");
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    goal.tasks[0].status = "running";
+    goal.tasks[0].queueId = "q-race-done";
+    goal.tasks[0].jobId = "job-race-done";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(
+        [
+          {
+            id: "q-race-done",
+            project,
+            role: "coder-backend",
+            brief: "Goal task: t1 finished right at deadline",
+            briefFile: "",
+            priority: 0,
+            dependsOn: [],
+            attempts: 1,
+            blocked: false,
+            blockedReason: "",
+            accessMode: "exclusive",
+            status: "done",
+            jobId: "job-race-done",
+            createdAt: now,
+            updatedAt: now,
+            startedAt: now,
+            finishedAt: now,
+            cancelledAt: null,
+            cancelRequested: false,
+            summary: "finished right at deadline",
+            error: "",
+            logPath: "",
+            notifyOnDone: false,
+            noWake: true,
+            mainAgent: "",
+            mainSessionId: "",
+            wakeStatus: "skipped",
+            wakeAgent: "",
+            wakeError: "",
+            wakeFinishedAt: null,
+            goalId: "goal-race",
+            goalTaskId: "t1",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-race"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const finished = await waitForGoal(
+      root,
+      project,
+      "goal-race",
+      (item) => item.status === "deadline_reached",
+    );
+    expect(finished.tasks[0].status).toBe("done");
+    expect(finished.tasks[0].summary).toBe("finished right at deadline");
+    expect(finished.finalReport.tasks[0].status).toBe("done");
+  });
+
+  it("goal locks block stale takeover for live pids and goal create waits on the same lock", async () => {
+    const { root, project, env } = makeWorkspace();
+    const lockFile = path.join(
+      root,
+      "locks",
+      "goals",
+      `${projectKey(project)}.lock`,
+    );
+    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    fs.writeFileSync(
+      lockFile,
+      JSON.stringify({
+        pid: process.pid,
+        project,
+        acquiredAt: "2000-01-01T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const file = writeGoalSpec(root, "goal-lock.json", {
+      goalId: "goal-lock",
+      title: "Goal lock",
+      objective: "Create must respect live goal lock",
+      tasks: [
+        {
+          taskId: "t1",
+          role: "explore",
+          tier: "T0",
+          allowedPaths: ["docs/**"],
+          acceptance: "report",
+        },
+      ],
+    });
+    const blockedCreate = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", file],
+      env,
+    );
+    expect(blockedCreate.result.status).toBe(2);
+    expect(blockedCreate.json.code).toBe("GOAL_LOCK_BUSY");
+    expect(fs.existsSync(goalStateFile(root, project))).toBe(false);
+
+    // A dead-pid lock is stale and can be taken over.
+    fs.writeFileSync(
+      lockFile,
+      JSON.stringify({
+        pid: -1,
+        project,
+        acquiredAt: "2000-01-01T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const created = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", file],
+      env,
+    );
+    expect(created.result.status).toBe(0);
+    expect(created.json.created).toBe(true);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it("goal advance requires a running Goal and queue retry rejects Goal entries", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-advance",
+        title: "Goal advance",
+        objective: "Advance active goal must fail",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const activeAdvance = runBridge(
+      root,
+      ["goal", "advance", "--project", project, "--goal-id", "goal-advance"],
+      env,
+    );
+    expect(activeAdvance.result.status).toBe(2);
+    expect(activeAdvance.json.code).toBe("GOAL_NOT_STARTED");
+    const help = runBridge(root, ["goal", "--help"], env);
+    expect(help.result.stdout).toContain("M3 routing:");
+    expect(help.result.stdout).toContain("GOAL_VERDICT: PASS");
+    expect(help.result.stdout).toContain("stored-only");
+
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-advance");
+    goal.status = "running";
+    goal.tasks[0].status = "failed";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(
+        [
+          {
+            id: "q-goal-failed",
+            project,
+            role: "explore",
+            brief: "Goal task: t1 failed",
+            briefFile: "",
+            priority: 0,
+            dependsOn: [],
+            attempts: 1,
+            blocked: false,
+            blockedReason: "",
+            accessMode: "read-only",
+            status: "failed",
+            jobId: "",
+            createdAt: now,
+            updatedAt: now,
+            startedAt: now,
+            finishedAt: now,
+            cancelledAt: null,
+            cancelRequested: false,
+            summary: "failed",
+            error: "failed",
+            logPath: "",
+            notifyOnDone: false,
+            noWake: true,
+            mainAgent: "",
+            mainSessionId: "",
+            wakeStatus: "skipped",
+            wakeAgent: "",
+            wakeError: "",
+            wakeFinishedAt: null,
+            goalId: "goal-advance",
+            goalTaskId: "t1",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const retried = runBridge(
+      root,
+      ["queue", "retry", "--project", project, "--id", "q-goal-failed"],
+      env,
+    );
+    expect(retried.result.status).toBe(2);
+    expect(retried.json.code).toBe("GOAL_RETRY_UNSUPPORTED");
+    expect(readQueueEntries(root, project)[0].status).toBe("failed");
+  });
+
+  it("queue cancel of a pending Goal entry advances the Goal to terminal state", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-cancel-queue",
+        title: "Goal cancel queue",
+        objective: "Cancel pending Goal entry advances Goal",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "report",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-cancel-queue",
+    );
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    goal.tasks[0].status = "pending";
+    goal.tasks[0].queueId = "q-cancel-goal-pending";
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(
+        [
+          {
+            id: "q-cancel-goal-pending",
+            project,
+            role: "explore",
+            brief: "Goal task: t1 pending cancel",
+            briefFile: "",
+            priority: 0,
+            dependsOn: [],
+            attempts: 0,
+            blocked: false,
+            blockedReason: "",
+            accessMode: "read-only",
+            status: "pending",
+            jobId: "",
+            createdAt: now,
+            updatedAt: now,
+            startedAt: null,
+            finishedAt: null,
+            cancelledAt: null,
+            cancelRequested: false,
+            summary: "",
+            error: "",
+            logPath: "",
+            notifyOnDone: false,
+            noWake: true,
+            mainAgent: "",
+            mainSessionId: "",
+            wakeStatus: "skipped",
+            wakeAgent: "",
+            wakeError: "",
+            wakeFinishedAt: null,
+            goalId: "goal-cancel-queue",
+            goalTaskId: "t1",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const cancelled = runBridge(
+      root,
+      [
+        "queue",
+        "cancel",
+        "--project",
+        project,
+        "--id",
+        "q-cancel-goal-pending",
+      ],
+      env,
+    );
+    expect(cancelled.result.status).toBe(0);
+    const finished = await waitForGoal(
+      root,
+      project,
+      "goal-cancel-queue",
+      (item) => item.status === "completed_with_issues",
+    );
+    expect(finished.tasks[0].status).toBe("cancelled");
+    expect(finished.wakeFinishedAt).toBeTruthy();
+  });
+
+
+  it("M3 T0/T1/T4 work tasks and explicit read-only roles skip auto verifier and reviewer stages", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-tier-basic-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-basic",
+        title: "M3 tier basics",
+        objective: "No automatic verifier/reviewer for T0/T1/T4 or explicit read-only roles",
+        tasks: [
+          {
+            taskId: "t0",
+            role: "coder-docs",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "docs check",
+          },
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T1",
+            dependsOn: ["t0"],
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "targeted check",
+          },
+          {
+            taskId: "t4",
+            role: "builder",
+            tier: "T4",
+            allowedPaths: ["dist/**"],
+            acceptance: "inspect only",
+          },
+          {
+            taskId: "ex",
+            role: "explore",
+            tier: "T2",
+            allowedPaths: ["docs/**"],
+            acceptance: "research",
+          },
+          {
+            taskId: "rv",
+            role: "reviewer",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "review",
+          },
+          {
+            taskId: "vf",
+            role: "verifier",
+            tier: "T3",
+            allowedPaths: ["tests/**"],
+            acceptance: "verify",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-basic"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-basic",
+      (item) => item.status === "completed",
+    );
+    expect(goal.tasks.map((task: any) => task.status)).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+    ]);
+    for (const task of goal.tasks) {
+      expect(task.phase).toBe("done");
+      expect(task.round).toBe(0);
+      expect(task.verification).toBeNull();
+      expect(task.review).toBeNull();
+    }
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(6);
+    const entries = readQueueEntries(root, project);
+    expect(entries).toHaveLength(6);
+    expect(entries.every((entry: any) => entry.goalPhase === "implementation")).toBe(
+      true,
+    );
+    expect(
+      entries.some((entry: any) =>
+        ["verifier", "reviewer", "rework"].includes(entry.goalPhase),
+      ),
+    ).toBe(false);
+  }, 20000);
+
+  it("M3 T2 runs verifier then isolated reviewer, gates dependents, and reports tier/round/verdicts", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t2-pass-args.log");
+    const wakeLog = path.join(root, "m3-t2-pass-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_IMPL_SECRET = "IMPLEMENTATION_SECRET_SUMMARY";
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t2",
+        title: "M3 T2 pass",
+        objective: "Verify then blind-review before dependents",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Implement T2",
+            description: "Implement T2 feature",
+            role: "coder-backend",
+            tier: "T2",
+            maxRetries: 5,
+            allowedPaths: ["src-tauri/**"],
+            forbiddenPaths: ["docs/**"],
+            acceptance: ["check A", "check B"],
+          },
+          {
+            taskId: "t2",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "dependent follow-up",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t2",
+      (item) => item.status === "completed",
+    );
+    const t1 = goal.tasks.find((task: any) => task.taskId === "t1");
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(t1.status).toBe("done");
+    expect(t1.phase).toBe("done");
+    expect(t1.round).toBe(0);
+    expect(t1.verification).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      round: 0,
+    });
+    expect(t1.review).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      round: 0,
+      isolated: true,
+    });
+    expect(t1.lastVerdict).toBe("PASS");
+    expect(t1.implementation.summary).toContain(
+      "IMPLEMENTATION_SECRET_SUMMARY",
+    );
+    expect(t2.status).toBe("done");
+
+    const entries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.goalTaskId === "t1",
+    );
+    expect(entries.map((entry: any) => entry.goalPhase)).toEqual([
+      "implementation",
+      "verifier",
+      "reviewer",
+    ]);
+    const implEntry = entries.find((entry: any) => entry.goalPhase === "implementation");
+    const verifierEntry = entries.find((entry: any) => entry.goalPhase === "verifier");
+    const reviewerEntry = entries.find((entry: any) => entry.goalPhase === "reviewer");
+    expect(implEntry.role).toBe("coder-backend");
+    expect(implEntry.accessMode).toBe("exclusive");
+    expect(verifierEntry.role).toBe("verifier");
+    expect(verifierEntry.accessMode).toBe("exclusive");
+    expect(reviewerEntry.role).toBe("reviewer");
+    expect(reviewerEntry.accessMode).toBe("read-only");
+    expect(reviewerEntry.isolated).toBe(true);
+    const reviewerJob = readJob(root, reviewerEntry.jobId);
+    expect(reviewerJob.isolated).toBe(true);
+    expect(reviewerJob.role).toBe("reviewer");
+    expect(reviewerJob.accessMode).toBe("read-only");
+
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const briefs = calls.map((call: any) =>
+      String(call.args[call.args.length - 1] || ""),
+    );
+    expect(briefs).toHaveLength(4);
+    const implIndex = briefs.findIndex(
+      (brief) =>
+        brief.includes("[aiswitch-collab Goal task]") &&
+        brief.includes("Goal task: t1"),
+    );
+    const verifierIndex = briefs.findIndex((brief) =>
+      brief.includes("[aiswitch-collab Goal verifier phase]"),
+    );
+    const reviewerIndex = briefs.findIndex((brief) =>
+      brief.includes("[aiswitch-collab Goal reviewer phase"),
+    );
+    const dependentIndex = briefs.findIndex((brief) =>
+      brief.includes("Goal task: t2"),
+    );
+    expect(implIndex).toBeGreaterThanOrEqual(0);
+    expect(verifierIndex).toBeGreaterThan(implIndex);
+    expect(reviewerIndex).toBeGreaterThan(verifierIndex);
+    expect(dependentIndex).toBeGreaterThan(reviewerIndex);
+    expect(briefs[verifierIndex]).toContain("GOAL_VERDICT: PASS");
+    expect(briefs[verifierIndex]).toContain("GOAL_VERDICT: FAIL");
+    expect(briefs[verifierIndex]).not.toContain("IMPLEMENTATION_SECRET_SUMMARY");
+    expect(briefs[reviewerIndex]).toContain("blind independent review");
+    expect(briefs[reviewerIndex]).toContain("Blind review boundary");
+    expect(briefs[reviewerIndex]).not.toContain("IMPLEMENTATION_SECRET_SUMMARY");
+
+    expect(goal.finalReport.tasks.find((task: any) => task.taskId === "t1")).toMatchObject({
+      tier: "T2",
+      round: 0,
+      maxReworkRounds: 1,
+      lastVerdict: "PASS",
+    });
+    const reportTask = goal.finalReport.tasks.find(
+      (task: any) => task.taskId === "t1",
+    );
+    expect(reportTask.verification.verdict).toBe("PASS");
+    expect(reportTask.review.verdict).toBe("PASS");
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+    const prompt = wakePrompt(readWakeLog(wakeLog)[0]);
+    expect(prompt).toContain("verify=PASS");
+    expect(prompt).toContain("review=PASS");
+    expect(prompt).toContain("round=0");
+  }, 20000);
+
+  it("M3 T2 verifier FAIL triggers one rework round and re-verification", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t2-verifier-rework-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_VERIFIER_FAIL_ONCE_FILE = path.join(
+      root,
+      "verifier-fail-once.txt",
+    );
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t2-vrework",
+        title: "M3 T2 verifier rework",
+        objective: "Verifier failure triggers rework then re-verification",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Verifier rework target",
+            description: "MOCK_VERDICT_VERIFIER_FAIL_ONCE implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "acceptance after rework",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-vrework"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t2-vrework",
+      (item) => item.status === "completed",
+    );
+    const t1 = goal.tasks[0];
+    expect(t1.status).toBe("done");
+    expect(t1.round).toBe(1);
+    expect(t1.reworkHistory).toHaveLength(1);
+    expect(t1.reworkHistory[0]).toMatchObject({
+      round: 1,
+      source: "verifier",
+      verdict: "FAIL",
+    });
+    expect(t1.verificationHistory).toHaveLength(2);
+    expect(t1.verificationHistory[0].verdict).toBe("FAIL");
+    expect(t1.verificationHistory[1].verdict).toBe("PASS");
+    expect(t1.review.verdict).toBe("PASS");
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(briefs).toHaveLength(5);
+    const reworkBrief = briefs.find((brief) =>
+      brief.includes("[aiswitch-collab Goal rework phase]"),
+    );
+    expect(reworkBrief).toBeTruthy();
+    expect(reworkBrief).toContain("Goal task: t1");
+    expect(reworkBrief).toContain("acceptance after rework");
+    expect(reworkBrief).toContain("Verifier failed");
+  }, 20000);
+
+  it("M3 T2 reviewer FAIL triggers rework and re-review", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t2-reviewer-rework-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_REVIEWER_FAIL_ONCE_FILE = path.join(
+      root,
+      "reviewer-fail-once.txt",
+    );
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t2-rrework",
+        title: "M3 T2 reviewer rework",
+        objective: "Reviewer failure triggers rework then re-review",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Reviewer rework target",
+            description: "MOCK_VERDICT_REVIEWER_FAIL_ONCE implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "review acceptance",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-rrework"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t2-rrework",
+      (item) => item.status === "completed",
+    );
+    const t1 = goal.tasks[0];
+    expect(t1.status).toBe("done");
+    expect(t1.round).toBe(1);
+    expect(t1.reworkHistory).toHaveLength(1);
+    expect(t1.reworkHistory[0]).toMatchObject({
+      round: 1,
+      source: "reviewer",
+      verdict: "FAIL",
+    });
+    expect(t1.reviewHistory).toHaveLength(2);
+    expect(t1.reviewHistory[0].verdict).toBe("FAIL");
+    expect(t1.reviewHistory[1].verdict).toBe("PASS");
+    expect(t1.verificationHistory).toHaveLength(2);
+    expect(t1.verificationHistory.every((item: any) => item.verdict === "PASS")).toBe(
+      true,
+    );
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(briefs).toHaveLength(6);
+    const reworkBrief = briefs.find((brief) =>
+      brief.includes("[aiswitch-collab Goal rework phase]"),
+    );
+    expect(reworkBrief).toBeTruthy();
+    expect(reworkBrief).toContain("Reviewer failed");
+  }, 20000);
+
+  it("M3 T2 missing verdict exhausts one rework round and turns needs_decision while independent work finishes", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t2-missing-args.log");
+    const wakeLog = path.join(root, "m3-t2-missing-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t2-missing",
+        title: "M3 T2 missing verdict",
+        objective: "Missing verdict fails verification and hits needs_decision",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Missing verdict target",
+            description: "MOCK_VERDICT_VERIFIER_MISSING implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "must have verdict",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked",
+          },
+          {
+            taskId: "ind",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "independent",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-missing"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t2-missing",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("t1").status).toBe("needs_decision");
+    expect(byId("t1").phase).toBe("needs_decision");
+    expect(byId("t1").round).toBe(1);
+    expect(byId("t1").lastVerdict).toBe("MISSING");
+    expect(byId("t1").verification.verdict).toBe("MISSING");
+    expect(byId("t1").decision).toMatchObject({
+      required: true,
+      automatic: true,
+      round: 1,
+      maxRounds: 1,
+      source: "verifier",
+      verdict: "MISSING",
+    });
+    expect(byId("dep").status).toBe("blocked");
+    expect(byId("dep").blockedReason).toContain("t1");
+    expect(byId("ind").status).toBe("done");
+    const allBriefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    const briefs = allBriefs.filter((brief) => brief.includes("Goal task: t1"));
+    expect(briefs).toHaveLength(4);
+    expect(
+      allBriefs.some((brief) => brief.includes("Goal reviewer phase")),
+    ).toBe(false);
+    expect(allBriefs.some((brief) => brief.includes("Goal task: ind"))).toBe(
+      true,
+    );
+    expect(goal.finalReport.status).toBe("completed_with_issues");
+    expect(goal.finalReport.taskCounts.needs_decision).toBe(1);
+    expect(goal.finalReport.taskCounts.blocked).toBe(1);
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+  }, 20000);
+
+  it("M3 T3 runs verifier plus blind isolated reviewer without touching the fixed reviewer session", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t3-isolation-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_IMPL_SECRET = "T3_IMPLEMENTATION_SECRET";
+    const fixedSend = send(
+      root,
+      project,
+      ["--role", "reviewer", "--prompt", "TASK_OK fixed reviewer baseline", "--no-wake"],
+      env,
+    );
+    expect(fixedSend.result.status).toBe(0);
+    expect(fixedSend.json.dispatched).toBe(true);
+    await waitForTerminal(root, project, fixedSend.json.jobId);
+    const fixedStatePath = stateFile(root, project, "reviewer");
+    const fixedStateBefore = fs.readFileSync(fixedStatePath, "utf8");
+    const fixedState = JSON.parse(fixedStateBefore);
+    expect(fixedState.sessionId).toBeTruthy();
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t3-blind",
+        title: "M3 T3 blind review",
+        objective: "T3 verifier then single blind final reviewer",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Core change",
+            description: "Implement core change for T3 blind review",
+            role: "coder-backend",
+            tier: "T3",
+            allowedPaths: ["src-tauri/**"],
+            forbiddenPaths: ["docs/**"],
+            acceptance: ["cargo check", "focused tests"],
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t3-blind"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t3-blind",
+      (item) => item.status === "completed",
+    );
+    const t1 = goal.tasks[0];
+    expect(t1.status).toBe("done");
+    expect(t1.phase).toBe("done");
+    expect(t1.verification.verdict).toBe("PASS");
+    expect(t1.review).toMatchObject({
+      verdict: "PASS",
+      isolated: true,
+    });
+    expect(t1.implementation.summary).toContain("T3_IMPLEMENTATION_SECRET");
+
+    const entries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.goalTaskId === "t1",
+    );
+    expect(entries.map((entry: any) => entry.goalPhase)).toEqual([
+      "implementation",
+      "verifier",
+      "reviewer",
+    ]);
+    const reviewerEntry = entries.find((entry: any) => entry.goalPhase === "reviewer");
+    expect(reviewerEntry.isolated).toBe(true);
+    const reviewerJob = readJob(root, reviewerEntry.jobId);
+    expect(reviewerJob.isolated).toBe(true);
+    expect(reviewerJob.role).toBe("reviewer");
+    expect(reviewerJob.sessionId).not.toBe(fixedState.sessionId);
+    expect(reviewerJob.tools).not.toContain("edit");
+    expect(reviewerJob.tools).not.toContain("write");
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+    expect(readState(root, project, "reviewer").lastJobId).toBe(
+      fixedState.lastJobId,
+    );
+    expect(readState(root, project, "reviewer").runs).toBe(fixedState.runs);
+
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    const reviewerBrief = briefs.find((brief) =>
+      brief.includes("[aiswitch-collab Goal reviewer phase"),
+    );
+    const verifierBrief = briefs.find((brief) =>
+      brief.includes("[aiswitch-collab Goal verifier phase]"),
+    );
+    expect(reviewerBrief).toContain("T3 blind review");
+    expect(reviewerBrief).toContain("Core change");
+    expect(reviewerBrief).toContain("cargo check");
+    expect(reviewerBrief).toContain("src-tauri/**");
+    expect(reviewerBrief).toContain("docs/**");
+    expect(reviewerBrief).not.toContain("T3_IMPLEMENTATION_SECRET");
+    expect(reviewerBrief).not.toContain(fixedState.sessionId);
+    expect(verifierBrief).not.toContain("T3_IMPLEMENTATION_SECRET");
+    expect(
+      briefs.filter((brief) => brief.includes("Goal reviewer phase")),
+    ).toHaveLength(1);
+  }, 25000);
+
+  it("M3 T3 hard-caps rework at 2 rounds and turns needs_decision on the third verification failure", async () => {
+    const { root, project, env, mockWake } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t3-cap-args.log");
+    const wakeLog = path.join(root, "m3-t3-cap-wake.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_WAKE_LOG = wakeLog;
+    env.CODEX_SESSION_ID = "goal-main-session";
+    env.CODEX_CLI_PATH = mockWake;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t3-cap",
+        title: "M3 T3 cap",
+        objective: "T3 stops at 2 rework rounds with needs_decision",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "T3 failing target",
+            description: "MOCK_VERDICT_VERIFIER_FAIL_ALWAYS implementation",
+            role: "coder-backend",
+            tier: "T3",
+            maxRetries: 5,
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "must fail verification",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked by t1",
+          },
+          {
+            taskId: "ind",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "independent continues",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t3-cap"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t3-cap",
+      (item) => item.status === "completed_with_issues",
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("t1").status).toBe("needs_decision");
+    expect(byId("t1").phase).toBe("needs_decision");
+    expect(byId("t1").round).toBe(2);
+    expect(byId("t1").reworkHistory).toHaveLength(2);
+    expect(byId("t1").verificationHistory).toHaveLength(3);
+    expect(
+      byId("t1").verificationHistory.every(
+        (item: any) => item.status === "failed" && item.verdict === "FAIL",
+      ),
+    ).toBe(true);
+    expect(byId("t1").decision).toMatchObject({
+      required: true,
+      automatic: true,
+      round: 2,
+      maxRounds: 2,
+      source: "verifier",
+      verdict: "FAIL",
+    });
+    expect(byId("dep").status).toBe("blocked");
+    expect(byId("ind").status).toBe("done");
+    const allBriefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    const briefs = allBriefs.filter((brief) => brief.includes("Goal task: t1"));
+    expect(briefs).toHaveLength(6);
+    expect(allBriefs.some((brief) => brief.includes("Goal task: ind"))).toBe(
+      true,
+    );
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "verifier"),
+    ).toHaveLength(3);
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "rework"),
+    ).toHaveLength(2);
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "reviewer"),
+    ).toHaveLength(0);
+    expect(goal.finalReport.status).toBe("completed_with_issues");
+    expect(goal.finalReport.taskCounts.needs_decision).toBe(1);
+    expect(goal.finalReport.taskCounts.blocked).toBe(1);
+    expect(goal.finalReport.taskCounts.done).toBe(1);
+    const reportTask = goal.finalReport.tasks.find(
+      (task: any) => task.taskId === "t1",
+    );
+    expect(reportTask).toMatchObject({
+      tier: "T3",
+      round: 2,
+      maxReworkRounds: 2,
+      lastVerdict: "FAIL",
+    });
+    expect(readWakeLog(wakeLog)).toHaveLength(1);
+    expect(wakePrompt(readWakeLog(wakeLog)[0])).toContain("verify=FAIL");
+  }, 30000);
+
+  it("M3 maxRetries overrides tier caps; optional/waitForRunning/decisionPolicy stay stored-only and unauthorized shutdown is skipped", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-retries",
+        title: "M3 maxRetries",
+        objective: "T3 maxRetries=1 limits rework to one round",
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERDICT_VERIFIER_FAIL_ALWAYS implementation",
+            role: "coder-backend",
+            tier: "T3",
+            maxRetries: 1,
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "fail verification",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-retries"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-retries",
+      (item) => item.status === "completed_with_issues",
+    );
+    expect(goal.tasks[0].status).toBe("needs_decision");
+    expect(goal.tasks[0].round).toBe(1);
+    expect(goal.tasks[0].reworkHistory).toHaveLength(1);
+    expect(goal.tasks[0].verificationHistory).toHaveLength(2);
+    expect(goal.tasks[0].decision.maxRounds).toBe(1);
+
+    const second = makeWorkspace();
+    expect(
+      createGoal(second.root, second.project, second.env, {
+        goalId: "goal-m3-stored-only",
+        title: "M3 stored-only fields",
+        objective: "T1 optional failure still blocks dependent; shutdown policy not executed",
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: false,
+          shutdown: true,
+        },
+        tasks: [
+          {
+            taskId: "f1",
+            description: "TASK_FAIL",
+            role: "coder-backend",
+            tier: "T1",
+            maxRetries: 5,
+            optional: true,
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "fails",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["f1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const secondStart = runBridge(
+      second.root,
+      ["goal", "start", "--project", second.project, "--goal-id", "goal-m3-stored-only"],
+      second.env,
+    );
+    expect(secondStart.result.status).toBe(0);
+    const storedGoal = await waitForGoal(
+      second.root,
+      second.project,
+      "goal-m3-stored-only",
+      (item) => item.status === "completed_with_issues",
+    );
+    const failed = storedGoal.tasks.find((task: any) => task.taskId === "f1");
+    const dep = storedGoal.tasks.find((task: any) => task.taskId === "dep");
+    expect(failed.status).toBe("failed");
+    expect(failed.round).toBe(0);
+    expect(failed.reworkHistory).toHaveLength(0);
+    expect(dep.status).toBe("blocked");
+    expect(storedGoal.stopPolicy).toMatchObject({
+      waitForRunning: false,
+      shutdown: true,
+    });
+    expect(storedGoal.decisionPolicy).toEqual({
+      onDecisionRequired: "skip-and-record",
+    });
+    expect(storedGoal.shutdown).toMatchObject({
+      enabled: true,
+      authorized: false,
+      status: "not_authorized",
+      requestedAt: null,
+      finishedAt: null,
+    });
+    expect(storedGoal.finalReport.shutdown.status).toBe("not_authorized");
+    expect(storedGoal.finalReport.tasks.find((task: any) => task.taskId === "f1").maxReworkRounds).toBe(0);
+  }, 30000);
+
+  it("M3 deadline blocks new auto stages and waits for a running verifier before deadline_reached", async () => {
+    const first = makeWorkspace();
+    const firstArgs = path.join(first.root, "m3-deadline-impl-args.log");
+    first.env.MOCK_PI_ARGS_LOG = firstArgs;
+    first.env.MOCK_PI_SLOW_MS = "1200";
+    expect(
+      createGoal(first.root, first.project, first.env, {
+        goalId: "goal-m3-deadline-impl",
+        title: "M3 deadline impl",
+        objective: "No verifier after deadline",
+        deadline: new Date(Date.now() + 400).toISOString(),
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: false,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "slow impl",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        first.root,
+        ["goal", "start", "--project", first.project, "--goal-id", "goal-m3-deadline-impl"],
+        first.env,
+      ).result.status,
+    ).toBe(0);
+    const firstGoal = await waitForGoal(
+      first.root,
+      first.project,
+      "goal-m3-deadline-impl",
+      (item) => item.status === "deadline_reached",
+    );
+    expect(firstGoal.tasks[0].status).toBe("skipped");
+    expect(firstGoal.tasks[0].phase).toBe("skipped");
+    expect(firstGoal.tasks[0].skipReason).toBe("deadline");
+    const firstBriefs = fs
+      .readFileSync(firstArgs, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(firstBriefs).toHaveLength(1);
+    expect(firstBriefs[0]).toContain("[aiswitch-collab Goal task]");
+
+    const second = makeWorkspace();
+    const secondArgs = path.join(second.root, "m3-deadline-verifier-args.log");
+    second.env.MOCK_PI_ARGS_LOG = secondArgs;
+    second.env.MOCK_VERIFIER_SLOW_MS = "1000";
+    expect(
+      createGoal(second.root, second.project, second.env, {
+        goalId: "goal-m3-deadline-verifier",
+        title: "M3 deadline verifier",
+        objective: "Wait for running verifier then deadline_reached without reviewer",
+        deadline: new Date(Date.now() + 500).toISOString(),
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: false,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERIFY_SLOW",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "slow verifier",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        second.root,
+        ["goal", "start", "--project", second.project, "--goal-id", "goal-m3-deadline-verifier"],
+        second.env,
+      ).result.status,
+    ).toBe(0);
+    const secondGoal = await waitForGoal(
+      second.root,
+      second.project,
+      "goal-m3-deadline-verifier",
+      (item) => item.status === "deadline_reached",
+    );
+    expect(secondGoal.tasks[0].status).toBe("skipped");
+    expect(secondGoal.tasks[0].phase).toBe("skipped");
+    const secondBriefs = fs
+      .readFileSync(secondArgs, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(secondBriefs).toHaveLength(2);
+    expect(secondBriefs[0]).toContain("[aiswitch-collab Goal task]");
+    expect(secondBriefs[1]).toContain("[aiswitch-collab Goal verifier phase]");
+    expect(
+      secondBriefs.some((brief) => brief.includes("Goal reviewer phase")),
+    ).toBe(false);
+  }, 30000);
+
+  it("M3 restart reconciles an existing pending verifier phase without duplicating dispatch", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-resume-verifier-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-resume",
+        title: "M3 resume verifier",
+        objective: "Resume persisted verifying phase",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "resume verifier",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === "goal-m3-resume");
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    const task = goal.tasks[0];
+    task.status = "pending";
+    task.phase = "verifying";
+    task.round = 0;
+    task.queueId = "q-verify-resume";
+    task.jobId = "";
+    task.implementation = {
+      summary: "MOCK_PI_COMPLETED",
+      logPath: "",
+      queueId: "q-impl-done",
+      jobId: "job-impl-done",
+      round: 0,
+      finishedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const queueEntry = {
+      id: "q-verify-resume",
+      project,
+      role: "verifier",
+      brief:
+        "[aiswitch-collab Goal verifier phase]\nGoal task: t1 — resume verifier\nVerify and end with GOAL_VERDICT: PASS",
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "exclusive",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: false,
+      summary: "",
+      error: "",
+      logPath: "",
+      roleSource: "builtin",
+      roleDefinition: {
+        name: "verifier",
+        description: "Verify",
+        prompt: "Verify changes and report evidence.",
+        access: "exclusive",
+      },
+      rolePrompt: "Verify changes and report evidence.",
+      roleDescription: "Verify",
+      notifyOnDone: false,
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+      wakeStatus: "skipped",
+      wakeAgent: "",
+      wakeError: "",
+      wakeFinishedAt: null,
+      goalId: "goal-m3-resume",
+      goalTaskId: "t1",
+      goalPhase: "verifier",
+      goalRound: 0,
+      isolated: false,
+    };
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(queueFile, `${JSON.stringify([queueEntry], null, 2)}\n`, "utf8");
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-resume"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const finished = await waitForGoal(
+      root,
+      project,
+      "goal-m3-resume",
+      (item) => item.status === "completed",
+    );
+    expect(finished.tasks[0].status).toBe("done");
+    expect(finished.tasks[0].verification.verdict).toBe("PASS");
+    expect(finished.tasks[0].review.verdict).toBe("PASS");
+    const entries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.goalTaskId === "t1",
+    );
+    expect(
+      entries.filter((entry: any) => entry.goalPhase === "verifier"),
+    ).toHaveLength(1);
+    expect(
+      entries.filter((entry: any) => entry.goalPhase === "reviewer"),
+    ).toHaveLength(1);
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(briefs).toHaveLength(2);
+    expect(briefs[0]).toContain("Goal verifier phase");
+    expect(briefs[1]).toContain("Goal reviewer phase");
+  }, 20000);
+
+  it("M3 T2 implementation failure auto-reworks within the limit", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t2-impl-rework-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_FAIL_ONCE_FILE = path.join(root, "impl-fail-once.txt");
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t2-impl-rework",
+        title: "M3 T2 implementation rework",
+        objective: "Failed implementation auto-reworks once then verifies/reviews",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Failing implementation",
+            description: "TASK_FAIL_ONCE implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "fix implementation",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-impl-rework"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t2-impl-rework",
+      (item) => item.status === "completed",
+    );
+    const t1 = goal.tasks[0];
+    expect(t1.status).toBe("done");
+    expect(t1.round).toBe(1);
+    expect(t1.reworkHistory).toHaveLength(1);
+    expect(t1.reworkHistory[0]).toMatchObject({
+      round: 1,
+      source: "implementation",
+      verdict: "ERROR",
+    });
+    expect(t1.verification.verdict).toBe("PASS");
+    expect(t1.review.verdict).toBe("PASS");
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(briefs.map((brief) => goalBriefPhase(brief))).toEqual([
+      "implementation",
+      "rework",
+      "verifier",
+      "reviewer",
+    ]);
+    const reworkBrief = briefs.find(
+      (brief) => goalBriefPhase(brief) === "rework",
+    );
+    expect(reworkBrief).toContain("Goal task: t1");
+    expect(reworkBrief).toContain("TASK_FAIL_ONCE");
+  }, 20000);
+
+  it("M3 verdict parser uses the last matching line case-insensitively and trims spaces", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_VERDICT_RAW =
+      "GOAL_VERDICT: FAIL: earlier draft\n  goal_verdict : pass  ";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-verdict-parse",
+        title: "M3 verdict parsing",
+        objective: "Last verdict line wins and is case-insensitive",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "verdict parser",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-verdict-parse"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-verdict-parse",
+      (item) => item.status === "completed",
+    );
+    expect(goal.tasks[0].verification.verdict).toBe("PASS");
+    expect(goal.tasks[0].review.verdict).toBe("PASS");
+    expect(goal.tasks[0].status).toBe("done");
+  }, 20000);
+
+  it("M3 verdict parser only accepts strict final assistant output from the last attempt", async () => {
+    const cases: Array<{
+      name: string;
+      finalOutputTail?: string;
+      summary?: string;
+      logText?: string;
+      job?: Record<string, unknown>;
+      expected: { verdict: string; reason?: string };
+    }> = [
+      {
+        name: "final PASS with trailing blank lines",
+        finalOutputTail: "Summary\nGOAL_VERDICT: PASS\n\n  \n",
+        expected: { verdict: "PASS", reason: "" },
+      },
+      {
+        name: "case and colon whitespace",
+        finalOutputTail: "  goal_verdict : pass  ",
+        expected: { verdict: "PASS", reason: "" },
+      },
+      {
+        name: "reject PASS/FAIL template",
+        finalOutputTail: "GOAL_VERDICT: PASS/FAIL",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject PASS or FAIL template",
+        finalOutputTail: "GOAL_VERDICT: PASS or FAIL",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject PASS when text",
+        finalOutputTail: "GOAL_VERDICT: PASS when checks pass",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject fenced example",
+        finalOutputTail: "Summary\n```\nGOAL_VERDICT: PASS\n```",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject echoed brief template",
+        finalOutputTail:
+          "You must end your final summary with exactly one machine-readable verdict line as the final non-empty line:\n```\nGOAL_VERDICT: PASS\nor\nGOAL_VERDICT: FAIL: <concise reason>\n```\nUse PASS only when the acceptance checks pass with concrete evidence; otherwise use FAIL with the reason.",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject blockquote verdict",
+        finalOutputTail: "> GOAL_VERDICT: PASS",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject verdict followed by extra text",
+        finalOutputTail: "GOAL_VERDICT: PASS\nExtra explanation",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject prefixed verdict",
+        finalOutputTail: "Result: GOAL_VERDICT: PASS",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject PASS trailing colon",
+        finalOutputTail: "GOAL_VERDICT: PASS:",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "reject FAIL/FAIL",
+        finalOutputTail: "GOAL_VERDICT: FAIL/FAIL",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "valid real verdict after fenced example",
+        finalOutputTail: "```\nGOAL_VERDICT: FAIL\n```\nGOAL_VERDICT: PASS",
+        expected: { verdict: "PASS", reason: "" },
+      },
+      {
+        name: "FAIL with colon reason",
+        finalOutputTail: "GOAL_VERDICT: FAIL: broken check",
+        expected: { verdict: "FAIL", reason: "broken check" },
+      },
+      {
+        name: "FAIL with hyphen reason",
+        finalOutputTail: "GOAL_VERDICT: FAIL - broken check",
+        expected: { verdict: "FAIL", reason: "broken check" },
+      },
+      {
+        name: "FAIL with fullwidth colon reason",
+        finalOutputTail: "GOAL_VERDICT: FAIL：中文原因",
+        expected: { verdict: "FAIL", reason: "中文原因" },
+      },
+      {
+        name: "FAIL with whitespace reason",
+        finalOutputTail: "GOAL_VERDICT: FAIL broken check",
+        expected: { verdict: "FAIL", reason: "broken check" },
+      },
+      {
+        name: "FAIL without reason",
+        finalOutputTail: "GOAL_VERDICT: FAIL",
+        expected: { verdict: "FAIL", reason: "" },
+      },
+      {
+        name: "full log decoy PASS ignored when final output has no verdict",
+        logText: "GOAL_VERDICT: PASS\n",
+        finalOutputTail: "No verdict here",
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "full log decoy PASS ignored when final output is FAIL",
+        logText: "GOAL_VERDICT: PASS\n",
+        finalOutputTail: "GOAL_VERDICT: FAIL: real failure",
+        expected: { verdict: "FAIL", reason: "real failure" },
+      },
+      {
+        name: "job final output tail wins over summary and log",
+        summary: "GOAL_VERDICT: FAIL: stale summary",
+        logText: "GOAL_VERDICT: FAIL: stale log\n",
+        job: { finalOutputTail: "GOAL_VERDICT: PASS" },
+        expected: { verdict: "PASS", reason: "" },
+      },
+      {
+        name: "job final output tail missing verdict does not fall back to summary",
+        summary: "GOAL_VERDICT: PASS",
+        job: { finalOutputTail: "No verdict here" },
+        expected: { verdict: "MISSING" },
+      },
+      {
+        name: "summary fallback when no final output tail or job exists",
+        summary: "GOAL_VERDICT: PASS",
+        expected: { verdict: "PASS", reason: "" },
+      },
+    ];
+    for (const testCase of cases) {
+      const { root, project, env } = makeWorkspace();
+      const goalId = "goal-m3-verdict-case";
+      expect(
+        createGoal(root, project, env, {
+          goalId,
+          title: "M3 verdict case",
+          objective: "Strict verdict parsing",
+          deadline: new Date(Date.now() - 60000).toISOString(),
+          stopPolicy: {
+            pendingAtDeadline: "skip",
+            waitForRunning: true,
+            shutdown: false,
+          },
+          tasks: [
+            {
+              taskId: "t1",
+              role: "coder-backend",
+              tier: "T2",
+              allowedPaths: ["src-tauri/**"],
+              acceptance: "verdict",
+            },
+          ],
+        }).result.status,
+      ).toBe(0);
+      const state = readGoalStateFile(root, project);
+      const goal = state.goals.find((item: any) => item.goalId === goalId);
+      goal.status = "running";
+      goal.startedAt = new Date().toISOString();
+      const task = goal.tasks[0];
+      task.status = "pending";
+      task.phase = "verifying";
+      task.round = 0;
+      task.queueId = "q-verdict-case";
+      task.jobId = "";
+      task.verification = null;
+      fs.writeFileSync(
+        goalStateFile(root, project),
+        `${JSON.stringify(state, null, 2)}\n`,
+        "utf8",
+      );
+      const now = new Date().toISOString();
+      const entry: any = {
+        id: "q-verdict-case",
+        project,
+        role: "verifier",
+        brief: "verdict parser fixture",
+        briefFile: "",
+        priority: 0,
+        dependsOn: [],
+        attempts: 1,
+        blocked: false,
+        blockedReason: "",
+        accessMode: "exclusive",
+        status: "done",
+        jobId: "",
+        createdAt: now,
+        updatedAt: now,
+        startedAt: now,
+        finishedAt: now,
+        cancelledAt: null,
+        cancelRequested: false,
+        summary: "",
+        error: "",
+        logPath: "",
+        roleSource: "builtin",
+        roleDefinition: {
+          name: "verifier",
+          description: "Verify",
+          prompt: "Verify",
+          access: "exclusive",
+        },
+        rolePrompt: "Verify",
+        roleDescription: "Verify",
+        notifyOnDone: false,
+        noWake: true,
+        mainAgent: "",
+        mainSessionId: "",
+        wakeStatus: "skipped",
+        wakeAgent: "",
+        wakeError: "",
+        wakeFinishedAt: null,
+        goalId,
+        goalTaskId: "t1",
+        goalPhase: "verifier",
+        goalRound: 0,
+        isolated: false,
+      };
+      if (testCase.finalOutputTail !== undefined) {
+        entry.finalOutputTail = testCase.finalOutputTail;
+      }
+      if (testCase.summary !== undefined) entry.summary = testCase.summary;
+      if (testCase.logText !== undefined) {
+        const logFile = path.join(root, "verdict-decoy.log");
+        fs.writeFileSync(logFile, testCase.logText, "utf8");
+        entry.logPath = logFile;
+      }
+      if (testCase.job) {
+        const jobFile = path.join(root, "jobs", "job-verdict-case.json");
+        fs.writeFileSync(
+          jobFile,
+          JSON.stringify(
+            {
+              id: "job-verdict-case",
+              project,
+              role: "verifier",
+              status: "done",
+              ...testCase.job,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+        entry.jobId = "job-verdict-case";
+      }
+      const queueFile = path.join(
+        root,
+        "projects",
+        `${projectKey(project)}.queue.json`,
+      );
+      fs.writeFileSync(queueFile, `${JSON.stringify([entry], null, 2)}\n`, "utf8");
+      const start = runBridge(
+        root,
+        ["goal", "start", "--project", project, "--goal-id", goalId],
+        env,
+      );
+      expect(start.result.status, testCase.name).toBe(0);
+      const finalGoal = readGoalStateFile(root, project).goals.find(
+        (item: any) => item.goalId === goalId,
+      );
+      expect(finalGoal.status, testCase.name).toBe("deadline_reached");
+      expect(finalGoal.tasks[0].status, testCase.name).toBe("skipped");
+      expect(finalGoal.tasks[0].phase, testCase.name).toBe("skipped");
+      const verification = finalGoal.tasks[0].verificationHistory?.[0];
+      expect(verification, testCase.name).toBeTruthy();
+      expect(verification.verdict, testCase.name).toBe(
+        testCase.expected.verdict,
+      );
+      if (testCase.expected.reason !== undefined) {
+        expect(verification.reason, testCase.name).toBe(
+          testCase.expected.reason,
+        );
+      }
+    }
+  }, 60000);
+
+  it("M3 running isolated reviewer can be cancelled with the isolated lock and advances the Goal", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_REVIEWER_SLOW_MS = "5000";
+    env.MOCK_PI_REVIEWER_SLOW_ONCE_FILE = path.join(
+      root,
+      "reviewer-slow-once.txt",
+    );
+    const fixedSend = send(
+      root,
+      project,
+      ["--role", "reviewer", "--prompt", "TASK_OK fixed reviewer baseline", "--no-wake"],
+      env,
+    );
+    expect(fixedSend.result.status).toBe(0);
+    await waitForTerminal(root, project, fixedSend.json.jobId);
+    const fixedStatePath = stateFile(root, project, "reviewer");
+    const fixedStateBefore = fs.readFileSync(fixedStatePath, "utf8");
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-cancel-isolated",
+        title: "M3 cancel isolated reviewer",
+        objective: "Cancel a running isolated reviewer and rework",
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_REVIEW_SLOW implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "review can be cancelled",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m3-cancel-isolated",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const entries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.goalTaskId === "t1" &&
+            entry.goalPhase === "reviewer" &&
+            entry.status === "running" &&
+            entry.jobId,
+        ),
+      20000,
+    );
+    const reviewerEntry = entries.find(
+      (entry) =>
+        entry.goalTaskId === "t1" &&
+        entry.goalPhase === "reviewer" &&
+        entry.status === "running" &&
+        entry.jobId,
+    );
+    const reviewerJob = readJob(root, reviewerEntry.jobId);
+    expect(reviewerJob.isolated).toBe(true);
+    const isolatedLock = path.join(
+      root,
+      "locks",
+      `${projectKey(project)}.reviewer__isolated__${reviewerEntry.jobId}.lock`,
+    );
+    const started = Date.now();
+    while (
+      (!fs.existsSync(isolatedLock) || !fs.existsSync(env.MOCK_PI_REVIEWER_SLOW_ONCE_FILE!)) &&
+      Date.now() - started < 10000
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(fs.existsSync(isolatedLock)).toBe(true);
+    const cancelled = runBridge(
+      root,
+      [
+        "queue",
+        "cancel",
+        "--project",
+        project,
+        "--id",
+        reviewerEntry.id,
+      ],
+      env,
+    );
+    expect(cancelled.result.status).toBe(0);
+    expect(cancelled.json.killed).toBe(true);
+    expect(cancelled.json.cancelled).toBe(true);
+    expect(fs.existsSync(isolatedLock)).toBe(false);
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+    const finalGoal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-cancel-isolated",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(finalGoal.tasks[0].status).toBe("done");
+    expect(finalGoal.tasks[0].round).toBe(1);
+    expect(finalGoal.tasks[0].reworkHistory).toHaveLength(1);
+    expect(finalGoal.tasks[0].reworkHistory[0]).toMatchObject({
+      round: 1,
+      source: "reviewer",
+      verdict: "ERROR",
+    });
+    const reviewerEntries = readQueueEntries(root, project).filter(
+      (entry: any) =>
+        entry.goalTaskId === "t1" && entry.goalPhase === "reviewer",
+    );
+    expect(reviewerEntries).toHaveLength(2);
+    const sessionIds = reviewerEntries.map((entry: any) => {
+      const job = readJob(root, entry.jobId);
+      expect(job.isolated).toBe(true);
+      return job.sessionId;
+    });
+    expect(new Set(sessionIds).size).toBe(2);
+    expect(sessionIds).not.toContain(JSON.parse(fixedStateBefore).sessionId);
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+  }, 40000);
+
+  it("M3 T3 reviewer failure exhausts two rework rounds and turns needs_decision", async () => {
+    const { root, project, env } = makeWorkspace();
+    const argsLog = path.join(root, "m3-t3-reviewer-cap-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-t3-reviewer-cap",
+        title: "M3 T3 reviewer cap",
+        objective: "Reviewer failures hit needs_decision after 2 rework rounds",
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERDICT_REVIEWER_FAIL_ALWAYS implementation",
+            role: "coder-backend",
+            tier: "T3",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "reviewer always fails",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked",
+          },
+          {
+            taskId: "ind",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "independent",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-t3-reviewer-cap",
+      ],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-t3-reviewer-cap",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const byId = (id: string) =>
+      goal.tasks.find((task: any) => task.taskId === id);
+    expect(byId("t1").status).toBe("needs_decision");
+    expect(byId("t1").phase).toBe("needs_decision");
+    expect(byId("t1").round).toBe(2);
+    expect(byId("t1").reworkHistory).toHaveLength(2);
+    expect(byId("t1").reworkHistory.every((item: any) => item.source === "reviewer")).toBe(
+      true,
+    );
+    expect(byId("t1").verificationHistory).toHaveLength(3);
+    expect(
+      byId("t1").verificationHistory.every((item: any) => item.verdict === "PASS"),
+    ).toBe(true);
+    expect(byId("t1").reviewHistory).toHaveLength(3);
+    expect(
+      byId("t1").reviewHistory.every((item: any) => item.verdict === "FAIL"),
+    ).toBe(true);
+    expect(byId("t1").decision).toMatchObject({
+      required: true,
+      automatic: true,
+      round: 2,
+      maxRounds: 2,
+      source: "reviewer",
+      verdict: "FAIL",
+    });
+    expect(byId("dep").status).toBe("blocked");
+    expect(byId("ind").status).toBe("done");
+    const briefs = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "verifier"),
+    ).toHaveLength(3);
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "reviewer"),
+    ).toHaveLength(3);
+    expect(
+      briefs.filter((brief) => goalBriefPhase(brief) === "rework"),
+    ).toHaveLength(2);
+  }, 40000);
+
+  it("M3 auto stages honor deadline cancel and keep policies without dispatching", async () => {
+    for (const policy of ["cancel", "keep"]) {
+      const { root, project, env } = makeWorkspace();
+      const argsLog = path.join(root, `m3-auto-deadline-${policy}.log`);
+      env.MOCK_PI_ARGS_LOG = argsLog;
+      expect(
+        createGoal(root, project, env, {
+          goalId: `goal-m3-auto-${policy}`,
+          title: `M3 auto deadline ${policy}`,
+          objective: "Auto task pending at deadline",
+          deadline: new Date(Date.now() - 60000).toISOString(),
+          stopPolicy: {
+            pendingAtDeadline: policy,
+            waitForRunning: true,
+            shutdown: false,
+          },
+          tasks: [
+            {
+              taskId: "t1",
+              role: "coder-backend",
+              tier: "T2",
+              allowedPaths: ["src-tauri/**"],
+              acceptance: "not dispatched after deadline",
+            },
+          ],
+        }).result.status,
+      ).toBe(0);
+      const start = runBridge(
+        root,
+        ["goal", "start", "--project", project, "--goal-id", `goal-m3-auto-${policy}`],
+        env,
+      );
+      expect(start.result.status).toBe(0);
+      const goal = await waitForGoal(
+        root,
+        project,
+        `goal-m3-auto-${policy}`,
+        (item) => item.status === "deadline_reached",
+      );
+      if (policy === "cancel") {
+        expect(goal.tasks[0].status).toBe("cancelled");
+        expect(goal.tasks[0].phase).toBe("cancelled");
+        expect(goal.tasks[0].skipReason).toBe("deadline");
+      } else {
+        expect(goal.tasks[0].status).toBe("pending");
+        expect(goal.tasks[0].blockedReason).toContain("stopPolicy");
+      }
+      expect(readQueueEntries(root, project)).toEqual([]);
+      expect(fs.existsSync(argsLog)).toBe(false);
+    }
+  }, 20000);
+
+  it("M3 goal decision handles pending auto stages and rejects running auto stages", async () => {
+    const pendingWs = makeWorkspace();
+    expect(
+      createGoal(pendingWs.root, pendingWs.project, pendingWs.env, {
+        goalId: "goal-m3-decision-auto",
+        title: "M3 decision auto stage",
+        objective: "Decision on pending verifier stage",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "pending verifier",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const pendingState = readGoalStateFile(pendingWs.root, pendingWs.project);
+    const pendingGoal = pendingState.goals.find(
+      (item: any) => item.goalId === "goal-m3-decision-auto",
+    );
+    pendingGoal.status = "running";
+    pendingGoal.startedAt = new Date().toISOString();
+    const pendingTask = pendingGoal.tasks[0];
+    pendingTask.status = "pending";
+    pendingTask.phase = "verifying";
+    pendingTask.queueId = "q-verify-decision";
+    fs.writeFileSync(
+      goalStateFile(pendingWs.root, pendingWs.project),
+      `${JSON.stringify(pendingState, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const pendingEntry = {
+      id: "q-verify-decision",
+      project: pendingWs.project,
+      role: "verifier",
+      brief: "pending verifier stage",
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "exclusive",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: false,
+      summary: "",
+      error: "",
+      logPath: "",
+      roleSource: "builtin",
+      roleDefinition: {
+        name: "verifier",
+        description: "Verify",
+        prompt: "Verify",
+        access: "exclusive",
+      },
+      rolePrompt: "Verify",
+      roleDescription: "Verify",
+      notifyOnDone: false,
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+      wakeStatus: "skipped",
+      wakeAgent: "",
+      wakeError: "",
+      wakeFinishedAt: null,
+      goalId: "goal-m3-decision-auto",
+      goalTaskId: "t1",
+      goalPhase: "verifier",
+      goalRound: 0,
+      isolated: false,
+    };
+    fs.writeFileSync(
+      path.join(pendingWs.root, "projects", `${projectKey(pendingWs.project)}.queue.json`),
+      `${JSON.stringify([pendingEntry], null, 2)}\n`,
+      "utf8",
+    );
+    const decided = runBridge(
+      pendingWs.root,
+      [
+        "goal",
+        "decision",
+        "--project",
+        pendingWs.project,
+        "--goal-id",
+        "goal-m3-decision-auto",
+        "--task-id",
+        "t1",
+        "--reason",
+        "Choose approach",
+      ],
+      pendingWs.env,
+    );
+    expect(decided.result.status).toBe(0);
+    expect(decided.json.status).toBe("needs_decision");
+    const pendingAfter = readGoalStateFile(pendingWs.root, pendingWs.project).goals.find(
+      (item: any) => item.goalId === "goal-m3-decision-auto",
+    );
+    expect(pendingAfter.status).toBe("completed_with_issues");
+    expect(pendingAfter.tasks[0].phase).toBe("needs_decision");
+    expect(pendingAfter.tasks[1].status).toBe("blocked");
+    expect(readQueueEntries(pendingWs.root, pendingWs.project)[0].status).toBe(
+      "cancelled",
+    );
+
+    const runningWs = makeWorkspace();
+    expect(
+      createGoal(runningWs.root, runningWs.project, runningWs.env, {
+        goalId: "goal-m3-decision-running",
+        title: "M3 decision running auto stage",
+        objective: "Decision on running verifier stage",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "running verifier",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const runningState = readGoalStateFile(runningWs.root, runningWs.project);
+    const runningGoal = runningState.goals.find(
+      (item: any) => item.goalId === "goal-m3-decision-running",
+    );
+    runningGoal.status = "running";
+    runningGoal.startedAt = new Date().toISOString();
+    const runningTask = runningGoal.tasks[0];
+    runningTask.status = "pending";
+    runningTask.phase = "verifying";
+    runningTask.queueId = "q-verify-running";
+    fs.writeFileSync(
+      goalStateFile(runningWs.root, runningWs.project),
+      `${JSON.stringify(runningState, null, 2)}\n`,
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(runningWs.root, "jobs", "job-verify-running.json"),
+      JSON.stringify(
+        {
+          id: "job-verify-running",
+          project: runningWs.project,
+          role: "verifier",
+          status: "running",
+          queueId: "q-verify-running",
+          createdAt: now,
+          updatedAt: now,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(runningWs.root, "projects", `${projectKey(runningWs.project)}.queue.json`),
+      `${JSON.stringify(
+        [
+          {
+            ...pendingEntry,
+            id: "q-verify-running",
+            project: runningWs.project,
+            status: "running",
+            jobId: "job-verify-running",
+            goalId: "goal-m3-decision-running",
+          },
+        ],
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const rejected = runBridge(
+      runningWs.root,
+      [
+        "goal",
+        "decision",
+        "--project",
+        runningWs.project,
+        "--goal-id",
+        "goal-m3-decision-running",
+        "--task-id",
+        "t1",
+        "--reason",
+        "Too early",
+      ],
+      runningWs.env,
+    );
+    expect(rejected.result.status).toBe(2);
+    expect(rejected.json.code).toBe("INVALID_GOAL_TASK_STATE");
+    expect(
+      readGoalStateFile(runningWs.root, runningWs.project).goals.find(
+        (item: any) => item.goalId === "goal-m3-decision-running",
+      ).tasks[0].status,
+    ).toBe("pending");
+  }, 30000);
+
+  it("M3 restart reconciles pending reviewer and rework entries and backfills rework history", async () => {
+    const reviewerWs = makeWorkspace();
+    expect(
+      createGoal(reviewerWs.root, reviewerWs.project, reviewerWs.env, {
+        goalId: "goal-m3-resume-reviewer",
+        title: "M3 resume reviewer",
+        objective: "Resume pending isolated reviewer entry",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "resume reviewer",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const reviewerState = readGoalStateFile(reviewerWs.root, reviewerWs.project);
+    const reviewerGoal = reviewerState.goals.find(
+      (item: any) => item.goalId === "goal-m3-resume-reviewer",
+    );
+    reviewerGoal.status = "running";
+    reviewerGoal.startedAt = new Date().toISOString();
+    const reviewerTask = reviewerGoal.tasks[0];
+    reviewerTask.status = "pending";
+    reviewerTask.phase = "reviewing";
+    reviewerTask.round = 0;
+    reviewerTask.queueId = "q-review-resume";
+    reviewerTask.jobId = "";
+    reviewerTask.verification = {
+      status: "passed",
+      verdict: "PASS",
+      round: 0,
+    };
+    fs.writeFileSync(
+      goalStateFile(reviewerWs.root, reviewerWs.project),
+      `${JSON.stringify(reviewerState, null, 2)}\n`,
+      "utf8",
+    );
+    const now = new Date().toISOString();
+    const reviewerEntry = {
+      id: "q-review-resume",
+      project: reviewerWs.project,
+      role: "reviewer",
+      brief:
+        "[aiswitch-collab Goal reviewer phase — blind independent review]\nGoal task: t1 — resume reviewer\nGOAL_VERDICT: PASS",
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "read-only",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: false,
+      summary: "",
+      error: "",
+      logPath: "",
+      roleSource: "builtin",
+      roleDefinition: {
+        name: "reviewer",
+        description: "Review",
+        prompt: "Review changes",
+        access: "read-only",
+      },
+      rolePrompt: "Review changes",
+      roleDescription: "Review",
+      notifyOnDone: false,
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+      wakeStatus: "skipped",
+      wakeAgent: "",
+      wakeError: "",
+      wakeFinishedAt: null,
+      goalId: "goal-m3-resume-reviewer",
+      goalTaskId: "t1",
+      goalPhase: "reviewer",
+      goalRound: 0,
+      isolated: true,
+    };
+    fs.writeFileSync(
+      path.join(reviewerWs.root, "projects", `${projectKey(reviewerWs.project)}.queue.json`),
+      `${JSON.stringify([reviewerEntry], null, 2)}\n`,
+      "utf8",
+    );
+    expect(
+      runBridge(
+        reviewerWs.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          reviewerWs.project,
+          "--goal-id",
+          "goal-m3-resume-reviewer",
+        ],
+        reviewerWs.env,
+      ).result.status,
+    ).toBe(0);
+    const reviewerFinal = await waitForGoal(
+      reviewerWs.root,
+      reviewerWs.project,
+      "goal-m3-resume-reviewer",
+      (item) => item.status === "completed",
+    );
+    expect(reviewerFinal.tasks[0].review).toMatchObject({
+      verdict: "PASS",
+      isolated: true,
+    });
+    const reviewerEntries = readQueueEntries(
+      reviewerWs.root,
+      reviewerWs.project,
+    ).filter((entry: any) => entry.goalTaskId === "t1");
+    expect(
+      reviewerEntries.filter((entry: any) => entry.goalPhase === "reviewer"),
+    ).toHaveLength(1);
+    expect(
+      reviewerEntries.filter((entry: any) =>
+        ["verifier", "rework"].includes(entry.goalPhase),
+      ),
+    ).toHaveLength(0);
+    expect(readJob(reviewerWs.root, reviewerEntries[0].jobId).isolated).toBe(
+      true,
+    );
+
+    const reworkWs = makeWorkspace();
+    const reworkArgs = path.join(reworkWs.root, "m3-resume-rework-args.log");
+    reworkWs.env.MOCK_PI_ARGS_LOG = reworkArgs;
+    expect(
+      createGoal(reworkWs.root, reworkWs.project, reworkWs.env, {
+        goalId: "goal-m3-resume-rework",
+        title: "M3 resume rework",
+        objective: "Resume rework entry and backfill history",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "resume rework",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const reworkState = readGoalStateFile(reworkWs.root, reworkWs.project);
+    const reworkGoal = reworkState.goals.find(
+      (item: any) => item.goalId === "goal-m3-resume-rework",
+    );
+    reworkGoal.status = "running";
+    reworkGoal.startedAt = new Date().toISOString();
+    const reworkTask = reworkGoal.tasks[0];
+    reworkTask.status = "pending";
+    reworkTask.phase = "reworking";
+    reworkTask.round = 1;
+    reworkTask.reworkCount = 1;
+    reworkTask.queueId = "q-rework-resume";
+    reworkTask.jobId = "";
+    reworkTask.lastFailure = {
+      source: "verifier",
+      reason: "previous verifier failure",
+      verdict: "FAIL",
+      summary: "previous verifier failure",
+    };
+    reworkTask.reworkHistory = [];
+    fs.writeFileSync(
+      goalStateFile(reworkWs.root, reworkWs.project),
+      `${JSON.stringify(reworkState, null, 2)}\n`,
+      "utf8",
+    );
+    const reworkEntry = {
+      ...reviewerEntry,
+      id: "q-rework-resume",
+      project: reworkWs.project,
+      role: "coder-backend",
+      brief:
+        "[aiswitch-collab Goal rework phase]\nGoal task: t1 — resume rework",
+      accessMode: "exclusive",
+      roleDefinition: {
+        name: "coder-backend",
+        description: "Implement backend",
+        prompt: "Implement backend changes",
+        access: "exclusive",
+      },
+      rolePrompt: "Implement backend changes",
+      roleDescription: "Implement backend",
+      goalId: "goal-m3-resume-rework",
+      goalTaskId: "t1",
+      goalPhase: "rework",
+      goalRound: 1,
+      isolated: false,
+    };
+    fs.writeFileSync(
+      path.join(reworkWs.root, "projects", `${projectKey(reworkWs.project)}.queue.json`),
+      `${JSON.stringify([reworkEntry], null, 2)}\n`,
+      "utf8",
+    );
+    expect(
+      runBridge(
+        reworkWs.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          reworkWs.project,
+          "--goal-id",
+          "goal-m3-resume-rework",
+        ],
+        reworkWs.env,
+      ).result.status,
+    ).toBe(0);
+    const reworkFinal = await waitForGoal(
+      reworkWs.root,
+      reworkWs.project,
+      "goal-m3-resume-rework",
+      (item) => item.status === "completed",
+    );
+    expect(reworkFinal.tasks[0].status).toBe("done");
+    expect(reworkFinal.tasks[0].round).toBe(1);
+    expect(reworkFinal.tasks[0].reworkHistory).toHaveLength(1);
+    expect(reworkFinal.tasks[0].reworkHistory[0]).toMatchObject({
+      round: 1,
+      source: "verifier",
+      reason: "previous verifier failure",
+      queueId: "q-rework-resume",
+    });
+    const reworkBriefs = fs
+      .readFileSync(reworkArgs, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => String(JSON.parse(line).args.at(-1) || ""));
+    expect(reworkBriefs.map((brief) => goalBriefPhase(brief))).toEqual([
+      "rework",
+      "verifier",
+      "reviewer",
+    ]);
+    const reworkEntries = readQueueEntries(
+      reworkWs.root,
+      reworkWs.project,
+    ).filter((entry: any) => entry.goalTaskId === "t1");
+    expect(
+      reworkEntries.filter((entry: any) => entry.goalPhase === "rework"),
+    ).toHaveLength(1);
+  }, 40000);
+
+  it("M3 sensitive verifier/reviewer output is redacted before Goal/job/queue persistence", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_VERDICT_RAW =
+      "GOAL_VERDICT: FAIL: token=FAKE_TOKEN_ALPHA_123 api_key=FAKE_APIKEY_BETA_456 Bearer abc.def.ghi sk-abcdefghijk";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-redact",
+        title: "M3 redaction",
+        objective: "Secrets are redacted before persistence",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "redaction",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-redact"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-redact",
+      (item) => item.status === "completed_with_issues",
+    );
+    const task = goal.tasks[0];
+    expect(task.status).toBe("needs_decision");
+    expect(task.verificationHistory[0].reason).toContain("[REDACTED]");
+    const goalText = fs.readFileSync(goalStateFile(root, project), "utf8");
+    for (const secret of [
+      "FAKE_TOKEN_ALPHA_123",
+      "FAKE_APIKEY_BETA_456",
+      "abc.def.ghi",
+      "sk-abcdefghijk",
+    ]) {
+      expect(goalText).not.toContain(secret);
+    }
+    const finalReportText = JSON.stringify(goal.finalReport);
+    for (const secret of [
+      "FAKE_TOKEN_ALPHA_123",
+      "FAKE_APIKEY_BETA_456",
+      "abc.def.ghi",
+      "sk-abcdefghijk",
+    ]) {
+      expect(finalReportText).not.toContain(secret);
+    }
+    const persistedFiles: string[] = [];
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    if (fs.existsSync(queueFile)) persistedFiles.push(queueFile);
+    for (const name of fs.readdirSync(path.join(root, "jobs"))) {
+      persistedFiles.push(path.join(root, "jobs", name));
+    }
+    for (const file of persistedFiles) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const secret of [
+        "FAKE_TOKEN_ALPHA_123",
+        "FAKE_APIKEY_BETA_456",
+        "abc.def.ghi",
+        "sk-abcdefghijk",
+      ]) {
+        expect(text, file).not.toContain(secret);
+      }
+    }
+    const reportJson = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-redact",
+      ],
+      env,
+    );
+    expect(reportJson.result.status).toBe(0);
+    const reportText = JSON.stringify(reportJson.json);
+    for (const secret of [
+      "FAKE_TOKEN_ALPHA_123",
+      "FAKE_APIKEY_BETA_456",
+      "abc.def.ghi",
+      "sk-abcdefghijk",
+    ]) {
+      expect(reportText).not.toContain(secret);
+    }
+    const reportMarkdown = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-redact",
+        "--format",
+        "markdown",
+      ],
+      env,
+    );
+    expect(reportMarkdown.result.status).toBe(0);
+    for (const secret of [
+      "FAKE_TOKEN_ALPHA_123",
+      "FAKE_APIKEY_BETA_456",
+      "abc.def.ghi",
+      "sk-abcdefghijk",
+    ]) {
+      expect(reportMarkdown.result.stdout).not.toContain(secret);
+    }
+  }, 30000);
+
+  it("M3 launch failure advances an auto stage to needs_decision instead of sticking", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.AISWITCH_PI_CLI = path.join(root, "missing-pi.mjs");
+    env.APPDATA = path.join(root, "empty-appdata");
+    env.USERPROFILE = path.join(root, "empty-home");
+    env.HOME = path.join(root, "empty-home");
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-launch-fail",
+        title: "M3 launch failure",
+        objective: "Launch error advances auto stages",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "launch failure handled",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m3-launch-fail"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-launch-fail",
+      (item) => item.status === "completed_with_issues",
+      15000,
+    );
+    expect(goal.tasks[0].status).toBe("needs_decision");
+    expect(goal.tasks[0].round).toBe(1);
+    expect(goal.tasks[0].reworkHistory).toHaveLength(1);
+    expect(goal.tasks[0].reworkHistory[0].source).toBe("implementation");
+    expect(goal.tasks[0].verificationHistory).toHaveLength(0);
+    expect(goal.tasks[0].decision).toMatchObject({
+      required: true,
+      automatic: true,
+      round: 1,
+      maxRounds: 1,
+      source: "rework",
+    });
+    const entries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.goalTaskId === "t1",
+    );
+    expect(entries).toHaveLength(2);
+    expect(entries.every((entry: any) => entry.status === "failed")).toBe(true);
+    expect(fs.readdirSync(path.join(root, "jobs"))).toEqual([]);
+  }, 20000);
+
+  it("M3 verdict ignores earlier fallback attempt PASS when the final attempt lacks verdict", async () => {
+    const { root, project, env } = makeWorkspace();
+    writeBridgeConfig(root, {
+      fallbackProvider: "fb",
+      fallbackModel: "fb-model",
+      fallbackAfterConsecutiveFailures: 1,
+    });
+    env.MOCK_PI_FALLBACK_MODEL = "fb-model";
+    env.AISWITCH_COLLAB_FALLBACK_DELAY_MS = "0";
+    const argsLog = path.join(root, "m3-fallback-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m3-fallback-verdict",
+        title: "M3 fallback verdict",
+        objective: "Earlier fallback attempt PASS is ignored",
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERDICT_FALLBACK_PRIMARY_PASS implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "final attempt verdict required",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-fallback-verdict",
+      ],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m3-fallback-verdict",
+      (item) => item.status === "completed_with_issues",
+      20000,
+    );
+    const task = goal.tasks[0];
+    expect(task.status).toBe("needs_decision");
+    expect(task.round).toBe(1);
+    expect(task.verificationHistory).toHaveLength(2);
+    expect(
+      task.verificationHistory.every((item: any) => item.verdict === "MISSING"),
+    ).toBe(true);
+    const verifierEntries = readQueueEntries(root, project).filter(
+      (entry: any) =>
+        entry.goalTaskId === "t1" && entry.goalPhase === "verifier",
+    );
+    expect(verifierEntries).toHaveLength(2);
+    for (const entry of verifierEntries) {
+      const job = readJob(root, entry.jobId);
+      expect(job.fallbackUsed).toBe(true);
+      expect(job.finalOutputTail).not.toContain("GOAL_VERDICT: PASS");
+      const logText = fs.readFileSync(job.logPath, "utf8");
+      expect(logText).toContain("GOAL_VERDICT: PASS");
+    }
+  }, 30000);
+
+  it("M4 goal report returns a pure-read progress report for non-terminal Goals and validates errors", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-progress",
+        title: "M4 progress",
+        objective: "Non-terminal progress report",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Pending T2 task",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "pending progress",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const report = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-progress",
+      ],
+      env,
+    );
+    expect(report.result.status).toBe(0);
+    expect(report.json).toMatchObject({
+      ok: true,
+      format: "json",
+      goalId: "goal-m4-progress",
+      reportVersion: 1,
+      final: false,
+      status: "active",
+    });
+    const body = report.json.report;
+    expect(body).toMatchObject({
+      reportVersion: 1,
+      final: false,
+      goalId: "goal-m4-progress",
+      title: "M4 progress",
+      objective: "Non-terminal progress report",
+      status: "active",
+      deadline: null,
+      deadlineMode: "all-terminal",
+      stopPolicy: {
+        pendingAtDeadline: "skip",
+        waitForRunning: true,
+        shutdown: false,
+      },
+      decisionPolicy: { onDecisionRequired: "skip-and-record" },
+    });
+    expect(body.taskCounts.pending).toBe(1);
+    expect(body.tasks[0]).toMatchObject({
+      taskId: "t1",
+      role: "coder-backend",
+      tier: "T2",
+      status: "pending",
+      phase: "implementation",
+      round: 0,
+      reworkCount: 0,
+      maxReworkRounds: 1,
+      lastVerdict: "",
+    });
+    expect(body.verification).toEqual([]);
+    expect(body.review).toEqual([]);
+    expect(body.blocked).toEqual([]);
+    expect(body.needsDecision).toEqual([]);
+    expect(body.nextSteps.length).toBeGreaterThan(0);
+    expect(body.nextSteps[0]).toContain("t1");
+    expect(body.unverified).toHaveLength(1);
+    expect(body.unverified[0].taskId).toBe("t1");
+    expect(body.wake.status).toBe("not_attempted");
+    expect(body.shutdown).toMatchObject({
+      enabled: false,
+      authorized: false,
+      status: "not_requested",
+      requestedAt: null,
+      finishedAt: null,
+    });
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      stateBefore,
+    );
+    expect(
+      fs.existsSync(
+        path.join(root, "projects", `${projectKey(project)}.queue.json`),
+      ),
+    ).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(root, "projects", `${projectKey(project)}.mailbox.json`),
+      ),
+    ).toBe(false);
+    const lockFiles = fs.existsSync(path.join(root, "locks"))
+      ? fs.readdirSync(path.join(root, "locks")).filter((name) => name.endsWith(".lock"))
+      : [];
+    expect(lockFiles).toEqual([]);
+
+    const missingId = runBridge(
+      root,
+      ["goal", "report", "--project", project],
+      env,
+    );
+    expect(missingId.result.status).toBe(2);
+    expect(missingId.json.code).toBe("GOAL_ID_REQUIRED");
+    const notFound = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "missing-goal",
+      ],
+      env,
+    );
+    expect(notFound.result.status).toBe(2);
+    expect(notFound.json.code).toBe("GOAL_NOT_FOUND");
+    const badFormat = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-progress",
+        "--format",
+        "xml",
+      ],
+      env,
+    );
+    expect(badFormat.result.status).toBe(2);
+    expect(badFormat.json.code).toBe("INVALID_GOAL_REPORT_FORMAT");
+  }, 20000);
+
+  it("M4 terminal goal report aligns with finalReport and includes structured summary fields", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-final-report",
+        title: "M4 final report",
+        objective: "Terminal structured report",
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Implement T2",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "implement",
+          },
+          {
+            taskId: "t2",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "dependent",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-final-report",
+      ],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m4-final-report",
+      (item) => item.status === "completed",
+    );
+    const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const report = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-final-report",
+      ],
+      env,
+    );
+    expect(report.result.status).toBe(0);
+    expect(report.json.final).toBe(true);
+    expect(report.json.report).toEqual(goal.finalReport);
+    const body = report.json.report;
+    expect(body).toMatchObject({
+      reportVersion: 1,
+      final: true,
+      goalId: "goal-m4-final-report",
+      title: "M4 final report",
+      objective: "Terminal structured report",
+      status: "completed",
+      startedAt: goal.startedAt,
+      finishedAt: goal.finishedAt,
+      deadline: null,
+      deadlineMode: "all-terminal",
+    });
+    expect(body.taskCounts.done).toBe(2);
+    const t1 = body.tasks.find((task: any) => task.taskId === "t1");
+    for (const key of [
+      "taskId",
+      "title",
+      "role",
+      "tier",
+      "status",
+      "dependsOn",
+      "queueId",
+      "jobId",
+      "phase",
+      "round",
+      "reworkCount",
+      "maxReworkRounds",
+      "lastVerdict",
+      "error",
+      "summary",
+      "blockedReason",
+      "skipReason",
+      "decision",
+      "verification",
+      "review",
+      "implementation",
+      "lastFailure",
+      "reworkHistory",
+      "verificationHistory",
+      "reviewHistory",
+      "logPath",
+      "reportPath",
+      "evidence",
+    ]) {
+      expect(t1, key).toHaveProperty(key);
+    }
+    expect(t1.verification).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      round: 0,
+    });
+    expect(t1.review).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      isolated: true,
+    });
+    expect(body.verification).toHaveLength(1);
+    expect(body.verification[0]).toMatchObject({
+      taskId: "t1",
+      verdict: "PASS",
+      round: 0,
+    });
+    expect(body.review).toHaveLength(1);
+    expect(body.review[0]).toMatchObject({
+      taskId: "t1",
+      verdict: "PASS",
+      isolated: true,
+    });
+    expect(body.blocked).toEqual([]);
+    expect(body.needsDecision).toEqual([]);
+    expect(body.nextSteps).toEqual([]);
+    expect(body.artifacts.length).toBeGreaterThanOrEqual(1);
+    expect(body.artifacts[0]).toHaveProperty("taskId");
+    expect(body.unverified).toEqual([]);
+    expect(body.wake).toHaveProperty("status");
+    expect(body.shutdown.status).toBe("not_requested");
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      stateBefore,
+    );
+  }, 25000);
+
+  it("M4 goal report surfaces needs_decision, blocked, skipped, unverified and deterministic nextSteps", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-issues",
+        title: "M4 issues report",
+        objective: "Report needs_decision, blocked and unverified items",
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERDICT_VERIFIER_MISSING implementation",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "needs verdict",
+          },
+          {
+            taskId: "dep",
+            role: "explore",
+            tier: "T0",
+            dependsOn: ["t1"],
+            allowedPaths: ["docs/**"],
+            acceptance: "blocked",
+          },
+          {
+            taskId: "ind",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "independent",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        ["goal", "start", "--project", project, "--goal-id", "goal-m4-issues"],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m4-issues",
+      (item) => item.status === "completed_with_issues",
+    );
+    const report = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-issues",
+      ],
+      env,
+    );
+    expect(report.result.status).toBe(0);
+    const body = report.json.report;
+    expect(body.final).toBe(true);
+    expect(body.needsDecision).toHaveLength(1);
+    expect(body.needsDecision[0]).toMatchObject({ taskId: "t1" });
+    expect(body.needsDecision[0].reason).toContain("needs decision");
+    expect(body.blocked).toHaveLength(1);
+    expect(body.blocked[0]).toMatchObject({ taskId: "dep" });
+    expect(body.nextSteps.length).toBeGreaterThanOrEqual(2);
+    expect(body.nextSteps.some((step: string) => step.includes("t1"))).toBe(
+      true,
+    );
+    expect(body.nextSteps.some((step: string) => step.includes("dep"))).toBe(
+      true,
+    );
+    expect(body.unverified.map((item: any) => item.taskId)).toEqual(
+      expect.arrayContaining(["t1", "dep"]),
+    );
+    expect(body.unverified.some((item: any) => item.taskId === "ind")).toBe(
+      false,
+    );
+    expect(body.verification).toHaveLength(1);
+    expect(body.verification[0].verdict).toBe("MISSING");
+    expect(body.review).toEqual([]);
+
+    const skippedWs = makeWorkspace();
+    expect(
+      createGoal(skippedWs.root, skippedWs.project, skippedWs.env, {
+        goalId: "goal-m4-skipped",
+        title: "M4 skipped report",
+        objective: "Report skipped deadline task",
+        deadline: new Date(Date.now() - 60000).toISOString(),
+        tasks: [
+          {
+            taskId: "s1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "skipped",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        skippedWs.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          skippedWs.project,
+          "--goal-id",
+          "goal-m4-skipped",
+        ],
+        skippedWs.env,
+      ).result.status,
+    ).toBe(0);
+    await waitForGoal(
+      skippedWs.root,
+      skippedWs.project,
+      "goal-m4-skipped",
+      (item) => item.status === "deadline_reached",
+    );
+    const skippedReport = runBridge(
+      skippedWs.root,
+      [
+        "goal",
+        "report",
+        "--project",
+        skippedWs.project,
+        "--goal-id",
+        "goal-m4-skipped",
+      ],
+      skippedWs.env,
+    );
+    expect(skippedReport.result.status).toBe(0);
+    const skippedBody = skippedReport.json.report;
+    expect(skippedBody.status).toBe("deadline_reached");
+    expect(skippedBody.unverified).toHaveLength(1);
+    expect(skippedBody.unverified[0]).toMatchObject({
+      taskId: "s1",
+      status: "skipped",
+    });
+    expect(skippedBody.unverified[0].reason).toContain("deadline");
+    expect(
+      skippedBody.nextSteps.some((step: string) => step.includes("s1")),
+    ).toBe(true);
+    expect(goal.finalReport.tasks.find((task: any) => task.taskId === "ind").status).toBe(
+      "done",
+    );
+  }, 25000);
+
+  it("M4 goal report markdown/text render fixed sections without raw log bodies", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-markdown",
+        title: "M4 markdown report",
+        objective: "Render readable report",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "render",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m4-markdown",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m4-markdown",
+      (item) => item.status === "completed",
+    );
+    const logPath = goal.tasks[0].logPath;
+    expect(logPath).toBeTruthy();
+    fs.appendFileSync(logPath, "\nRAW_LOG_BODY_SHOULD_NOT_APPEAR_123\n");
+    const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const markdown = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-markdown",
+        "--format",
+        "markdown",
+      ],
+      env,
+    );
+    expect(markdown.result.status).toBe(0);
+    expect(markdown.json).toBeNull();
+    const md = markdown.result.stdout;
+    for (const heading of [
+      "## 目标概览",
+      "## 任务与计数",
+      "## 验证与审查",
+      "## 阻塞",
+      "## 待确认",
+      "## 次日建议",
+      "## 产物/日志",
+      "## 未验证项",
+      "## 唤醒/关机状态",
+    ]) {
+      expect(md).toContain(heading);
+    }
+    expect(md).toContain("goal-m4-markdown");
+    expect(md).toContain("completed");
+    expect(md).toContain("PASS");
+    expect(md).not.toContain("RAW_LOG_BODY_SHOULD_NOT_APPEAR_123");
+    const text = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-markdown",
+        "--format",
+        "text",
+      ],
+      env,
+    );
+    expect(text.result.status).toBe(0);
+    expect(text.json).toBeNull();
+    for (const heading of [
+      "== 目标概览 ==",
+      "== 任务与计数 ==",
+      "== 验证与审查 ==",
+      "== 阻塞 ==",
+      "== 待确认 ==",
+      "== 次日建议 ==",
+      "== 产物/日志 ==",
+      "== 未验证项 ==",
+      "== 唤醒/关机状态 ==",
+    ]) {
+      expect(text.result.stdout).toContain(heading);
+    }
+    expect(text.result.stdout).not.toContain("RAW_LOG_BODY_SHOULD_NOT_APPEAR_123");
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      stateBefore,
+    );
+  }, 20000);
+
+  it("M4 default shutdown is not requested and unauthorized shutdown is skipped without execution", async () => {
+    const defaultWs = makeWorkspace();
+    expect(
+      createGoal(defaultWs.root, defaultWs.project, defaultWs.env, {
+        goalId: "goal-m4-shutdown-default",
+        title: "M4 default shutdown",
+        objective: "Default shutdown false",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        defaultWs.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          defaultWs.project,
+          "--goal-id",
+          "goal-m4-shutdown-default",
+        ],
+        defaultWs.env,
+      ).result.status,
+    ).toBe(0);
+    const defaultGoal = await waitForGoal(
+      defaultWs.root,
+      defaultWs.project,
+      "goal-m4-shutdown-default",
+      (item) => item.status === "completed",
+    );
+    expect(defaultGoal.shutdownAuthorizedAt).toBeUndefined();
+    expect(defaultGoal.shutdown).toMatchObject({
+      enabled: false,
+      authorized: false,
+      status: "not_requested",
+      requestedAt: null,
+      finishedAt: null,
+    });
+    expect(defaultGoal.finalReport.shutdown.status).toBe("not_requested");
+
+    const unauthWs = makeWorkspace();
+    expect(
+      createGoal(unauthWs.root, unauthWs.project, unauthWs.env, {
+        goalId: "goal-m4-shutdown-unauth",
+        title: "M4 unauthorized shutdown",
+        objective: "Shutdown true without --allow-shutdown",
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: true,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        unauthWs.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          unauthWs.project,
+          "--goal-id",
+          "goal-m4-shutdown-unauth",
+        ],
+        unauthWs.env,
+      ).result.status,
+    ).toBe(0);
+    const unauthGoal = await waitForGoal(
+      unauthWs.root,
+      unauthWs.project,
+      "goal-m4-shutdown-unauth",
+      (item) => item.status === "completed",
+    );
+    expect(unauthGoal.shutdown).toMatchObject({
+      enabled: true,
+      authorized: false,
+      status: "not_authorized",
+      requestedAt: null,
+      finishedAt: null,
+    });
+    expect(unauthGoal.finalReport.shutdown.status).toBe("not_authorized");
+  }, 20000);
+
+  it("M4 authorized shutdown dry-runs once after terminal, preserves authorization, and skips non-terminal Goals", async () => {
+    const { root, project, env } = makeWorkspace();
+    env.MOCK_PI_SLOW_MS = "900";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-shutdown-dry",
+        title: "M4 shutdown dry run",
+        objective: "Dry-run shutdown once after terminal",
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: true,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "slow done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-shutdown-dry",
+        "--allow-shutdown",
+      ],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m4-shutdown-dry",
+    );
+    expect(runningGoal.status).toBe("running");
+    const authorizedAt = runningGoal.shutdownAuthorizedAt;
+    expect(typeof authorizedAt).toBe("string");
+    expect(runningGoal.shutdown).toBeUndefined();
+    const runningReport = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-shutdown-dry",
+      ],
+      env,
+    );
+    expect(runningReport.result.status).toBe(0);
+    expect(runningReport.json.final).toBe(false);
+    expect(runningReport.json.shutdown).toMatchObject({
+      enabled: true,
+      authorized: true,
+      status: "not_started",
+    });
+    const repeat = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-shutdown-dry",
+      ],
+      env,
+    );
+    expect(repeat.result.status).toBe(0);
+    const advance = runBridge(
+      root,
+      [
+        "goal",
+        "advance",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-shutdown-dry",
+      ],
+      env,
+    );
+    expect(advance.result.status).toBe(0);
+    expect(
+      readGoalStateFile(root, project).goals.find(
+        (item: any) => item.goalId === "goal-m4-shutdown-dry",
+      ).shutdownAuthorizedAt,
+    ).toBe(authorizedAt);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m4-shutdown-dry",
+      (item) => item.status === "completed",
+      20000,
+    );
+    expect(goal.shutdownAuthorizedAt).toBe(authorizedAt);
+    expect(goal.shutdown).toMatchObject({
+      enabled: true,
+      authorized: true,
+      error: "",
+    });
+    expect(["dry_run", "unsupported"]).toContain(goal.shutdown.status);
+    expect(goal.shutdown.requestedAt).toBeTruthy();
+    expect(goal.shutdown.finishedAt).toBeTruthy();
+    const expectedWin32Root =
+      process.env.SystemRoot || process.env.windir || "C:\\Windows";
+    const expectedWin32Program = path.win32.join(
+      expectedWin32Root,
+      "System32",
+      "shutdown.exe",
+    );
+    const linuxSystemctl = ["/usr/bin/systemctl", "/bin/systemctl"].find(
+      (candidate) => fs.existsSync(candidate),
+    );
+    const expected =
+      process.platform === "win32"
+        ? { program: expectedWin32Program, args: ["/s", "/t", "60"] }
+        : process.platform === "linux"
+          ? {
+              program: linuxSystemctl || "",
+              args: linuxSystemctl ? ["poweroff", "--no-wall"] : [],
+            }
+          : { program: "", args: [] };
+    const shutdownSupported = Boolean(expected.program);
+    if (shutdownSupported) {
+      expect(goal.shutdown).toMatchObject({
+        status: "dry_run",
+        dryRun: true,
+        program: expected.program,
+      });
+      expect(goal.shutdown.args).toEqual(expected.args);
+    } else {
+      expect(goal.shutdown).toMatchObject({
+        status: "unsupported",
+        program: "",
+      });
+      expect(goal.shutdown.args).toEqual([]);
+    }
+    expect(goal.finalReport.shutdown.status).toBe(goal.shutdown.status);
+    const requestedAt = goal.shutdown.requestedAt;
+    const terminalAgain = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-shutdown-dry",
+      ],
+      env,
+    );
+    expect(terminalAgain.result.status).toBe(2);
+    expect(terminalAgain.json.code).toBe("GOAL_ALREADY_FINISHED");
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "advance",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m4-shutdown-dry",
+        ],
+        env,
+      ).result.status,
+    ).toBe(2);
+    expect(
+      runBridge(root, ["queue", "list", "--project", project], env).result
+        .status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "report",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m4-shutdown-dry",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const finalState = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m4-shutdown-dry",
+    );
+    expect(finalState.shutdown.requestedAt).toBe(requestedAt);
+    expect(finalState.shutdown.status).toBe("dry_run");
+  }, 30000);
+
+  it("M4 pending shutdown recovery marks failed without retry and old Goal states report defaults", async () => {
+    const { root, project, env } = makeWorkspace();
+    const oldSpec = {
+      goalId: "goal-m4-pending-recovery",
+      title: "M4 pending recovery",
+      objective: "Recover stale pending shutdown",
+      stopPolicy: {
+        pendingAtDeadline: "skip",
+        waitForRunning: true,
+        shutdown: true,
+      },
+      tasks: [
+        {
+          taskId: "t1",
+          role: "explore",
+          tier: "T0",
+          allowedPaths: ["docs/**"],
+          acceptance: "done",
+        },
+      ],
+    };
+    expect(createGoal(root, project, env, oldSpec).result.status).toBe(0);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m4-pending-recovery",
+    );
+    goal.status = "completed";
+    goal.startedAt = new Date().toISOString();
+    goal.finishedAt = new Date().toISOString();
+    goal.shutdownAuthorizedAt = new Date().toISOString();
+    goal.tasks[0].status = "done";
+    goal.tasks[0].finishedAt = new Date().toISOString();
+    const oldRequestedAt = "2000-01-01T00:00:00.000Z";
+    goal.shutdown = {
+      enabled: true,
+      authorized: true,
+      authorizedAt: goal.shutdownAuthorizedAt,
+      status: "pending",
+      requestedAt: oldRequestedAt,
+      finishedAt: null,
+      error: "",
+      platform: process.platform,
+      program: "shutdown.exe",
+      args: ["/s", "/t", "60"],
+      dryRun: true,
+    };
+    goal.finalReport = {
+      reportVersion: 1,
+      final: true,
+      goalId: goal.goalId,
+      status: "completed",
+      shutdown: { status: "pending" },
+    };
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const startAgain = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-pending-recovery",
+      ],
+      env,
+    );
+    expect(startAgain.result.status).toBe(2);
+    expect(startAgain.json.code).toBe("GOAL_ALREADY_FINISHED");
+    const recovered = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m4-pending-recovery",
+    );
+    expect(recovered.shutdown.status).toBe("failed");
+    expect(recovered.shutdown.recoveredFromPending).toBe(true);
+    expect(recovered.shutdown.requestedAt).toBe(oldRequestedAt);
+    expect(recovered.shutdown.finishedAt).toBeTruthy();
+    expect(recovered.shutdown.error).toContain("not retried");
+    expect(recovered.finalReport.shutdown.status).toBe("failed");
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "advance",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m4-pending-recovery",
+        ],
+        env,
+      ).result.status,
+    ).toBe(2);
+    expect(
+      runBridge(root, ["queue", "list", "--project", project], env).result
+        .status,
+    ).toBe(0);
+    const stillRecovered = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m4-pending-recovery",
+    );
+    expect(stillRecovered.shutdown.status).toBe("failed");
+    expect(stillRecovered.shutdown.requestedAt).toBe(oldRequestedAt);
+
+    const legacyWs = makeWorkspace();
+    const legacyStatePath = goalStateFile(legacyWs.root, legacyWs.project);
+    fs.mkdirSync(path.dirname(legacyStatePath), { recursive: true });
+    fs.writeFileSync(
+      legacyStatePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          project: legacyWs.project,
+          goals: [
+            {
+              goalId: "goal-legacy",
+              title: "Legacy goal",
+              objective: "Old state compatibility",
+              status: "completed",
+              createdAt: "2025-01-01T00:00:00.000Z",
+              tasks: [
+                {
+                  taskId: "old1",
+                  title: "Old task",
+                  role: "coder-backend",
+                  tier: "T2",
+                  status: "done",
+                  dependsOn: [],
+                },
+              ],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const legacyBefore = fs.readFileSync(legacyStatePath, "utf8");
+    const legacyReport = runBridge(
+      legacyWs.root,
+      [
+        "goal",
+        "report",
+        "--project",
+        legacyWs.project,
+        "--goal-id",
+        "goal-legacy",
+      ],
+      legacyWs.env,
+    );
+    expect(legacyReport.result.status).toBe(0);
+    expect(legacyReport.json.report).toMatchObject({
+      reportVersion: 1,
+      final: true,
+      goalId: "goal-legacy",
+      status: "completed",
+      deadlineMode: "all-terminal",
+      stopPolicy: {
+        pendingAtDeadline: "skip",
+        waitForRunning: true,
+        shutdown: false,
+      },
+      wake: { status: "not_attempted" },
+      shutdown: {
+        enabled: false,
+        authorized: false,
+        status: "not_requested",
+      },
+    });
+    expect(legacyReport.json.report.tasks[0]).toMatchObject({
+      taskId: "old1",
+      phase: "implementation",
+      round: 0,
+      reworkCount: 0,
+      maxReworkRounds: 1,
+    });
+    expect(fs.readFileSync(legacyStatePath, "utf8")).toBe(legacyBefore);
+  }, 25000);
+
+  it("M4 shutdown invocation uses absolute system paths and runner handles dry-run, success, failure, timeout, and unsupported platforms", async () => {
+    const { project, env } = makeWorkspace();
+    const bridgeUrl = pathToFileURL(BRIDGE).href;
+    const script = `
+import { pathToFileURL } from 'node:url';
+const bridge = await import(${JSON.stringify(bridgeUrl)});
+const out = {};
+out.win = bridge.buildGoalShutdownInvocation("win32", { env: { SystemRoot: "C:\\\\Windows" }, existsSync: () => true });
+out.winMissing = bridge.buildGoalShutdownInvocation("win32", { env: { SystemRoot: "C:\\\\Windows" }, existsSync: () => false });
+out.invalidRoot = bridge.buildGoalShutdownInvocation("win32", { env: { SystemRoot: "relative/root" }, existsSync: () => true });
+out.linuxUsr = bridge.buildGoalShutdownInvocation("linux", { existsSync: (candidate) => candidate === "/usr/bin/systemctl" });
+out.linuxBin = bridge.buildGoalShutdownInvocation("linux", { existsSync: (candidate) => candidate === "/bin/systemctl" });
+out.linuxMissing = bridge.buildGoalShutdownInvocation("linux", { existsSync: () => false });
+out.darwin = bridge.buildGoalShutdownInvocation("darwin", { existsSync: () => true });
+out.safeBare = bridge.isGoalShutdownInvocationSafe({ supported: true, program: "shutdown.exe", args: [] }, "win32");
+out.safeAbs = bridge.isGoalShutdownInvocationSafe({ supported: true, program: "C:\\\\Windows\\\\System32\\\\shutdown.exe", args: [] }, "win32");
+out.should = {
+  running: bridge.shouldRunGoalShutdown({ status: "running", stopPolicy: { shutdown: true } }, {}),
+  notRequested: bridge.shouldRunGoalShutdown({ status: "completed", stopPolicy: { shutdown: false } }, {}),
+  notAuthorized: bridge.shouldRunGoalShutdown({ status: "completed", stopPolicy: { shutdown: true } }, {}),
+  allowed: bridge.shouldRunGoalShutdown({ status: "completed", stopPolicy: { shutdown: true }, shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {}),
+  pending: bridge.shouldRunGoalShutdown({ status: "completed", stopPolicy: { shutdown: true }, shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z", shutdown: { status: "pending" } }, {}),
+  attempted: bridge.shouldRunGoalShutdown({ status: "completed", stopPolicy: { shutdown: true }, shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z", shutdown: { status: "dry_run", requestedAt: "x" } }, {}),
+};
+let dryRunnerCalled = false;
+out.dry = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "win32",
+  dryRun: true,
+  systemEnv: { SystemRoot: "C:\\\\Windows" },
+  existsSync: () => true,
+  runner: () => { dryRunnerCalled = true; return { ok: true }; },
+});
+out.dryRunnerCalled = dryRunnerCalled;
+const calls = [];
+out.success = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "win32",
+  dryRun: false,
+  systemEnv: { SystemRoot: "C:\\\\Windows", AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  existsSync: () => true,
+  runner: (invocation) => { calls.push(invocation); return { status: 0 }; },
+});
+out.calls = calls;
+out.failed = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "linux",
+  dryRun: false,
+  env: { AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  existsSync: (candidate) => candidate === "/usr/bin/systemctl",
+  runner: () => ({ ok: false, error: "boom token=FAKE_SHUTDOWN_TOKEN_123" }),
+});
+out.timeout = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "win32",
+  dryRun: false,
+  systemEnv: { SystemRoot: "C:\\\\Windows", AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  existsSync: () => true,
+  runner: () => ({ error: { code: "ETIMEDOUT", message: "timed out" } }),
+});
+let missingRunnerCalled = false;
+out.missing = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "linux",
+  dryRun: false,
+  env: { AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  existsSync: () => false,
+  runner: () => { missingRunnerCalled = true; return { ok: true }; },
+});
+out.missingRunnerCalled = missingRunnerCalled;
+let unsupportedRunnerCalled = false;
+out.unsupported = bridge.runGoalShutdownHook({ shutdownAuthorizedAt: "2026-01-01T00:00:00.000Z" }, {
+  platform: "darwin",
+  dryRun: false,
+  env: { AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  existsSync: () => true,
+  runner: () => { unsupportedRunnerCalled = true; return { ok: true }; },
+});
+out.unsupportedRunnerCalled = unsupportedRunnerCalled;
+console.log(JSON.stringify(out));
+`;
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { encoding: "utf8", cwd: project, env, windowsHide: true },
+    );
+    expect(result.status).toBe(0);
+    const out = JSON.parse(result.stdout);
+    expect(out.win).toMatchObject({
+      supported: true,
+      program: "C:\\Windows\\System32\\shutdown.exe",
+      args: ["/s", "/t", "60"],
+    });
+    expect(out.winMissing).toMatchObject({ supported: false, program: "" });
+    expect(out.invalidRoot).toMatchObject({ supported: false, program: "" });
+    expect(out.linuxUsr).toMatchObject({
+      supported: true,
+      program: "/usr/bin/systemctl",
+      args: ["poweroff", "--no-wall"],
+    });
+    expect(out.linuxBin).toMatchObject({
+      supported: true,
+      program: "/bin/systemctl",
+      args: ["poweroff", "--no-wall"],
+    });
+    expect(out.linuxMissing).toMatchObject({ supported: false, program: "" });
+    expect(out.darwin).toMatchObject({ supported: false, program: "", args: [] });
+    expect(out.safeBare).toBe(false);
+    expect(out.safeAbs).toBe(true);
+    expect(out.should.running).toMatchObject({ ok: false, reason: "not_terminal" });
+    expect(out.should.notRequested).toMatchObject({ ok: false, reason: "not_requested" });
+    expect(out.should.notAuthorized).toMatchObject({ ok: false, reason: "not_authorized" });
+    expect(out.should.allowed).toMatchObject({ ok: true, reason: "allowed" });
+    expect(out.should.pending).toMatchObject({ ok: false, reason: "pending_recovery" });
+    expect(out.should.attempted).toMatchObject({ ok: false, reason: "already_attempted" });
+    expect(out.dry).toMatchObject({
+      status: "dry_run",
+      dryRun: true,
+      program: "C:\\Windows\\System32\\shutdown.exe",
+      args: ["/s", "/t", "60"],
+    });
+    expect(out.dryRunnerCalled).toBe(false);
+    expect(out.success.status).toBe("requested");
+    expect(out.calls).toHaveLength(1);
+    expect(out.calls[0]).toMatchObject({
+      program: "C:\\Windows\\System32\\shutdown.exe",
+      args: ["/s", "/t", "60"],
+    });
+    expect(out.failed.status).toBe("failed");
+    expect(out.failed.error).toContain("[REDACTED]");
+    expect(out.failed.error).not.toContain("FAKE_SHUTDOWN_TOKEN_123");
+    expect(out.timeout.status).toBe("failed");
+    expect(out.timeout.error).toContain("timed out");
+    expect(out.missing.status).toBe("unsupported");
+    expect(out.missingRunnerCalled).toBe(false);
+    expect(out.unsupported.status).toBe("unsupported");
+    expect(out.unsupportedRunnerCalled).toBe(false);
+  }, 20000);
+
+  it("M4 shutdown persists pending marker and finalReport before invoking runner and never retries", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-direct-shutdown",
+        title: "M4 direct shutdown",
+        objective: "Persistence order and idempotency",
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: true,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const statePath = goalStateFile(root, project);
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m4-direct-shutdown",
+    );
+    goal.status = "completed";
+    goal.startedAt = "2026-01-01T00:00:00.000Z";
+    goal.finishedAt = "2026-01-01T00:01:00.000Z";
+    goal.shutdownAuthorizedAt = "2026-01-01T00:00:10.000Z";
+    goal.tasks[0].status = "done";
+    goal.tasks[0].finishedAt = "2026-01-01T00:01:00.000Z";
+    goal.finalReport = {
+      reportVersion: 1,
+      final: true,
+      goalId: goal.goalId,
+      status: "completed",
+      shutdown: { status: "not_started" },
+    };
+    fs.writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    const bridgeUrl = pathToFileURL(BRIDGE).href;
+    const script = `
+import fs from 'node:fs';
+const bridge = await import(${JSON.stringify(bridgeUrl)});
+const project = ${JSON.stringify(project)};
+const statePath = bridge.goalStatePath(project);
+const loaded = bridge.readGoalState(project);
+const state = loaded.state;
+const goal = state.goals.find((item) => item.goalId === "goal-m4-direct-shutdown");
+let runnerCalls = 0;
+let observed = null;
+const options = {
+  platform: "win32",
+  dryRun: false,
+  env: { AISWITCH_COLLAB_SHUTDOWN_DRY_RUN: "0" },
+  systemEnv: { SystemRoot: "C:\\\\Windows" },
+  existsSync: () => true,
+  now: "2026-01-01T00:02:00.000Z",
+  runner: () => {
+    runnerCalls += 1;
+    const current = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    const currentGoal = current.goals.find((item) => item.goalId === "goal-m4-direct-shutdown");
+    observed = {
+      shutdownStatus: currentGoal.shutdown && currentGoal.shutdown.status,
+      requestedAt: currentGoal.shutdown && currentGoal.shutdown.requestedAt,
+      finalReportStatus: currentGoal.finalReport && currentGoal.finalReport.shutdown && currentGoal.finalReport.shutdown.status,
+      hasFinalReport: Boolean(currentGoal.finalReport),
+    };
+    return { status: 0 };
+  },
+};
+const firstReturn = bridge.maybeRunGoalShutdown(project, state, goal, options);
+const afterFirst = JSON.parse(fs.readFileSync(statePath, "utf8"));
+const goalAfter = afterFirst.goals.find((item) => item.goalId === "goal-m4-direct-shutdown");
+const secondReturn = bridge.maybeRunGoalShutdown(project, afterFirst, goalAfter, options);
+const afterSecondCalls = runnerCalls;
+goalAfter.shutdown = {
+  ...goalAfter.shutdown,
+  status: "pending",
+  requestedAt: "2026-01-01T00:03:00.000Z",
+  finishedAt: null,
+  error: "",
+};
+fs.writeFileSync(statePath, JSON.stringify(afterFirst, null, 2) + "\\n");
+const recoveryReturn = bridge.maybeRunGoalShutdown(project, afterFirst, goalAfter, options);
+const recoveredState = JSON.parse(fs.readFileSync(statePath, "utf8"));
+const recoveredGoal = recoveredState.goals.find((item) => item.goalId === "goal-m4-direct-shutdown");
+console.log(JSON.stringify({
+  runnerCalls,
+  afterSecondCalls,
+  observed,
+  firstReturn,
+  secondReturn,
+  recoveryReturn,
+  afterFirstShutdown: goalAfter.shutdown,
+  recoveredShutdown: recoveredGoal.shutdown,
+  recoveredFinalStatus: recoveredGoal.finalReport && recoveredGoal.finalReport.shutdown && recoveredGoal.finalReport.shutdown.status,
+}));
+`;
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      {
+        encoding: "utf8",
+        cwd: project,
+        env: { ...env, AISWITCH_COLLAB_DIR: root },
+        windowsHide: true,
+      },
+    );
+    expect(result.status).toBe(0);
+    const out = JSON.parse(result.stdout);
+    expect(out.runnerCalls).toBe(1);
+    expect(out.afterSecondCalls).toBe(1);
+    expect(out.observed).toEqual({
+      shutdownStatus: "pending",
+      requestedAt: "2026-01-01T00:02:00.000Z",
+      finalReportStatus: "pending",
+      hasFinalReport: true,
+    });
+    expect(out.firstReturn).toBe(true);
+    expect(out.secondReturn).toBe(false);
+    expect(out.recoveryReturn).toBe(false);
+    expect(out.afterFirstShutdown.program).toBe(
+      "C:\\Windows\\System32\\shutdown.exe",
+    );
+    expect(out.afterFirstShutdown.args).toEqual(["/s", "/t", "60"]);
+    expect(out.recoveredShutdown.status).toBe("failed");
+    expect(out.recoveredShutdown.recoveredFromPending).toBe(true);
+    expect(out.recoveredFinalStatus).toBe("failed");
+  }, 25000);
+
+  it("M4 goal advance rejects --allow-shutdown without writing authorization", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-advance-flag",
+        title: "M4 advance flag",
+        objective: "Only goal start may authorize shutdown",
+        stopPolicy: {
+          pendingAtDeadline: "skip",
+          waitForRunning: true,
+          shutdown: true,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const rejected = runBridge(
+      root,
+      [
+        "goal",
+        "advance",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-advance-flag",
+        "--allow-shutdown",
+      ],
+      env,
+    );
+    expect(rejected.result.status).toBe(2);
+    expect(rejected.json.code).toBe("GOAL_ALLOW_SHUTDOWN_ONLY_FOR_START");
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      stateBefore,
+    );
+    const state = readGoalStateFile(root, project);
+    expect(
+      state.goals.find((item: any) => item.goalId === "goal-m4-advance-flag")
+        .shutdownAuthorizedAt,
+    ).toBeUndefined();
+    const start = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-advance-flag",
+      ],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m4-advance-flag",
+      (item) => item.status === "completed",
+    );
+    expect(goal.shutdownAuthorizedAt).toBeUndefined();
+    expect(goal.shutdown.status).toBe("not_authorized");
+    expect(goal.finalReport.shutdown.status).toBe("not_authorized");
+  }, 20000);
+
+  it("M4 goal status deep-redacts sensitive task fields without mutating stored state", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m4-status-redact",
+        title: "M4 status redaction",
+        objective: "Status output redacts sensitive fields",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["src-tauri/**"],
+            acceptance: "redact status",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m4-status-redact",
+    );
+    goal.objective =
+      "objective token=FAKE_STATUS_OBJ_VALUE_123 Bearer obj.secret.value";
+    goal.status = "completed";
+    goal.finishedAt = new Date().toISOString();
+    const task = goal.tasks[0];
+    task.status = "done";
+    task.summary =
+      "summary token=FAKE_STATUS_SUMMARY_VALUE_456 Bearer bearer.secret sk-abcdefghijk";
+    task.error = "error api_key=FAKE_STATUS_ERROR_VALUE_789";
+    task.verification = {
+      status: "passed",
+      verdict: "PASS",
+      reason: "reason secret=FAKE_STATUS_VERIFY_VALUE_111",
+      summary: "verify sk-abcdefghijk",
+      round: 0,
+      logPath: "C:/logs/verify.log",
+      finishedAt: new Date().toISOString(),
+    };
+    task.review = {
+      status: "passed",
+      verdict: "PASS",
+      isolated: true,
+      reason: "Bearer review.secret.value",
+      summary: "review token=FAKE_STATUS_REVIEW_VALUE_222",
+      round: 0,
+      logPath: "C:/logs/review.log",
+      finishedAt: new Date().toISOString(),
+    };
+    task.decision = {
+      required: true,
+      automatic: true,
+      reason:
+        "decision api_key=FAKE_STATUS_DECISION_VALUE_333 token=FAKE_STATUS_DTOKEN_VALUE_444",
+      round: 0,
+      maxRounds: 1,
+      source: "verifier",
+      verdict: "PASS",
+    };
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
+    const status = runBridge(
+      root,
+      [
+        "goal",
+        "status",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m4-status-redact",
+      ],
+      env,
+    );
+    expect(status.result.status).toBe(0);
+    const output = JSON.stringify(status.json);
+    for (const secret of [
+      "FAKE_STATUS_RAW_SECRET_123",
+      "FAKE_STATUS_OBJ_VALUE_123",
+      "obj.secret.value",
+      "FAKE_STATUS_SUMMARY_VALUE_456",
+      "bearer.secret",
+      "sk-abcdefghijk",
+      "FAKE_STATUS_ERROR_VALUE_789",
+      "FAKE_STATUS_VERIFY_VALUE_111",
+      "FAKE_STATUS_REVIEW_VALUE_222",
+      "FAKE_STATUS_DECISION_VALUE_333",
+      "FAKE_STATUS_DTOKEN_VALUE_444",
+      "review.secret.value",
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    const statusTask = status.json.goal.tasks[0];
+    expect(statusTask.summary).toContain("[REDACTED]");
+    expect(statusTask.error).toContain("[REDACTED]");
+    expect(statusTask.verification).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      round: 0,
+      logPath: "C:/logs/verify.log",
+    });
+    expect(statusTask.verification.reason).toContain("[REDACTED]");
+    expect(statusTask.review).toMatchObject({
+      status: "passed",
+      verdict: "PASS",
+      isolated: true,
+      logPath: "C:/logs/review.log",
+    });
+    expect(statusTask.review.reason).toContain("[REDACTED]");
+    expect(statusTask.decision).toMatchObject({
+      required: true,
+      automatic: true,
+      source: "verifier",
+      verdict: "PASS",
+    });
+    expect(statusTask.decision.reason).toContain("[REDACTED]");
+    expect(status.json.tasks[0].summary).toContain("[REDACTED]");
+    expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
+      stateBefore,
+    );
+  }, 20000);
+
 });

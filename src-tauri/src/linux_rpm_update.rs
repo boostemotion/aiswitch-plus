@@ -1,6 +1,10 @@
-//! Linux RPM 应用内更新。
+//! Linux RPM 应用内更新（当前未接线）。
 //!
-//! `tauri-plugin-updater` 的 `Update::download()` 已经用 minisign 校验过完整安装包，
+//! 状态：本模块仅在 Linux 编译保留实现与测试，暂不参与 `app_update` 的资产选择或
+//! 应用内安装；Linux 目前只提示下载/系统包管理器更新。后续任务若启用 RPM 更新，
+//! 需单独审计签名校验、提权与回退策略。
+//!
+//! 背景：`tauri-plugin-updater` 的 `Update::download()` 已经用 minisign 校验过完整安装包，
 //! 但它在 RPM bundle 下会执行 `rpm -U`。rpm 6 默认启用 `%_pkgverify_level all`，而
 //! 官方 RPM 没有 RPM OpenPGP 签名，因此会拒绝安装；插件随后还把这次安装失败当成
 //! 提权失败，继续用 `zenity/kdialog + sudo` 重试，导致二次密码框。

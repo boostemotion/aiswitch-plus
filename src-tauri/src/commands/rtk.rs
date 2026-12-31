@@ -38,18 +38,90 @@ pub struct RtkStatus {
     binary: Option<String>,
     summary: Option<serde_json::Value>,
     agents: Vec<RtkAgentStatus>,
+    /// Windows 支持自动安装；Linux/macOS 当前仅支持检测与手动安装。
+    auto_install_supported: bool,
+    /// 不支持自动安装时的手动指引；Windows 为 null。
+    manual_install_hint: Option<String>,
+}
+
+fn push_unique_path(candidates: &mut Vec<PathBuf>, path: PathBuf) {
+    if !path.as_os_str().is_empty() && !candidates.contains(&path) {
+        candidates.push(path);
+    }
+}
+
+/// 按平台生成候选二进制路径（纯函数，便于测试 Windows/Linux 分支）：
+/// - Windows：PATH 中的 `rtk.exe` + 原有 `LOCALAPPDATA/Microsoft/WinGet/Links/rtk.exe`；
+/// - Linux/其它非 Windows：PATH 中的 `rtk` + 常见用户/system 目录（不含 Windows 路径）。
+fn rtk_candidate_paths(
+    path_dirs: &[PathBuf],
+    home: Option<&Path>,
+    local_appdata: Option<&Path>,
+    is_windows: bool,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let binary_name = if is_windows { "rtk.exe" } else { "rtk" };
+    for dir in path_dirs {
+        if !dir.as_os_str().is_empty() {
+            push_unique_path(&mut candidates, dir.join(binary_name));
+        }
+    }
+    if is_windows {
+        if let Some(local) = local_appdata {
+            push_unique_path(
+                &mut candidates,
+                local
+                    .join("Microsoft")
+                    .join("WinGet")
+                    .join("Links")
+                    .join("rtk.exe"),
+            );
+        }
+    } else {
+        if let Some(home) = home.filter(|home| !home.as_os_str().is_empty()) {
+            push_unique_path(&mut candidates, home.join(".local").join("bin").join("rtk"));
+            push_unique_path(&mut candidates, home.join(".cargo").join("bin").join("rtk"));
+            push_unique_path(&mut candidates, home.join(".bun").join("bin").join("rtk"));
+            push_unique_path(
+                &mut candidates,
+                home.join(".local").join("share").join("pnpm").join("rtk"),
+            );
+        }
+        push_unique_path(&mut candidates, PathBuf::from("/usr/local/bin/rtk"));
+        push_unique_path(&mut candidates, PathBuf::from("/usr/bin/rtk"));
+    }
+    candidates
+}
+
+/// 非 Windows 自动安装不支持时的清晰手动指引；Windows 返回 None（走 winget）。
+fn install_unsupported_error(platform_os: &str) -> Option<String> {
+    match platform_os {
+        "windows" => None,
+        "linux" => Some(
+            "Linux 暂不支持 RTK 自动安装，请按 RTK 官方文档手动安装（例如放入 ~/.local/bin、~/.cargo/bin 或 PATH）后重试检测"
+                .to_string(),
+        ),
+        other => Some(format!(
+            "当前平台（{other}）暂不支持 RTK 自动安装，请按 RTK 官方文档手动安装并确保 rtk 位于 PATH 后重试检测"
+        )),
+    }
 }
 
 fn rtk_binary() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            candidates.push(dir.join(if cfg!(windows) { "rtk.exe" } else { "rtk" }));
-        }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("Microsoft/WinGet/Links/rtk.exe"));
-    }
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let home = crate::config::get_home_dir();
+    let local_appdata = cfg!(windows)
+        .then(|| std::env::var_os("LOCALAPPDATA"))
+        .flatten()
+        .map(PathBuf::from);
+    let candidates = rtk_candidate_paths(
+        &path_dirs,
+        Some(&home),
+        local_appdata.as_deref(),
+        cfg!(windows),
+    );
     candidates.into_iter().find(|p| {
         p.is_file()
             && hidden_command(p)
@@ -337,11 +409,14 @@ pub async fn get_rtk_status() -> Result<RtkStatus, String> {
                 }
             })
             .collect();
+        let install_error = install_unsupported_error(std::env::consts::OS);
         Ok(RtkStatus {
             version,
             binary: binary.map(|p| p.to_string_lossy().into_owned()),
             summary,
             agents,
+            auto_install_supported: install_error.is_none(),
+            manual_install_hint: install_error,
         })
     })
     .await
@@ -354,8 +429,8 @@ pub async fn install_rtk() -> Result<(), String> {
         if rtk_binary().is_some() {
             return Ok(());
         }
-        if !cfg!(windows) {
-            return Err("Automatic installation is currently supported on Windows only".into());
+        if let Some(error) = install_unsupported_error(std::env::consts::OS) {
+            return Err(error);
         }
         let output = hidden_command("winget")
             .args([
@@ -433,7 +508,11 @@ pub async fn set_rtk_agent(agent: String, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hidden_command, plugin_switch, remove_claude_hook, rtk_binary, supported_version};
+    use super::{
+        hidden_command, install_unsupported_error, plugin_switch, remove_claude_hook, rtk_binary,
+        rtk_candidate_paths, supported_version,
+    };
+    use std::path::{Path, PathBuf};
     use std::process::Stdio;
 
     #[test]
@@ -554,5 +633,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rtk_candidates_keep_windows_winget_and_add_linux_user_dirs() {
+        let path_dirs = vec![PathBuf::from("/custom/bin")];
+        let home = Path::new("/home/me");
+        let local_appdata = Path::new("/home/me/AppData/Local");
+
+        let windows = rtk_candidate_paths(&path_dirs, Some(home), Some(local_appdata), true);
+        assert!(windows.contains(&PathBuf::from("/custom/bin/rtk.exe")));
+        assert!(windows.contains(&PathBuf::from(
+            "/home/me/AppData/Local/Microsoft/WinGet/Links/rtk.exe"
+        )));
+        assert!(!windows.contains(&PathBuf::from("/home/me/.local/bin/rtk")));
+        assert!(!windows.contains(&PathBuf::from("/usr/local/bin/rtk")));
+
+        let linux = rtk_candidate_paths(&path_dirs, Some(home), Some(local_appdata), false);
+        assert!(linux.contains(&PathBuf::from("/custom/bin/rtk")));
+        assert!(linux.contains(&PathBuf::from("/home/me/.local/bin/rtk")));
+        assert!(linux.contains(&PathBuf::from("/home/me/.cargo/bin/rtk")));
+        assert!(linux.contains(&PathBuf::from("/usr/local/bin/rtk")));
+        assert!(linux.contains(&PathBuf::from("/usr/bin/rtk")));
+        assert!(linux
+            .iter()
+            .all(|path| path.file_name() != Some("rtk.exe".as_ref())));
+        assert!(linux
+            .iter()
+            .all(|path| !path.to_string_lossy().contains("WinGet")));
+    }
+
+    #[test]
+    fn install_platform_guidance_is_specific_and_windows_stays_supported() {
+        assert_eq!(install_unsupported_error("windows"), None);
+        let linux = install_unsupported_error("linux").expect("linux manual guidance");
+        assert!(linux.contains("Linux"), "{linux}");
+        assert!(linux.contains("暂不支持"), "{linux}");
+        assert!(linux.contains("手动安装"), "{linux}");
+        assert!(linux.contains("~/.local/bin"), "{linux}");
+        assert!(linux.contains("重试检测"), "{linux}");
+
+        let macos = install_unsupported_error("macos").expect("macos manual guidance");
+        assert!(macos.contains("macos"), "{macos}");
+        assert!(macos.contains("手动安装"), "{macos}");
+        assert!(macos.contains("重试检测"), "{macos}");
     }
 }

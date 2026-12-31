@@ -2,7 +2,7 @@ use futures::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -523,11 +523,56 @@ fn pi_package_node_error(
     mcp_update::node_requirement_error(package_name, &latest.version, required, current)
 }
 
+/// 从 Pi CLI 的安装位置推导可执行 node：优先 Pi 所在 Node 前缀的 `bin/node`
+/// （自定义 npm 前缀如 `/opt/openbot-tools/node26`），其次 PATH 中的 `node`。
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn resolve_node_program(pi_cli: &Path, path_dirs: &[PathBuf], node_name: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = pi_cli.parent() {
+        candidates.push(parent.join(node_name));
+    }
+    for ancestor in pi_cli.ancestors() {
+        let is_lib = ancestor
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "lib");
+        if is_lib && ancestor.join("node_modules").is_dir() {
+            if let Some(prefix) = ancestor.parent() {
+                candidates.push(prefix.join("bin").join(node_name));
+                candidates.push(prefix.join(node_name));
+            }
+        }
+    }
+    for dir in path_dirs {
+        if !dir.as_os_str().is_empty() {
+            candidates.push(dir.join(node_name));
+        }
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+fn node_program_for_pi_cli(pi_cli: &Path) -> OsString {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = pi_cli;
+        OsString::from("node")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect())
+            .unwrap_or_default();
+        resolve_node_program(pi_cli, &path_dirs, "node")
+            .map(PathBuf::into_os_string)
+            .unwrap_or_else(|| OsString::from("node"))
+    }
+}
+
 async fn run_pi_update(pi_cli: &Path, agent_dir: &Path, source: &str) -> Result<(), String> {
     if !pi_cli.is_file() {
         return Err(format!("未找到 Pi CLI：{}", pi_cli.display()));
     }
-    let mut command = hidden_tokio_command("node");
+    let mut command = hidden_tokio_command(node_program_for_pi_cli(pi_cli));
     command
         .arg(pi_cli)
         .arg("update")
@@ -546,7 +591,15 @@ async fn run_pi_update(pi_cli: &Path, agent_dir: &Path, source: &str) -> Result<
     )
     .await
     .map_err(|_| format!("Pi 更新超时（{PI_UPDATE_TIMEOUT_SECS} 秒）"))?
-    .map_err(|err| format!("无法启动 Pi CLI：{err}"))?;
+    .map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "无法启动 Pi CLI：未找到 Node.js（{err}）；请确认 Node.js 已安装并在 PATH 中，或与 Pi CLI 位于同一 Node 前缀"
+            )
+        } else {
+            format!("无法启动 Pi CLI：{err}")
+        }
+    })?;
 
     if output.status.success() {
         return Ok(());
@@ -1111,5 +1164,40 @@ if (agentDir) {
         drop(guard);
         let result = handle.await.unwrap();
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn node_program_resolves_pi_prefix_before_path_fallback() {
+        let root = temp_test_dir("node-program");
+        let prefix = root.join("node26");
+        let pi_cli =
+            prefix.join("lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        write_file(&pi_cli, "console.log('pi')\n");
+        let prefix_node = prefix.join("bin/node");
+        write_file(&prefix_node, "#!/bin/sh\n");
+        assert_eq!(
+            resolve_node_program(&pi_cli, &[], "node"),
+            Some(prefix_node.clone())
+        );
+
+        let path_dir = root.join("path-bin");
+        let path_node = path_dir.join("node");
+        write_file(&path_node, "#!/bin/sh\n");
+        let other_cli = root.join("other/cli.js");
+        write_file(&other_cli, "console.log('other')\n");
+        assert_eq!(
+            resolve_node_program(&other_cli, std::slice::from_ref(&path_dir), "node"),
+            Some(path_node)
+        );
+
+        let sibling_dir = root.join("sibling-bin");
+        write_file(&sibling_dir.join("pi"), "#!/bin/sh\n");
+        write_file(&sibling_dir.join("node"), "#!/bin/sh\n");
+        assert_eq!(
+            resolve_node_program(&sibling_dir.join("pi"), &[], "node"),
+            Some(sibling_dir.join("node"))
+        );
+
+        assert_eq!(resolve_node_program(&other_cli, &[], "node"), None);
     }
 }

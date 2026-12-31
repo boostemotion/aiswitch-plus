@@ -53,6 +53,7 @@ import { isMac, isWindows } from "@/lib/platform";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
+import { CollabGoalPanel } from "./CollabGoalPanel";
 
 type CollabSkillStatus = {
   app: string;
@@ -159,7 +160,12 @@ type CollabQueueStatus = {
   counts: CollabQueueCounts;
 };
 
-export type CollabCategory = "overview" | "queue" | "workers" | "roles";
+export type CollabCategory =
+  | "overview"
+  | "goals"
+  | "queue"
+  | "workers"
+  | "roles";
 
 const QUEUE_POLL_INTERVAL_MS = 3000;
 const UNKNOWN_AGENT_KEY = "__unknown__";
@@ -778,20 +784,50 @@ export function CollabAgentPage({
     }).sort((left, right) => right.latestTime - left.latestTime);
   };
   const allProjectGroups = groupWorkersByProject(data?.workers ?? []);
-  // 默认展开规则：有运行中任务的项目组全部展开（含多个），没有运行时全部收起；
-  // 用户手动展开/收起后以手动状态为准（expandedProjects 非 null 时不再看默认值）。
-  const defaultExpandedProjects = new Set(
+  // 默认展开规则：有运行中 Worker（running/queued）的项目组全部展开（含多个）；
+  // 没有任何运行中项目时展开排序后的第一个分组；手动展开/收起按分组单独覆盖默认值，
+  // 这样切换一个分组不会冻结其他分组随运行状态变化自动展开/收起的行为。
+  const runningProjectKeys = new Set(
     allProjectGroups
       .filter((group) =>
         group.workers.some((worker) => isWorkerRunning(worker)),
       )
       .map((group) => group.key),
   );
+  const defaultExpandedProjects = new Set(
+    runningProjectKeys.size > 0
+      ? runningProjectKeys
+      : allProjectGroups[0]
+        ? [allProjectGroups[0].key]
+        : [],
+  );
+  const initialExpandedProjectSet = useMemo(
+    () => (initialExpandedProjects ? new Set(initialExpandedProjects) : null),
+    [initialExpandedProjects],
+  );
   const [workerQuery, setWorkerQuery] = useState("");
   const [agentFilter, setAgentFilter] = useState("all");
-  const [expandedProjects, setExpandedProjects] = useState<Set<string> | null>(
-    () => (initialExpandedProjects ? new Set(initialExpandedProjects) : null),
-  );
+  const [manualProjectStates, setManualProjectStates] = useState<
+    Map<string, boolean>
+  >(() => new Map());
+  const [initialProjectSnapshotApplied, setInitialProjectSnapshotApplied] =
+    useState(() => initialExpandedProjectSet === null);
+  useEffect(() => {
+    if (initialProjectSnapshotApplied || allProjectGroups.length === 0) return;
+    setManualProjectStates(
+      new Map(
+        allProjectGroups.map((group) => [
+          group.key,
+          initialExpandedProjectSet?.has(group.key) ?? false,
+        ]),
+      ),
+    );
+    setInitialProjectSnapshotApplied(true);
+  }, [
+    allProjectGroups,
+    initialExpandedProjectSet,
+    initialProjectSnapshotApplied,
+  ]);
   const isFilteringWorkers = workerQuery.trim() !== "" || agentFilter !== "all";
   const visibleWorkers = (data?.workers ?? []).filter((worker) => {
     if (agentFilter !== "all" && mainAgentKeyOf(worker) !== agentFilter) {
@@ -806,20 +842,28 @@ export function CollabAgentPage({
     );
   });
   const projectGroups = groupWorkersByProject(visibleWorkers);
-  const isProjectGroupOpen = (key: string) =>
-    isFilteringWorkers ||
-    (expandedProjects
-      ? expandedProjects.has(key)
-      : defaultExpandedProjects.has(key));
-  const toggleProjectGroup = (key: string) => {
-    const next = new Set(expandedProjects ?? defaultExpandedProjects);
-    if (next.has(key)) {
-      next.delete(key);
-    } else {
-      next.add(key);
+  const resolveProjectGroupOpen = (
+    key: string,
+    states: Map<string, boolean>,
+  ) => {
+    if (states.has(key)) return states.get(key) ?? false;
+    if (!initialProjectSnapshotApplied) {
+      return initialExpandedProjectSet?.has(key) ?? false;
     }
-    setExpandedProjects(next);
-    onExpandedProjectsChange?.([...next]);
+    return defaultExpandedProjects.has(key);
+  };
+  const isProjectGroupOpen = (key: string) =>
+    isFilteringWorkers || resolveProjectGroupOpen(key, manualProjectStates);
+  const toggleProjectGroup = (key: string) => {
+    const next = new Map(manualProjectStates);
+    next.set(key, !resolveProjectGroupOpen(key, manualProjectStates));
+    setManualProjectStates(next);
+    setInitialProjectSnapshotApplied(true);
+    onExpandedProjectsChange?.(
+      allProjectGroups
+        .filter((group) => resolveProjectGroupOpen(group.key, next))
+        .map((group) => group.key),
+    );
   };
   const queueEntrySummary = (entry: CollabQueueEntry) => {
     const text = (entry.brief || "")
@@ -1055,6 +1099,12 @@ export function CollabAgentPage({
               value: "overview",
               label: t("collab.categoryOverview", {
                 defaultValue: "概览",
+              }),
+            },
+            {
+              value: "goals",
+              label: t("collab.goalTab", {
+                defaultValue: "Goal",
               }),
             },
             {
@@ -1540,6 +1590,15 @@ export function CollabAgentPage({
                 </div>
               </div>
             </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="collab-category-panel-goals"
+            aria-labelledby="collab-category-goals"
+            hidden={category !== "goals"}
+            className={category === "goals" ? undefined : "hidden"}
+          >
+            <CollabGoalPanel active={category === "goals"} />
           </div>
           <div
             role="tabpanel"

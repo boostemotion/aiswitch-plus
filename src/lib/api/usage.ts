@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageSummary,
   UsageSummaryByApp,
+  SessionUsageRow,
+  ProjectUsageRow,
   DailyStats,
   GrokDesktopUsageStatus,
   ProviderStats,
@@ -74,6 +76,38 @@ export const usageApi = {
     sessionId: string,
   ): Promise<UsageSummary> => {
     return invoke("get_session_usage_summary", { appType, sessionId });
+  },
+
+  getUsageBySession: async (
+    startDate?: number,
+    endDate?: number,
+    appType?: string,
+    providerName?: string,
+    model?: string,
+  ): Promise<SessionUsageRow[]> => {
+    return invoke("get_usage_by_session", {
+      startDate,
+      endDate,
+      appType,
+      providerName,
+      model,
+    });
+  },
+
+  getUsageByProject: async (
+    startDate?: number,
+    endDate?: number,
+    appType?: string,
+    providerName?: string,
+    model?: string,
+  ): Promise<ProjectUsageRow[]> => {
+    return invoke("get_usage_by_project", {
+      startDate,
+      endDate,
+      appType,
+      providerName,
+      model,
+    });
   },
 
   getUsageSummaryByApp: async (

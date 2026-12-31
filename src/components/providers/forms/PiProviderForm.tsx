@@ -351,46 +351,89 @@ function fillPiModelDraft(
   metadata: KnownModelMetadata,
   provider: PiProviderProtocol,
   allowPiThinking = true,
+  options?: {
+    /**
+     * 供应商 `/models` 返回的权威字段：已存在的值也覆盖。只在 metadata 只含
+     * 实报字段时使用，缺失字段仍会保留旧值。
+     */
+    authoritative?: boolean;
+  },
 ): PiModelDraft {
+  const authoritative = options?.authoritative === true;
   const next = { ...model };
-  if (!model.contextWindow.trim() && metadata.contextWindow) {
+  if (
+    metadata.contextWindow &&
+    (authoritative || !model.contextWindow.trim())
+  ) {
     next.contextWindow = String(metadata.contextWindow);
     next.hasContextWindow = true;
   }
-  if (!model.maxTokens.trim() && metadata.maxOutputTokens) {
+  if (metadata.maxOutputTokens && (authoritative || !model.maxTokens.trim())) {
     next.maxTokens = String(metadata.maxOutputTokens);
     next.hasMaxTokens = true;
   }
-  if (metadata.reasoning === true && !model.reasoning) {
+  const reportedReasoning =
+    metadata.reasoning !== undefined
+      ? metadata.reasoning
+      : metadata.reasoningEfforts?.length
+        ? true
+        : undefined;
+  if (authoritative && reportedReasoning !== undefined) {
+    if (next.reasoning !== reportedReasoning) {
+      next.reasoning = reportedReasoning;
+      next.hasReasoning = true;
+    }
+    if (!reportedReasoning) {
+      next.thinkingLevelMap = undefined;
+      next.hasThinkingLevelMap = false;
+    }
+  } else if (metadata.reasoning === true && !model.reasoning) {
     next.reasoning = true;
     next.hasReasoning = true;
   }
-  if (
-    metadata.inputModalities?.includes("image") &&
-    !supportsImageInput(model.input)
-  ) {
-    next.input = withImageInput(model.input, true);
-    next.hasInput = true;
+  if (metadata.inputModalities) {
+    if (authoritative) {
+      const modalities = [...metadata.inputModalities];
+      const input = withImageInput(modalities, modalities.includes("image"));
+      if (!jsonValuesEqual(next.input, input)) {
+        next.input = input;
+        next.hasInput = true;
+      }
+    } else if (
+      metadata.inputModalities.includes("image") &&
+      !supportsImageInput(model.input)
+    ) {
+      next.input = withImageInput(model.input, true);
+      next.hasInput = true;
+    }
   }
-  if (allowPiThinking && !model.hasThinkingLevelMap && next.reasoning) {
-    const effective = piModelProtocol(model, provider);
-    const preset = piPresetThinkingFor(metadata.piThinking, effective);
-    const map =
-      preset?.map ??
-      (piSendsReasoningEffort(effective)
-        ? piThinkingLevelMapFromEfforts(metadata.reasoningEfforts)
-        : undefined);
-    if (map) {
-      next.thinkingLevelMap = map;
-      next.hasThinkingLevelMap = true;
-      if (preset && Object.keys(preset.missingCompat).length > 0) {
-        next.passthrough = {
-          ...model.passthrough,
-          compat: {
-            ...asObject(model.passthrough.compat),
-            ...preset.missingCompat,
-          },
-        };
+  if (allowPiThinking && next.reasoning) {
+    if (authoritative && metadata.reasoningEfforts?.length) {
+      const map = piThinkingLevelMapFromEfforts(metadata.reasoningEfforts);
+      if (map) {
+        next.thinkingLevelMap = map;
+        next.hasThinkingLevelMap = true;
+      }
+    } else if (!model.hasThinkingLevelMap) {
+      const effective = piModelProtocol(model, provider);
+      const preset = piPresetThinkingFor(metadata.piThinking, effective);
+      const map =
+        preset?.map ??
+        (piSendsReasoningEffort(effective)
+          ? piThinkingLevelMapFromEfforts(metadata.reasoningEfforts)
+          : undefined);
+      if (map) {
+        next.thinkingLevelMap = map;
+        next.hasThinkingLevelMap = true;
+        if (preset && Object.keys(preset.missingCompat).length > 0) {
+          next.passthrough = {
+            ...model.passthrough,
+            compat: {
+              ...asObject(model.passthrough.compat),
+              ...preset.missingCompat,
+            },
+          };
+        }
       }
     }
   }
@@ -1339,7 +1382,48 @@ export function PiProviderForm({
         const models = [
           ...new Map(result.map((model) => [model.id, model])).values(),
         ];
+        const fetchedById = new Map(models.map((model) => [model.id, model]));
+        let existingChanged = false;
+        const nextModels = modelsRef.current.map((model) => {
+          const id = model.id.trim();
+          if (!id) return model;
+          const reported = metadataFromFetchedModel(fetchedById.get(id));
+          if (!reported) return model;
+          const filled = fillPiModelDraft(
+            model,
+            reported,
+            piModelProtocol(model, protocolRef.current),
+            !isOmp,
+            { authoritative: true },
+          );
+          if (!metadataFilledAnything(model, filled)) return model;
+          existingChanged = true;
+          return filled;
+        });
+        if (existingChanged) commitModelsRef.current(nextModels);
         setFetchedModels(models);
+        const configuredIds = new Set(
+          modelsRef.current
+            .map((model) => model.id.trim())
+            .filter((id) => id.length > 0),
+        );
+        const matchedConfigured = models.filter((model) =>
+          configuredIds.has(model.id),
+        );
+        if (
+          matchedConfigured.length > 0 &&
+          !matchedConfigured.some(
+            (model) =>
+              model.contextWindow !== undefined ||
+              model.maxOutputTokens !== undefined,
+          )
+        ) {
+          toast.info(
+            t("providerForm.modelMetadataMissing", {
+              defaultValue: "供应商模型列表未返回限制信息，已保留现有配置",
+            }),
+          );
+        }
         // 拉到模型时直接打开选择弹窗，不再提示成功。
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
@@ -1355,7 +1439,7 @@ export function PiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [api, apiKey, baseUrl, providerHeaders, t]);
+  }, [api, apiKey, baseUrl, isOmp, providerHeaders, t]);
 
   const handleApiChange = useCallback(
     (value: string) => {

@@ -1320,6 +1320,26 @@ pub(super) fn manager_bin_paths() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+#[cfg(not(target_os = "windows"))]
+pub(super) fn configured_npm_global_bin_dir() -> Option<PathBuf> {
+    static QUERY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
+    let _guard = QUERY_LOCK.lock().ok()?;
+    let fresh = MANAGER_BIN_CACHE
+        .lock()
+        .ok()?
+        .get("npm-prefix")
+        .is_some_and(|entry| entry.published.elapsed().as_secs() < 2);
+    if !fresh {
+        refresh_manager_bins(Some(InstallMethod::Npm));
+    }
+    MANAGER_BIN_CACHE
+        .lock()
+        .ok()?
+        .get("npm-prefix")?
+        .path
+        .clone()
+}
+
 pub(super) fn configured_yarn_global_dir() -> Option<PathBuf> {
     static QUERY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
     let _guard = QUERY_LOCK.lock().ok()?;

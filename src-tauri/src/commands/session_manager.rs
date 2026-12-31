@@ -82,6 +82,11 @@ pub(crate) fn list_sessions_inner(
 ) -> Vec<session_manager::SessionMeta> {
     let mut sessions = session_manager::scan_sessions();
     apply_session_title_overrides(&mut sessions, db);
+    if let Err(error) =
+        crate::services::session_usage_meta::sync_session_usage_meta_from_sessions(db, &sessions)
+    {
+        log::warn!("同步会话元数据映射失败: {error}");
+    }
     sessions
 }
 
@@ -95,6 +100,14 @@ pub(crate) fn set_session_custom_title_inner(
     let custom_title = normalize_session_custom_title(title)?;
     db.set_session_title_override(&provider_id, &session_id, &custom_title)
         .map_err(|error| format!("保存会话自定义标题失败: {error}"))?;
+    if let Err(error) = crate::services::session_usage_meta::update_session_usage_meta_title(
+        db,
+        &provider_id,
+        &session_id,
+        Some(&custom_title),
+    ) {
+        log::warn!("同步会话自定义标题到用量元数据失败: {error}");
+    }
     Ok(SessionTitleOverride {
         provider_id,
         session_id,
@@ -110,6 +123,14 @@ pub(crate) fn clear_session_custom_title_inner(
     let (provider_id, session_id) = normalize_session_title_key(provider_id, session_id)?;
     db.clear_session_title_override(&provider_id, &session_id)
         .map_err(|error| format!("清除会话自定义标题失败: {error}"))?;
+    if let Err(error) = crate::services::session_usage_meta::update_session_usage_meta_title(
+        db,
+        &provider_id,
+        &session_id,
+        None,
+    ) {
+        log::warn!("清除用量元数据自定义标题失败: {error}");
+    }
     Ok(SessionTitleOverride {
         provider_id,
         session_id,
@@ -153,9 +174,17 @@ pub(crate) fn find_session_inner(
     }
     let mut sessions = session_manager::scan_sessions_with_status_including_hidden().sessions;
     apply_session_title_overrides(&mut sessions, db);
-    Ok(sessions
+    let found = sessions
         .into_iter()
-        .find(|session| session.provider_id == provider_id && session.session_id == session_id))
+        .find(|session| session.provider_id == provider_id && session.session_id == session_id);
+    if let Some(session) = &found {
+        if let Err(error) =
+            crate::services::session_usage_meta::sync_session_usage_meta_for_session(db, session)
+        {
+            log::warn!("同步单会话元数据映射失败: {error}");
+        }
+    }
+    Ok(found)
 }
 
 #[tauri::command]

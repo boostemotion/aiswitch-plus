@@ -80,6 +80,10 @@ pub struct BillionContextStatus {
     version: Option<String>,
     binary: Option<String>,
     agents: Vec<BillionContextAgentStatus>,
+    /// Windows 支持自动安装；Linux/macOS 当前仅支持检测与手动安装。
+    auto_install_supported: bool,
+    /// 不支持自动安装时的手动指引；Windows 为 null。
+    manual_install_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,44 +202,130 @@ fn binary_from_path(path: PathBuf) -> Option<BiliBinary> {
     })
 }
 
-fn package_script_candidates() -> Vec<PathBuf> {
+fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !path.as_os_str().is_empty() && !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+/// 按平台生成 npm 全局包脚本候选，避免把 Windows 专属 APPDATA/LOCALAPPDATA 路径带进 Linux。
+fn package_script_candidates_for(
+    home: &Path,
+    appdata: Option<&Path>,
+    local_appdata: Option<&Path>,
+    is_windows: bool,
+) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        roots.push(PathBuf::from(appdata).join("npm").join("node_modules"));
+    if is_windows {
+        if let Some(appdata) = appdata {
+            push_unique_path(&mut roots, appdata.join("npm").join("node_modules"));
+        }
+        if let Some(local) = local_appdata {
+            push_unique_path(&mut roots, local.join("npm").join("node_modules"));
+        }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        roots.push(PathBuf::from(local).join("npm").join("node_modules"));
+    if !home.as_os_str().is_empty() {
+        push_unique_path(
+            &mut roots,
+            home.join(".npm-global").join("lib").join("node_modules"),
+        );
+        push_unique_path(
+            &mut roots,
+            home.join(".local").join("lib").join("node_modules"),
+        );
     }
-    let home = crate::config::get_home_dir();
-    roots.push(home.join(".npm-global").join("lib").join("node_modules"));
-    roots.push(home.join(".local").join("lib").join("node_modules"));
-    roots.push(PathBuf::from("/usr/local/lib/node_modules"));
-    roots.push(PathBuf::from("/usr/lib/node_modules"));
+    push_unique_path(&mut roots, PathBuf::from("/usr/local/lib/node_modules"));
+    push_unique_path(&mut roots, PathBuf::from("/usr/lib/node_modules"));
     roots
         .into_iter()
         .map(|root| root.join("billion-context").join("dist").join("index.js"))
         .collect()
 }
 
-fn shim_candidates_in_path() -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let Some(path) = std::env::var_os("PATH") else {
-        return found;
-    };
-    let names: &[&str] = if cfg!(windows) {
+fn package_script_candidates() -> Vec<PathBuf> {
+    let is_windows = cfg!(windows);
+    let appdata = is_windows
+        .then(|| std::env::var_os("APPDATA"))
+        .flatten()
+        .map(PathBuf::from);
+    let local_appdata = is_windows
+        .then(|| std::env::var_os("LOCALAPPDATA"))
+        .flatten()
+        .map(PathBuf::from);
+    package_script_candidates_for(
+        &crate::config::get_home_dir(),
+        appdata.as_deref(),
+        local_appdata.as_deref(),
+        is_windows,
+    )
+}
+
+fn shim_candidate_names(is_windows: bool) -> &'static [&'static str] {
+    if is_windows {
         &["bili.cmd", "bili.exe", "bili.bat", "bili"]
     } else {
         &["bili"]
-    };
-    for dir in std::env::split_paths(&path) {
+    }
+}
+
+/// Linux GUI 进程的 PATH 可能缺少 ~/.local/bin 等目录，检测时显式补充常见用户目录；
+/// Windows 保持仅按 PATH 原有行为。
+fn shim_candidate_dirs(path_dirs: &[PathBuf], home: &Path, is_windows: bool) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in path_dirs {
+        if !dir.as_os_str().is_empty() {
+            push_unique_path(&mut dirs, dir.clone());
+        }
+    }
+    if !is_windows {
+        if !home.as_os_str().is_empty() {
+            push_unique_path(&mut dirs, home.join(".local").join("bin"));
+            push_unique_path(&mut dirs, home.join(".npm-global").join("bin"));
+            push_unique_path(&mut dirs, home.join(".local").join("share").join("pnpm"));
+            push_unique_path(
+                &mut dirs,
+                home.join(".local").join("share").join("pnpm").join("bin"),
+            );
+        }
+        push_unique_path(&mut dirs, PathBuf::from("/usr/local/bin"));
+        push_unique_path(&mut dirs, PathBuf::from("/usr/bin"));
+    }
+    dirs
+}
+
+fn shim_candidates_in_dirs(path_dirs: &[PathBuf], home: &Path, is_windows: bool) -> Vec<PathBuf> {
+    let names = shim_candidate_names(is_windows);
+    let mut found = Vec::new();
+    for dir in shim_candidate_dirs(path_dirs, home, is_windows) {
         for name in names {
             let candidate = dir.join(name);
             if candidate.is_file() {
-                found.push(candidate);
+                push_unique_path(&mut found, candidate);
             }
         }
     }
     found
+}
+
+fn shim_candidates_in_path() -> Vec<PathBuf> {
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    shim_candidates_in_dirs(&path_dirs, &crate::config::get_home_dir(), cfg!(windows))
+}
+
+/// 非 Windows 自动安装不支持时的清晰手动指引；Windows 返回 None（走 npm 安装）。
+fn install_unsupported_error(platform_os: &str) -> Option<String> {
+    match platform_os {
+        "windows" => None,
+        "linux" => Some(
+            "Linux 暂不支持 Billion-context 自动安装，请手动运行 `npm install -g billion-context@latest`，并确保 `bili` 位于 PATH、~/.local/bin 或 ~/.npm-global/bin 后重试检测"
+                .to_string(),
+        ),
+        other => Some(format!(
+            "当前平台（{other}）暂不支持 Billion-context 自动安装，请手动运行 `npm install -g billion-context@latest` 后重试检测"
+        )),
+    }
 }
 
 fn resolve_bili() -> Option<BiliBinary> {
@@ -708,10 +798,13 @@ fn status_inner() -> BillionContextStatus {
         .iter()
         .map(|lane| agent_status_from_row(lane, rows.get(lane.id)))
         .collect();
+    let install_error = install_unsupported_error(std::env::consts::OS);
     BillionContextStatus {
         version,
         binary: binary.map(|binary| binary.binary.to_string_lossy().into_owned()),
         agents,
+        auto_install_supported: install_error.is_none(),
+        manual_install_hint: install_error,
     }
 }
 
@@ -724,8 +817,8 @@ fn install_inner() -> Result<(), String> {
             return Ok(());
         }
     }
-    if !cfg!(windows) {
-        return Err("Automatic installation is currently supported on Windows only".into());
+    if let Some(error) = install_unsupported_error(std::env::consts::OS) {
+        return Err(error);
     }
     let output = hidden_command("cmd")
         .args([
@@ -1187,5 +1280,89 @@ process.exit(2);
         let error = set_agent_inner("codex".to_string(), true).expect_err("must fail verification");
         assert!(error.contains("did not change"));
         assert!(error.contains("codex"));
+    }
+
+    #[test]
+    fn package_candidates_keep_linux_roots_and_exclude_windows_paths_on_linux() {
+        let home = Path::new("/home/me");
+        let appdata = Path::new("/home/me/AppData/Roaming");
+        let local = Path::new("/home/me/AppData/Local");
+        let expected = |root: &str| {
+            PathBuf::from(root)
+                .join("billion-context")
+                .join("dist")
+                .join("index.js")
+        };
+        let linux = package_script_candidates_for(home, Some(appdata), Some(local), false);
+        for root in [
+            "/home/me/.npm-global/lib/node_modules",
+            "/home/me/.local/lib/node_modules",
+            "/usr/local/lib/node_modules",
+            "/usr/lib/node_modules",
+        ] {
+            assert!(
+                linux.contains(&expected(root)),
+                "missing {root} in {linux:?}"
+            );
+        }
+        assert!(linux.iter().all(|path| {
+            let text = path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            !text.contains("appdata")
+        }));
+
+        let windows = package_script_candidates_for(home, Some(appdata), Some(local), true);
+        assert!(windows.contains(&expected("/home/me/AppData/Roaming/npm/node_modules")));
+        assert!(windows.contains(&expected("/home/me/AppData/Local/npm/node_modules")));
+    }
+
+    #[test]
+    fn shim_candidates_add_linux_user_dirs_and_avoid_windows_names() {
+        let home = Path::new("/home/me");
+        let dirs = shim_candidate_dirs(&[PathBuf::from("/custom/bin")], home, false);
+        assert!(dirs.contains(&PathBuf::from("/custom/bin")));
+        assert!(dirs.contains(&PathBuf::from("/home/me/.local/bin")));
+        assert!(dirs.contains(&PathBuf::from("/home/me/.npm-global/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+        assert_eq!(shim_candidate_names(false), &["bili"]);
+
+        let windows_dirs = shim_candidate_dirs(&[PathBuf::from("/custom/bin")], home, true);
+        assert_eq!(windows_dirs, vec![PathBuf::from("/custom/bin")]);
+        assert_eq!(
+            shim_candidate_names(true),
+            &["bili.cmd", "bili.exe", "bili.bat", "bili"]
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let local_bin = temp.path().join(".local/bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        fs::write(local_bin.join("bili"), "#!/bin/sh\n").unwrap();
+        let found = shim_candidates_in_dirs(&[], temp.path(), false);
+        assert_eq!(found, vec![local_bin.join("bili")]);
+    }
+
+    #[test]
+    fn install_platform_guidance_is_specific_and_windows_stays_supported() {
+        assert_eq!(install_unsupported_error("windows"), None);
+        let linux = install_unsupported_error("linux").expect("linux manual guidance");
+        assert!(linux.contains("Linux"), "{linux}");
+        assert!(linux.contains("暂不支持"), "{linux}");
+        assert!(
+            linux.contains("npm install -g billion-context@latest"),
+            "{linux}"
+        );
+        assert!(linux.contains("~/.local/bin"), "{linux}");
+        assert!(linux.contains("重试检测"), "{linux}");
+
+        let macos = install_unsupported_error("macos").expect("macos manual guidance");
+        assert!(macos.contains("macos"), "{macos}");
+        assert!(
+            macos.contains("npm install -g billion-context@latest"),
+            "{macos}"
+        );
+        assert!(macos.contains("重试检测"), "{macos}");
     }
 }

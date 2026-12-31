@@ -35,10 +35,6 @@ const selectCategory = async (label: string) => {
   fireEvent.click(await screen.findByRole("tab", { name: label }));
 };
 
-const toggleFixedProject = async (name: RegExp) => {
-  fireEvent.click(await screen.findByRole("button", { name }));
-};
-
 const baseStatus = {
   bridgeInstalled: true,
   bridgeOutdated: false,
@@ -245,6 +241,14 @@ function mockApi(
     nextStatus?: Partial<typeof baseStatus>;
     queue?: ReturnType<typeof defaultQueue>;
     queues?: Record<string, ReturnType<typeof defaultQueue>>;
+    goals?: {
+      projects: Array<{
+        project: string;
+        goals: Array<Record<string, unknown>>;
+      }>;
+      warnings: string[];
+    };
+    goalDetails?: Record<string, unknown>;
   } = {},
 ) {
   const current = { ...baseStatus, ...statusOverride };
@@ -310,6 +314,25 @@ function mockApi(
     if (command === "get_collab_queue") {
       return Promise.resolve(
         structuredClone(options.queues?.[args?.project] ?? queueState),
+      );
+    }
+    if (command === "get_collab_goals") {
+      return Promise.resolve(
+        structuredClone(options.goals ?? { projects: [], warnings: [] }),
+      );
+    }
+    if (command === "get_collab_goal") {
+      const key = `${args?.project}:${args?.goalId}`;
+      return Promise.resolve(
+        structuredClone(
+          options.goalDetails?.[key] ??
+            options.goalDetails?.[args?.goalId] ?? {
+              goalId: args?.goalId,
+              title: args?.goalId,
+              status: "running",
+              tasks: [],
+            },
+        ),
       );
     }
     if (command === "set_collab_project_mode") {
@@ -413,7 +436,6 @@ describe("CollabAgentPage", () => {
       screen.queryByText(/Codex 使用 Skill \+ Shell/),
     ).not.toBeInTheDocument();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     expect(
       await screen.findByText("Fixed login flow and verified tests."),
     ).toBeInTheDocument();
@@ -440,7 +462,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("已完成")).toBeInTheDocument();
     expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
     expect(screen.queryByText(/唤醒 唤醒失败/)).not.toBeInTheDocument();
@@ -461,7 +482,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     expect(await screen.findAllByText("失败")).not.toHaveLength(0);
     expect(screen.queryByText(/唤醒失败/)).not.toBeInTheDocument();
     expect(screen.getByText("Task failed.")).toBeInTheDocument();
@@ -506,6 +526,9 @@ describe("CollabAgentPage", () => {
       document.getElementById("collab-category-panel-overview"),
     ).toBeVisible();
     expect(
+      document.getElementById("collab-category-panel-goals"),
+    ).not.toBeVisible();
+    expect(
       document.getElementById("collab-category-panel-queue"),
     ).not.toBeVisible();
     expect(
@@ -545,11 +568,12 @@ describe("CollabAgentPage", () => {
     expect(screen.getByLabelText("搜索固定会话")).toHaveValue("coder");
   });
 
-  it("orders category tabs and places panels in queue, workers, roles order", async () => {
+  it("orders category tabs and places panels in goal, queue, workers, roles order", async () => {
     renderPage();
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       "概览",
+      "Goal",
       "队列任务",
       "固定会话",
       "角色定义",
@@ -558,10 +582,14 @@ describe("CollabAgentPage", () => {
       "aria-selected",
       "true",
     );
-    // DOM 顺序仍是队列、固定会话、角色定义（面板隐藏挂载）。
+    // DOM 顺序为 Goal、队列、固定会话、角色定义（面板隐藏挂载）。
     const headings = Array.from(document.querySelectorAll("h2"));
     const headingOf = (text: string) =>
       headings.find((h) => h.textContent?.trim() === text)!;
+    expect(
+      headingOf("Goals").compareDocumentPosition(headingOf("队列任务")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       headingOf("队列任务").compareDocumentPosition(headingOf("固定会话")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -571,6 +599,8 @@ describe("CollabAgentPage", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
+    await selectCategory("Goal");
+    expect(screen.getByRole("heading", { name: "Goals" })).toBeVisible();
     await selectCategory("队列任务");
     expect(screen.getByRole("heading", { name: "队列任务" })).toBeVisible();
     await selectCategory("固定会话");
@@ -814,7 +844,7 @@ describe("CollabAgentPage", () => {
     expect(screen.getByText("claude-running")).toBeInTheDocument();
   });
 
-  it("keeps all project groups collapsed by default when nothing is running and expands on click", async () => {
+  it("expands the first project group by default when nothing is running and toggles on click", async () => {
     mockApi({
       workerCount: 3,
       workers: [
@@ -846,6 +876,13 @@ describe("CollabAgentPage", () => {
     await selectCategory("固定会话");
 
     const toggle = await screen.findByRole("button", { name: /D:\/project/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("opencode-recent")).toBeInTheDocument();
+    expect(screen.getByText("codex-old")).toBeInTheDocument();
+    expect(screen.getByText("unknown-session")).toBeInTheDocument();
+    expect(screen.getAllByText("未知主代理").length).toBeGreaterThan(0);
+
+    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("opencode-recent")).not.toBeInTheDocument();
     expect(screen.queryByText("codex-old")).not.toBeInTheDocument();
@@ -853,8 +890,206 @@ describe("CollabAgentPage", () => {
     fireEvent.click(toggle);
     expect(await screen.findByText("opencode-recent")).toBeInTheDocument();
     expect(screen.getByText("codex-old")).toBeInTheDocument();
-    expect(screen.getByText("unknown-session")).toBeInTheDocument();
-    expect(screen.getAllByText("未知主代理").length).toBeGreaterThan(0);
+  });
+
+  it("expands running project groups even when they are not first and leaves idle groups collapsed", async () => {
+    mockApi({
+      workerCount: 4,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/recent-idle",
+          sessionId: "idle-recent-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/running-other",
+          role: "builder",
+          sessionId: "running-other-session",
+          lastStatus: "running",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/queued-other",
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "queued-other-session",
+          lastStatus: "queued",
+          lastUsedAt: "2026-01-02T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/older-idle",
+          role: "reviewer",
+          accessMode: "read-only",
+          sessionId: "idle-old-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+
+    const toggleFor = (pattern: RegExp) =>
+      screen.getByRole("button", { name: pattern });
+    expect(
+      await screen.findByRole("button", { name: /D:\/recent-idle/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(toggleFor(/D:\/running-other/)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(toggleFor(/D:\/queued-other/)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(toggleFor(/D:\/older-idle/)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.getByText("running-other-session")).toBeInTheDocument();
+    expect(screen.getByText("queued-other-session")).toBeInTheDocument();
+    expect(screen.queryByText("idle-recent-session")).not.toBeInTheDocument();
+    expect(screen.queryByText("idle-old-session")).not.toBeInTheDocument();
+  });
+
+  it("expands the first sorted project group by default when nothing is running", async () => {
+    mockApi({
+      workerCount: 3,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/old-idle",
+          sessionId: "old-idle-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/recent-idle",
+          role: "builder",
+          sessionId: "recent-idle-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/mid-idle",
+          role: "explore",
+          accessMode: "read-only",
+          sessionId: "mid-idle-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-03T00:00:00.000Z",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+
+    const toggleFor = (pattern: RegExp) =>
+      screen.getByRole("button", { name: pattern });
+    expect(
+      await screen.findByRole("button", { name: /D:\/recent-idle/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(toggleFor(/D:\/old-idle/)).toHaveAttribute("aria-expanded", "false");
+    expect(toggleFor(/D:\/mid-idle/)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("recent-idle-session")).toBeInTheDocument();
+    expect(screen.queryByText("old-idle-session")).not.toBeInTheDocument();
+    expect(screen.queryByText("mid-idle-session")).not.toBeInTheDocument();
+
+    fireEvent.click(toggleFor(/D:\/old-idle/));
+    expect(toggleFor(/D:\/old-idle/)).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("old-idle-session")).toBeInTheDocument();
+    expect(screen.getByText("recent-idle-session")).toBeInTheDocument();
+  });
+
+  it("keeps manual toggles while running state changes expand untouched groups on refresh", async () => {
+    mockApi({
+      workerCount: 2,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/project",
+          sessionId: "session-1",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/other",
+          role: "builder",
+          sessionId: "other-running-session",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    renderPage();
+    await selectCategory("固定会话");
+
+    const toggleFor = (pattern: RegExp) =>
+      screen.getByRole("button", { name: pattern });
+    expect(
+      await screen.findByRole("button", { name: /D:\/project/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(toggleFor(/D:\/other/)).toHaveAttribute("aria-expanded", "false");
+
+    // 用户手动收起首个分组；之后其他项目进入运行态时不被覆盖。
+    fireEvent.click(toggleFor(/D:\/project/));
+    expect(toggleFor(/D:\/project/)).toHaveAttribute("aria-expanded", "false");
+
+    const runningStatus = {
+      ...baseStatus,
+      workerCount: 2,
+      workers: [
+        {
+          ...baseStatus.workers[0],
+          project: "D:/project",
+          sessionId: "session-1",
+          lastStatus: "done",
+          lastUsedAt: "2026-01-05T00:00:00.000Z",
+        },
+        {
+          ...baseStatus.workers[0],
+          project: "D:/other",
+          role: "builder",
+          sessionId: "other-running-session",
+          lastStatus: "running",
+          lastUsedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const originalImpl = api.invoke.getMockImplementation()!;
+    api.invoke.mockImplementation((command: string, args?: unknown) =>
+      command === "get_collab_status"
+        ? Promise.resolve(structuredClone(runningStatus))
+        : originalImpl(command, args),
+    );
+    const statusCallCount = () =>
+      api.invoke.mock.calls.filter(([cmd]) => cmd === "get_collab_status")
+        .length;
+    let callsBefore = statusCallCount();
+    fireEvent.click(screen.getAllByRole("button", { name: "刷新" })[0]);
+    await waitFor(() => expect(statusCallCount()).toBeGreaterThan(callsBefore));
+    await waitFor(() =>
+      expect(toggleFor(/D:\/other/)).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(toggleFor(/D:\/project/)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("other-running-session")).toBeInTheDocument();
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+
+    // 手动收起正在运行的分组后，刷新也不强制改回展开。
+    fireEvent.click(toggleFor(/D:\/other/));
+    expect(toggleFor(/D:\/other/)).toHaveAttribute("aria-expanded", "false");
+    callsBefore = statusCallCount();
+    fireEvent.click(screen.getAllByRole("button", { name: "刷新" })[0]);
+    await waitFor(() => expect(statusCallCount()).toBeGreaterThan(callsBefore));
+    expect(toggleFor(/D:\/other/)).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("other-running-session")).not.toBeInTheDocument();
   });
 
   it("filters fixed sessions by role/model search and shows matching rows", async () => {
@@ -880,8 +1115,8 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     const search = await screen.findByLabelText("搜索固定会话");
-    // 无运行任务时默认收起；搜索命中时自动展开。
-    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    // 无运行任务时默认展开首个（唯一）项目分组；搜索命中时筛选自动展开。
+    expect(await screen.findByText("codex-session")).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: "explore" } });
     expect(screen.getByText("explore-session")).toBeInTheDocument();
@@ -916,7 +1151,7 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
+    expect(await screen.findByText("codex-session")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     expect(screen.getByText("claude-session")).toBeInTheDocument();
@@ -930,10 +1165,8 @@ describe("CollabAgentPage", () => {
     ).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
-    // 清除筛选后无运行任务，项目组回到默认收起。
-    expect(screen.queryByText("codex-session")).not.toBeInTheDocument();
-    await toggleFixedProject(/D:\/project/);
-    expect(screen.getByText("codex-session")).toBeInTheDocument();
+    // 清除筛选后无运行任务，首个项目分组按默认规则展开。
+    expect(await screen.findByText("codex-session")).toBeInTheDocument();
     expect(screen.getByText("claude-session")).toBeInTheDocument();
   });
 
@@ -1045,7 +1278,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("builder-session-1")).toBeInTheDocument();
     expect(screen.getAllByText(/builder/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "更换固定会话" }));
@@ -1942,6 +2174,107 @@ describe("CollabAgentPage", () => {
     }
   });
 
+  it("loads Goals only when the Goal tab is active and renders goal details read-only", async () => {
+    mockApi(
+      {},
+      {
+        goals: {
+          projects: [
+            {
+              project: "D:/project",
+              goals: [
+                {
+                  goalId: "g1",
+                  title: "Goal One",
+                  status: "running",
+                  deadline: null,
+                  deadlineMode: "all-terminal",
+                  specHash: "hash-1",
+                  taskCount: 1,
+                  taskCounts: { pending: 0, running: 1, done: 0 },
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-02T00:00:00.000Z",
+                },
+              ],
+            },
+          ],
+          warnings: ["warn-file"],
+        },
+        goalDetails: {
+          "D:/project:g1": {
+            goalId: "g1",
+            title: "Goal One",
+            status: "running",
+            objective: "Ship the Goal tab",
+            deadlineMode: "all-terminal",
+            stopPolicy: {
+              pendingAtDeadline: "skip",
+              waitForRunning: true,
+              shutdown: false,
+            },
+            decisionPolicy: { onDecisionRequired: "skip-and-record" },
+            tasks: [
+              {
+                taskId: "t1",
+                title: "Task One",
+                role: "coder",
+                tier: "T2",
+                status: "needs_decision",
+                phase: "reviewing",
+                round: 1,
+                reworkCount: 0,
+                maxReworkRounds: 1,
+                lastVerdict: "FAIL",
+                verification: {
+                  status: "done",
+                  verdict: "PASS",
+                  round: 1,
+                  reason: "verified",
+                },
+                review: {
+                  status: "done",
+                  verdict: "FAIL",
+                  round: 1,
+                  isolated: true,
+                  reason: "review issue",
+                },
+                decision: { required: true, reason: "pick option" },
+              },
+            ],
+          },
+        },
+      },
+    );
+    renderPage();
+    expect(
+      await screen.findByRole("tab", { name: "Goal" }),
+    ).toBeInTheDocument();
+    expect(api.invoke).not.toHaveBeenCalledWith("get_collab_goals");
+
+    await selectCategory("Goal");
+    expect(await screen.findByText("Goal One")).toBeInTheDocument();
+    expect(api.invoke).toHaveBeenCalledWith("get_collab_goals");
+    expect(api.invoke).toHaveBeenCalledWith("get_collab_goal", {
+      project: "D:/project",
+      goalId: "g1",
+    });
+    expect(await screen.findByText("Ship the Goal tab")).toBeInTheDocument();
+    expect(screen.getByText("warn-file")).toBeInTheDocument();
+    expect(screen.getByText("Task One")).toBeInTheDocument();
+    expect(screen.getByText("pick option")).toBeInTheDocument();
+    expect(screen.getByText(/Goal is still in progress/)).toBeInTheDocument();
+
+    const goalCommands = api.invoke.mock.calls
+      .map(([command]) => String(command))
+      .filter((command) => command.includes("goal"));
+    expect(new Set(goalCommands)).toEqual(
+      new Set(["get_collab_goals", "get_collab_goal"]),
+    );
+    expect(
+      screen.queryByRole("button", { name: /start|advance|decision/i }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the no-project queue state without requesting the queue", async () => {
     mockApi({ workers: [] });
     renderPage();
@@ -2076,11 +2409,7 @@ describe("CollabAgentPage", () => {
     const projectToggle = await screen.findByRole("button", {
       name: /D:\/project/,
     });
-    // 无运行任务时默认收起。
-    expect(projectToggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
-
-    fireEvent.click(projectToggle);
+    // 无运行任务时默认展开排序后的首个项目分组。
     expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     // 不再有内层主代理组头：只剩筛选 chip 这一个 Codex 按钮；
     // 行内以文本标签标明主代理。
@@ -2094,6 +2423,10 @@ describe("CollabAgentPage", () => {
     expect(
       screen.getByRole("button", { name: /D:\/project/ }),
     ).toBeInTheDocument();
+
+    fireEvent.click(projectToggle);
+    expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("session-1")).toBeInTheDocument();
   });
 
   it("expands every project with running workers by default and keeps idle projects collapsed", async () => {
@@ -2158,7 +2491,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     expect(await screen.findByText("explore-session")).toBeInTheDocument();
     expect(screen.getByText("只读研究")).toBeInTheDocument();
     expect(screen.queryByText("独占可写/执行")).not.toBeInTheDocument();
@@ -2187,7 +2519,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage({ onOpenSession: vi.fn() });
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
 
     const summary = await screen.findByText(/3 个会话/);
     const actions = summary.parentElement!;
@@ -2298,7 +2629,6 @@ describe("CollabAgentPage", () => {
     try {
       renderPage();
       await selectCategory("固定会话");
-      await toggleFixedProject(/D:\/project/);
       const copy = await screen.findByRole("button", {
         name: "复制主代理恢复命令",
       });
@@ -2344,7 +2674,6 @@ describe("CollabAgentPage", () => {
       });
       renderPage();
       await selectCategory("固定会话");
-      await toggleFixedProject(/D:\/project/);
       const launch = await screen.findByRole("button", {
         name: "一键启动主代理会话",
       });
@@ -2382,7 +2711,6 @@ describe("CollabAgentPage", () => {
     });
     renderPage();
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     const copy = await screen.findByRole("button", {
       name: "复制主代理恢复命令",
     });
@@ -2412,7 +2740,7 @@ describe("CollabAgentPage", () => {
     const toggle = await screen.findByRole("button", {
       name: /D:\/project/,
     });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     const projectTitle = screen.getByRole("button", {
       name: "打开 project 的主代理对话",
@@ -2423,7 +2751,7 @@ describe("CollabAgentPage", () => {
       sessionId: "codex-main-session-1",
       appId: "codex",
     });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     const home = screen.getByRole("button", {
       name: "打开 project 的主页",
@@ -2431,9 +2759,14 @@ describe("CollabAgentPage", () => {
     expect(home).toBeEnabled();
     fireEvent.click(home);
     expect(onOpenSession).toHaveBeenCalledTimes(2);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     // 折叠箭头只切换展开，不触发打开会话。
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("session-1")).not.toBeInTheDocument();
+
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(onOpenSession).toHaveBeenCalledTimes(2);
@@ -2485,7 +2818,6 @@ describe("CollabAgentPage", () => {
     const onOpenSession = vi.fn();
     renderPage({ onOpenSession });
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
 
     const home = screen.getByRole("button", {
       name: "打开 project 的主页",
@@ -2518,7 +2850,6 @@ describe("CollabAgentPage", () => {
     clipboard.copyText.mockClear();
     renderPage({ onOpenSession });
     await selectCategory("固定会话");
-    await toggleFixedProject(/D:\/project/);
     const row = await screen.findByRole("link", {
       name: "打开 coder 的固定会话",
     });

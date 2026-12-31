@@ -288,10 +288,10 @@ function App() {
     appId: string;
     sessionId: string;
     projectDir?: string;
-    returnTo?: "collab";
+    returnTo?: "collab" | "usage";
   } | null>(null);
   const [collabViewState, setCollabViewState] = useState<{
-    category?: "overview" | "queue" | "workers" | "roles";
+    category?: "overview" | "goals" | "queue" | "workers" | "roles";
     expandedProjects?: string[];
     expandedQueueProjects?: string[];
   }>({});
@@ -1152,6 +1152,7 @@ function App() {
     project: string;
     sessionId: string;
     appId?: string;
+    returnTo?: "collab" | "usage";
   }) => {
     if (managementBusyRef.current) return;
     const navigate = () => {
@@ -1160,17 +1161,18 @@ function App() {
         appId: target.appId ?? "pi",
         sessionId: target.sessionId,
         projectDir: target.project,
-        returnTo: "collab",
+        returnTo: target.returnTo ?? "collab",
       });
       setCurrentView("sessions");
     };
     if (confirmLeave(navigate)) return;
     navigate();
   };
-  const returnToCollabFromSession = () => {
-    if (sessionTarget?.returnTo !== "collab") return;
+  const returnToSourceFromSession = () => {
+    const returnTo = sessionTarget?.returnTo;
+    if (returnTo !== "collab" && returnTo !== "usage") return;
     setSessionTarget(null);
-    setCurrentView("collab");
+    setCurrentView(returnTo);
   };
   useTrayAppPageSeen(currentView === "providers" ? activeApp : null);
 
@@ -2030,6 +2032,14 @@ function App() {
           <UsagePage
             initialAppType={usageAppFilter}
             onOpenRoutingSettings={() => openSettings("routing")}
+            onOpenSession={(target) =>
+              openSessionHistory({
+                project: target.projectDir ?? "",
+                sessionId: target.sessionId,
+                appId: target.appId,
+                returnTo: "usage",
+              })
+            }
           />
         );
       case "auth":
@@ -2145,7 +2155,7 @@ function App() {
             appId={sessionsAppFilter}
             fromApp={activeApp}
             sessionTarget={sessionTarget}
-            onReturnToSource={returnToCollabFromSession}
+            onReturnToSource={returnToSourceFromSession}
             onOpenTerminalSettings={() => openSettings("general")}
           />
         );

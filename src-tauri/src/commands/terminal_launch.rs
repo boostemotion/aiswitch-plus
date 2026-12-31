@@ -1766,7 +1766,7 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
 ///
 /// 每项后面跟的是“其余参数整段当 argv 执行”的标志：调用方在后面接 `sh <脚本>`。
 /// xfce4-terminal 的 `-e` 只吃一个字符串，`-e sh <脚本>` 会丢掉脚本路径，要用 `-x`（#3907）。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     let default_terminals = [
         ("gnome-terminal", vec!["--"]),
@@ -1811,39 +1811,96 @@ fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'stat
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn linux_terminal_command_args(args: &[&str], script_file: &std::path::Path) -> Vec<String> {
+    args.iter()
+        .map(|arg| (*arg).to_string())
+        .chain(["sh".to_string(), script_file.to_string_lossy().into_owned()])
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_terminal_not_found_error(candidates: &[(String, Vec<&'static str>)]) -> String {
+    let attempted: Vec<&str> = candidates
+        .iter()
+        .map(|(terminal, _)| terminal.as_str())
+        .collect();
+    format!(
+        "未找到可用的 Linux 终端（已尝试：{}）；请安装终端或在设置中选择首选终端",
+        attempted.join(", ")
+    )
+}
+
 #[cfg(target_os = "linux")]
-fn launch_linux_terminal(script_file: &std::path::Path) -> Result<(), String> {
+fn launch_with_linux_terminal(
+    script_file: &std::path::Path,
+    preferred_terminal: Option<&str>,
+) -> Result<(), String> {
     use std::process::Command;
 
-    let preferred = crate::settings::get_preferred_terminal();
-    let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
+    let terminals_to_try = linux_terminal_candidates(preferred_terminal);
+    let mut last_error: Option<String> = None;
 
-    let mut last_error = String::from("未找到可用的终端");
-
-    for (terminal, args) in terminals_to_try {
-        // Check if terminal exists in common paths
-        let terminal_exists = std::path::Path::new(&format!("/usr/bin/{}", terminal)).exists()
-            || std::path::Path::new(&format!("/bin/{}", terminal)).exists()
-            || std::path::Path::new(&format!("/usr/local/bin/{}", terminal)).exists()
-            || which_command(&terminal);
-
-        if terminal_exists {
-            let result = Command::new(&terminal)
-                .args(&args)
-                .arg("sh")
-                .arg(script_file.to_string_lossy().as_ref())
-                .spawn();
-
-            match result {
-                Ok(_) => return Ok(()),
-                Err(e) => {
-                    last_error = format!("执行 {} 失败: {}", terminal, e);
-                }
+    for (terminal, args) in &terminals_to_try {
+        let terminal_exists = which_command(terminal)
+            || ["/usr/bin", "/bin", "/usr/local/bin"]
+                .iter()
+                .any(|dir| std::path::Path::new(&format!("{}/{}", dir, terminal)).exists());
+        if !terminal_exists {
+            continue;
+        }
+        match Command::new(terminal)
+            .args(linux_terminal_command_args(args, script_file))
+            .spawn()
+        {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last_error = Some(format!("启动终端 {} 失败: {e}", terminal));
             }
         }
     }
 
-    Err(last_error)
+    let _ = std::fs::remove_file(script_file);
+    Err(last_error.unwrap_or_else(|| linux_terminal_not_found_error(&terminals_to_try)))
+}
+
+#[cfg(target_os = "linux")]
+fn launch_linux_terminal(script_file: &std::path::Path) -> Result<(), String> {
+    let preferred = crate::settings::get_preferred_terminal();
+    launch_with_linux_terminal(script_file, preferred.as_deref())
+}
+
+/// Linux 会话恢复：生成带 cwd 的私有启动脚本，按首选终端/默认候选依次尝试。
+/// 终端缺失或全部启动失败时返回清晰错误，供前端复制恢复命令降级。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn build_session_resume_unix_command(command: &str, cwd: Option<&str>) -> String {
+    match cwd.map(str::trim).filter(|dir| !dir.is_empty()) {
+        Some(dir) => format!("cd {} || exit 1\n{}", shell_single_quote(dir), command),
+        None => command.to_string(),
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn launch_linux_session_resume_terminal(
+    command: &str,
+    cwd: Option<&str>,
+    preferred_terminal: Option<&str>,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let script_file = unique_temp_path("cc_switch_session_resume", "sh");
+        let command_line = build_session_resume_unix_command(command, cwd);
+        let content =
+            build_running_unix_script(&script_file, &command_line, "session resume", None, &[]);
+        write_private_script(&script_file, &content)?;
+        launch_with_linux_terminal(&script_file, preferred_terminal)
+            .map_err(|err| format!("{err}；可复制恢复命令手动执行"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (command, cwd, preferred_terminal);
+        Err("Linux terminal launcher is only available on Linux".to_string())
+    }
 }
 
 /// 在 PATH 里查命令，不调用外部 `which`（Arch 的 base 默认不带）
@@ -2728,38 +2785,9 @@ fn launch_terminal_with_script(
 
     #[cfg(target_os = "linux")]
     {
-        use std::process::Command;
-
         write_private_script(&script_file, &script_content)?;
-
         let preferred = crate::settings::get_preferred_terminal();
-        let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
-
-        let mut last_error = String::from("未找到可用的终端");
-
-        for (terminal, args) in terminals_to_try {
-            let terminal_exists = which_command(&terminal)
-                || ["/usr/bin", "/bin", "/usr/local/bin"]
-                    .iter()
-                    .any(|dir| std::path::Path::new(&format!("{}/{}", dir, terminal)).exists());
-
-            if terminal_exists {
-                let spawn_result = Command::new(&terminal)
-                    .args(&args)
-                    .arg("sh")
-                    .arg(script_file.to_string_lossy().as_ref())
-                    .spawn();
-                match spawn_result {
-                    Ok(_) => return Ok(()),
-                    Err(e) => {
-                        last_error = format!("执行 {} 失败: {}", terminal, e);
-                    }
-                }
-            }
-        }
-
-        let _ = std::fs::remove_file(&script_file);
-        Err(last_error)
+        launch_with_linux_terminal(&script_file, preferred.as_deref())
     }
 
     #[cfg(target_os = "windows")]
@@ -3362,7 +3390,7 @@ mod tests {
         assert!(!command_in_path("missing", &path));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     #[test]
     fn linux_terminal_candidates_include_system_launchers() {
         let candidates = linux_terminal_candidates(None);
@@ -4714,5 +4742,76 @@ mod tests {
             .await
             .unwrap());
         assert_eq!(current_id().as_deref(), Some("agy-official"));
+    }
+
+    #[test]
+    fn linux_terminal_args_append_shell_script_for_each_launcher() {
+        let script = Path::new("/tmp/cc_switch_session_resume.sh");
+        let candidates = linux_terminal_candidates(Some("xfce4-terminal"));
+        let args = |name: &str| {
+            let (_, flags) = candidates
+                .iter()
+                .find(|(candidate, _)| candidate == name)
+                .expect("terminal candidate");
+            linux_terminal_command_args(flags, script)
+        };
+        assert_eq!(
+            args("xfce4-terminal"),
+            vec!["-x", "sh", "/tmp/cc_switch_session_resume.sh"]
+        );
+        assert_eq!(
+            args("gnome-terminal"),
+            vec!["--", "sh", "/tmp/cc_switch_session_resume.sh"]
+        );
+        assert_eq!(
+            args("wezterm"),
+            vec!["start", "--", "sh", "/tmp/cc_switch_session_resume.sh"]
+        );
+        assert_eq!(args("foot"), vec!["sh", "/tmp/cc_switch_session_resume.sh"]);
+
+        let preferred = linux_terminal_candidates(Some("konsole"));
+        assert_eq!(preferred[0].0, "konsole");
+        assert_eq!(preferred[0].1, vec!["-e"]);
+    }
+
+    #[test]
+    fn linux_terminal_missing_error_lists_attempted_terminals() {
+        let candidates = linux_terminal_candidates(Some("konsole"));
+        let error = linux_terminal_not_found_error(&candidates);
+        assert!(error.contains("未找到可用的 Linux 终端"), "{error}");
+        assert!(error.contains("konsole"), "{error}");
+        assert!(error.contains("gnome-terminal"), "{error}");
+        assert!(error.contains("设置中选择首选终端"), "{error}");
+    }
+
+    #[test]
+    fn session_resume_unix_command_quotes_cwd_and_preserves_command() {
+        assert_eq!(
+            build_session_resume_unix_command(
+                "claude --resume abc-123",
+                Some("/tmp/project $(id -un)")
+            ),
+            "cd '/tmp/project $(id -un)' || exit 1\nclaude --resume abc-123"
+        );
+        assert_eq!(
+            build_session_resume_unix_command("codex resume abc", Some("  ")),
+            "codex resume abc"
+        );
+        assert_eq!(
+            build_session_resume_unix_command("claude --resume x", Some("/tmp/it's")),
+            "cd '/tmp/it'\"'\"'s' || exit 1\nclaude --resume x"
+        );
+    }
+
+    #[test]
+    fn session_resume_unix_script_runs_command_after_cd_and_cleans_up() {
+        let script = Path::new("/tmp/cc_switch_session_resume_test.sh");
+        let command_line =
+            build_session_resume_unix_command("claude --resume abc-123", Some("/tmp/project dir"));
+        let content = build_running_unix_script(script, &command_line, "session resume", None, &[]);
+        assert!(content.contains("cd '/tmp/project dir' || exit 1\nclaude --resume abc-123\n"));
+        assert!(content.contains("rm -f --"));
+        assert!(content.contains("cc_switch_session_resume_test.sh"));
+        assert!(content.contains("Press Enter to close"));
     }
 }

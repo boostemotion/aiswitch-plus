@@ -2,11 +2,13 @@
 
 本仓库基于 CC Switch 官方新版底座，实际版本以 `package.json` 和 Releases 页面为准，保留目录迁移、历史导入导出、废纸篓、YOLO、六 Agent 完成通知和插件目录迁移，并保留可移植会话恢复命令、模型能力与思考档位自动匹配（含 OpenCode 嵌套 reasoning effort 识别与 V2 `setCacheKey` 清理）、会话历史本地自定义标题/重命名（不改原始会话文件）及子代理/协作 Worker 子会话隐藏，可按项目持久激活的「协作代理」固定 Pi Worker（按确定性领域路由使用 coder-frontend/coder-backend/coder-docs，coder 仅作跨领域强耦合兜底，builder/verifier/explore/reviewer 分工，single/queue 两种项目模式含自动派发队列，角色并发与能力分层、explore 受控报告，主/备模型及独立思考档位与模型下拉搜索、连续失败降级，桥接器/Skill 版本比较防降级，异步派发并安全唤醒原会话）、设置 → Pi 扩展管理（检测 Pi `settings.json` packages 版本、仅单包显式更新、更新前备份与失败恢复）、MCP npm 安装服务器的批量版本检测与显式更新、Windows Codex npm 可选依赖与破损修复、配置复制带入名称与图标且默认不勾选源应用，以及设置中与 RTK 同级的 Billion-context 集成。独立插件市场仍不恢复。官方 Qoder CLI、WorkBuddy AI、Claude Desktop、ZCode、Antigravity 路由与账号、聚合、MCP 基础面板、Skills 与 Prompts、用量与请求日志思考强度等功能沿用上游。
 
+协作代理另提供 **Goal 模式（夜间自动推进）**：支持 JSON Goal Spec 与 `goal` 命令行、T0–T4 分层路由/自动验证与隔离盲审、只读 Goal 页签与最终报告、默认关闭的可选关机（双重授权、dry-run）；M5 Worktree 并行模式规划中。详见 [Goal 模式设计与增量路线](docs/AISWITCH_GOAL_MODE_PLAN_ZH.md)。
+
 设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `releases/latest/download/latest.json`（每个版本独立以 `v<版本>` 发布），Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。
 
-[特色清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 适配清单（规划）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md) · [验证记录](docs/maintenance/upstream-rebuild-zh.md) · [Windows 构建](docs/maintenance/windows-build-zh.md) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)
+[特色清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 特色清单与适配说明（独立维护，Debian 首轮验证，尚未发布）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md) · [Linux 验证记录](docs/maintenance/linux-validation-zh.md) · [验证记录](docs/maintenance/upstream-rebuild-zh.md) · [Windows 构建](docs/maintenance/windows-build-zh.md) · [本产品发布页](https://github.com/boostemotion/aiswitch-plus/releases)
 
-> 以下保留上游通用说明；上游官网、赞助、安装链接和包管理器命令属于 CC Switch，不代表 AIswitch+ 安装包。新增功能以特色清单为准。
+> 以下保留上游通用说明；上游官网、赞助、安装链接和包管理器命令属于 CC Switch，不代表 AIswitch+ 安装包。新增功能以特色清单为准。AIswitch+ Linux 版独立维护，当前尚未发布：已完成 Debian 12 NAS 首轮编译/打包/headless 启动验证（桌面 GUI 仍待验证，后续适配 Fedora），详见 [Linux 特色清单与适配说明](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md) 与 [Linux 验证记录](docs/maintenance/linux-validation-zh.md)；下文 Linux 系统要求与下载说明均属于上游 CC Switch。
 
 ---
 

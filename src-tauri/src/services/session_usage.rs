@@ -241,6 +241,11 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
         .map(|(_, name, sync)| (name, sync))
         .collect();
     let result = run_sync_steps(db, &steps);
+    // 会话用量同步完成后顺带刷新会话→项目/标题映射，后续按项目/会话查询与
+    // 30 天汇总剪枝都能用到最新的 project_dir/title（失败不阻断同步结果）。
+    if let Err(error) = crate::services::session_usage_meta::sync_session_usage_meta(db) {
+        log::warn!("同步会话元数据映射失败: {error}");
+    }
     notify_sync_result(&result);
     record_sync_completed(chrono::Utc::now().timestamp_millis());
     result

@@ -43,7 +43,7 @@ interface UpdateContextValue {
   // 自动更新（下载状态在后端，主窗口重建后从后端取回）
   /** 后台已下好、等确认安装的版本 */
   readyUpdate: ReadyUpdate | null;
-  /** 这台机器能不能自动安装（便携版、Linux 非 AppImage 不行） */
+  /** 这台机器能不能自动安装（仅 Windows 安装版支持；Linux/macOS 与便携版均需手动更新） */
   autoUpdateSupported: boolean;
   /** 有应用在用路由服务（重启会切断进行中的请求），随 refreshAutoUpdate 更新 */
   routingInUse: boolean;

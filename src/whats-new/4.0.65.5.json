@@ -1,0 +1,61 @@
+{
+  "version": "4.0.65.5",
+  "items": [
+    {
+      "type": "new",
+      "zh": "用量页新增按项目和按会话统计，可展开并打开会话",
+      "zh-TW": "用量頁新增按專案與按工作階段統計，可展開並開啟工作階段",
+      "en": "Usage page adds project and session breakdowns with expandable rows and session links",
+      "ja": "使用量ページにプロジェクト別・セッション別の集計を追加し、展開とセッション表示に対応"
+    },
+    {
+      "type": "improve",
+      "zh": "项目/会话用量未定价费用明确显示，旧历史仅计入全局汇总",
+      "zh-TW": "專案／工作階段用量未定價費用明確顯示，舊歷史僅計入全域彙總",
+      "en": "Project and session usage flag unpriced costs; older history stays in global totals only",
+      "ja": "プロジェクト・セッション別用量で未価格を明示し、旧履歴は全体集計のみに反映"
+    },
+    {
+      "type": "improve",
+      "zh": "Pi/OpenCode 拉取模型按精确 ID 自动刷新限制与思考能力",
+      "zh-TW": "Pi/OpenCode 取得模型時依精確 ID 自動更新限制與思考能力",
+      "en": "Pi and OpenCode model fetch now refreshes limits and reasoning by exact model ID",
+      "ja": "Pi/OpenCode のモデル取得で正確な ID ごとに上限と推論設定を自動更新"
+    },
+    {
+      "type": "fix",
+      "zh": "固定会话运行中/排队项目默认展开，无运行展开首组",
+      "zh-TW": "固定會話執行中／排隊專案預設展開，無執行時展開首組",
+      "en": "Fixed sessions expand running or queued projects by default, or the first group when idle",
+      "ja": "固定セッションは実行中・待機中プロジェクトを既定展開、なければ先頭グループを展開"
+    },
+    {
+      "type": "new",
+      "zh": "协作代理新增 Goal 模式：计划书自动推进、分层验证审查与隔离盲审",
+      "zh-TW": "協作代理新增 Goal 模式：計畫書自動推進、分層驗證審查與隔離盲審",
+      "en": "Collaboration adds Goal mode with automatic task flow, tiered checks, and blind review",
+      "ja": "協作エージェントに Goal モードを追加：計画の自動進行、段階検証と隔離ブラインドレビュー"
+    },
+    {
+      "type": "new",
+      "zh": "协作页新增 Goal 只读页签与最终报告，可查看任务与验证摘要",
+      "zh-TW": "協作頁新增 Goal 唯讀頁籤與最終報告，可檢視任務與驗證摘要",
+      "en": "Collaboration adds a read-only Goal tab and final report with task and check summaries",
+      "ja": "協作ページに Goal の閲覧専用タブと最終レポートを追加（タスク・検証要約）"
+    },
+    {
+      "type": "new",
+      "zh": "可选自动关机默认关闭，需 Goal 双重授权；支持 dry-run 预演",
+      "zh-TW": "可選自動關機預設關閉，需 Goal 雙重授權；支援 dry-run 預演",
+      "en": "Optional auto-shutdown is off by default and needs dual Goal authorization; dry-run supported",
+      "ja": "任意の自動シャットダウンは既定でオフ、Goal の二重許可時のみ実行、dry-run 対応"
+    },
+    {
+      "type": "new",
+      "zh": "Linux 独立适配完成 Debian 12 编译、三包与无头启动验证（未发布）",
+      "zh-TW": "Linux 獨立適配完成 Debian 12 編譯、三包與無頭啟動驗證（未發布）",
+      "en": "Linux adaptation passes first Debian 12 build, three packages, and headless smoke test",
+      "ja": "Linux 独立対応が Debian 12 で初回ビルド・3 パッケージ・ヘッドレス起動検証を通過"
+    }
+  ]
+}

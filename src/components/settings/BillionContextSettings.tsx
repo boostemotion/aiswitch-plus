@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { SettingsBlock } from "./SettingsLayout";
+import { isLinux } from "@/lib/platform";
 
 type Agent = {
   id: string;
@@ -29,6 +30,8 @@ type Status = {
   version: string | null;
   binary: string | null;
   agents: Agent[];
+  autoInstallSupported?: boolean;
+  manualInstallHint?: string | null;
 };
 
 const ATTRIBUTION_URL = "https://github.com/ranxianglei/billion-context";
@@ -123,6 +126,9 @@ export function BillionContextSettings() {
   }
 
   const installed = Boolean(status.data?.version);
+  const canAutoInstall =
+    !isLinux() && status.data?.autoInstallSupported !== false;
+  const manualInstallHint = status.data?.manualInstallHint?.trim() || null;
   const enabledCount =
     status.data?.agents.filter((agent) => agent.enabled).length ?? 0;
   const manageableCount =
@@ -196,7 +202,7 @@ export function BillionContextSettings() {
                   })}
               </p>
             </div>
-            {!installed && !status.isLoading && (
+            {!installed && !status.isLoading && canAutoInstall && (
               <Button
                 variant="solid"
                 size="compact"
@@ -210,6 +216,22 @@ export function BillionContextSettings() {
               </Button>
             )}
           </div>
+          {!installed && !status.isLoading && !canAutoInstall && (
+            <div className="border-b border-border bg-subtle/40 px-4 py-3 text-caption text-fg-2">
+              <div className="font-medium text-fg-1">
+                {t("billionContext.manualInstallTitle", {
+                  defaultValue: "Manual installation",
+                })}
+              </div>
+              <p className="m-0 mt-1 break-words">
+                {manualInstallHint ??
+                  t("billionContext.manualInstallFallback", {
+                    defaultValue:
+                      "Automatic installation is not available on this platform. Run `npm install -g billion-context@latest` and make sure bili is in PATH, then check again.",
+                  })}
+              </p>
+            </div>
+          )}
 
           <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
             <Metric

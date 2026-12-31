@@ -5917,3 +5917,489 @@ fn raw_vendor_and_colon_pricing_matches_sql_and_catalog_with_normalized_fallback
     assert_eq!(statistics_model(&conn, "qwen3:32b-high")?, "qwen3:32b");
     Ok(())
 }
+
+#[allow(clippy::too_many_arguments)]
+fn insert_session_usage_log(
+    conn: &Connection,
+    request_id: &str,
+    app_type: &str,
+    provider_id: &str,
+    model: &str,
+    data_source: &str,
+    session_id: Option<&str>,
+    created_at: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_creation_tokens: i64,
+    status_code: i64,
+    total_cost_usd: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model, pricing_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                input_token_semantics, total_cost_usd,
+                latency_ms, status_code, created_at, session_id, data_source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, 100, ?, ?, ?, ?)",
+        params![
+            request_id,
+            provider_id,
+            app_type,
+            model,
+            model,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
+            total_cost_usd,
+            status_code,
+            created_at,
+            session_id,
+            data_source,
+        ],
+    )?;
+    Ok(())
+}
+
+fn session_meta(
+    provider_id: &str,
+    session_id: &str,
+    title: Option<&str>,
+    project_dir: Option<&str>,
+) -> crate::session_manager::SessionMeta {
+    crate::session_manager::SessionMeta {
+        provider_id: provider_id.to_string(),
+        session_id: session_id.to_string(),
+        title: title.map(str::to_string),
+        custom_title: None,
+        summary: None,
+        project_dir: project_dir.map(str::to_string),
+        created_at: None,
+        last_active_at: None,
+        source_path: None,
+        resume_command: None,
+    }
+}
+
+#[test]
+fn test_usage_by_session_and_project_aggregate_filters_and_unpriced() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let sessions = vec![
+        session_meta("codex", "s1", Some("自动 Codex"), Some("/work/alpha")),
+        session_meta("pi", "s2", Some("Pi 任务"), Some("/work/alpha")),
+        session_meta("opencode", "s3", Some("OpenCode 任务"), Some("/work/beta")),
+        session_meta("claude", "s1", Some("Claude 任务"), Some("/work/claude")),
+        session_meta(
+            "claude-desktop",
+            "s5",
+            Some("Desktop 任务"),
+            Some("/work/claude"),
+        ),
+        session_meta("codex", "no-title", None, None),
+    ];
+    db.set_session_title_override("codex", "s1", "自定义 Codex")?;
+    crate::services::session_usage_meta::sync_session_usage_meta_from_sessions(&db, &sessions)?;
+
+    let base = local_ts(2026, 1, 10, 12, 0, 0);
+    {
+        let conn = lock_conn!(db.conn);
+        // codex s1：两个供应商/模型，其中一个带定价、一个未定价；合起来成本 > 0
+        insert_session_usage_log(
+            &conn,
+            "c1",
+            "codex",
+            "p1",
+            "gpt-5",
+            "codex_session",
+            Some("s1"),
+            base,
+            100,
+            20,
+            30,
+            5,
+            200,
+            "0.10",
+        )?;
+        insert_session_usage_log(
+            &conn,
+            "c2",
+            "codex",
+            "p2",
+            "gpt-5-mini",
+            "codex_session",
+            Some("s1"),
+            base + 1,
+            50,
+            10,
+            0,
+            0,
+            200,
+            "0.20",
+        )?;
+        // pi s2：成功消耗 token 但成本为 0 → unpriced
+        insert_session_usage_log(
+            &conn,
+            "p1",
+            "pi",
+            "p3",
+            "claude-x",
+            "pi_session",
+            Some("s2"),
+            base + 2,
+            80,
+            10,
+            20,
+            0,
+            200,
+            "0",
+        )?;
+        // opencode s3
+        insert_session_usage_log(
+            &conn,
+            "o1",
+            "opencode",
+            "_opencode_session",
+            "glm-5",
+            "opencode_session",
+            Some("s3"),
+            base + 3,
+            60,
+            6,
+            0,
+            0,
+            200,
+            "0.05",
+        )?;
+        // 与 codex 同 session_id、不同应用：不得串
+        insert_session_usage_log(
+            &conn,
+            "cl1",
+            "claude",
+            "p4",
+            "claude-3",
+            "session_log",
+            Some("s1"),
+            base + 4,
+            40,
+            8,
+            4,
+            0,
+            200,
+            "0.30",
+        )?;
+        insert_session_usage_log(
+            &conn,
+            "cd1",
+            "claude-desktop",
+            "p4",
+            "claude-3",
+            "proxy",
+            Some("s5"),
+            base + 5,
+            10,
+            2,
+            0,
+            0,
+            200,
+            "0.02",
+        )?;
+        // 无 session_id 的代理行：保留在未知会话/未知项目桶里
+        insert_session_usage_log(
+            &conn,
+            "px1",
+            "claude",
+            "p5",
+            "claude-haiku",
+            "proxy",
+            None,
+            base + 6,
+            30,
+            3,
+            0,
+            0,
+            200,
+            "0.07",
+        )?;
+        // 仅用于时间/provider/model 过滤的会话
+        insert_session_usage_log(
+            &conn,
+            "late1",
+            "codex",
+            "p6",
+            "gpt-5.5",
+            "codex_session",
+            Some("no-title"),
+            base + 3600,
+            200,
+            40,
+            0,
+            0,
+            200,
+            "0.50",
+        )?;
+    }
+
+    let sessions_rows = db.get_usage_by_session(None, None, None, None, None)?;
+    let find = |app: &str, sid: &str| {
+        sessions_rows
+            .iter()
+            .find(|row| row.app_type == app && row.session_id == sid)
+            .unwrap_or_else(|| panic!("missing session row {app}/{sid}"))
+    };
+
+    let codex = find("codex", "s1");
+    assert_eq!(codex.title, "自定义 Codex");
+    assert_eq!(codex.project_dir.as_deref(), Some("/work/alpha"));
+    assert_eq!(codex.providers, vec!["p1".to_string(), "p2".to_string()]);
+    assert_eq!(
+        codex.models,
+        vec!["gpt-5".to_string(), "gpt-5-mini".to_string()]
+    );
+    assert_eq!(codex.request_count, 2);
+    assert_eq!(codex.input_tokens, 150);
+    assert_eq!(codex.output_tokens, 30);
+    assert_eq!(codex.cache_read_tokens, 30);
+    assert_eq!(codex.cache_creation_tokens, 5);
+    assert_eq!(codex.total_tokens, 180);
+    assert_eq!(codex.real_total_tokens, 215);
+    assert_eq!(codex.total_cost, "0.300000");
+    assert!(!codex.unpriced);
+    assert!(codex.cost_known);
+    assert_eq!(codex.unpriced_request_count, 0);
+    assert_eq!(codex.data_sources, vec!["codex_session".to_string()]);
+    assert_eq!(codex.last_used_at, base + 1);
+
+    let pi = find("pi", "s2");
+    assert_eq!(pi.title, "Pi 任务");
+    assert_eq!(pi.project_dir.as_deref(), Some("/work/alpha"));
+    assert_eq!(pi.total_cost, "0.000000");
+    assert!(pi.unpriced);
+    assert!(!pi.cost_known);
+    assert_eq!(pi.unpriced_request_count, 1);
+
+    let claude = find("claude", "s1");
+    assert_eq!(claude.project_dir.as_deref(), Some("/work/claude"));
+    assert_eq!(claude.title, "Claude 任务");
+    assert_eq!(claude.request_count, 1);
+    assert_eq!(claude.total_cost, "0.300000");
+
+    // claude-desktop 折叠到 claude，与 claude 同 session_id 不串
+    let desktop = find("claude", "s5");
+    assert_eq!(desktop.project_dir.as_deref(), Some("/work/claude"));
+    assert_eq!(desktop.title, "Desktop 任务");
+
+    let unknown_session = find("claude", "");
+    assert_eq!(unknown_session.project_dir, None);
+    assert_eq!(unknown_session.title, "");
+    assert_eq!(unknown_session.request_count, 1);
+
+    let missing_meta = find("codex", "no-title");
+    assert_eq!(missing_meta.project_dir, None);
+    assert_eq!(missing_meta.title, "no-title");
+
+    // 项目聚合：同一项目多会话合并；未知项目归入 project_dir=None
+    let projects = db.get_usage_by_project(None, None, None, None, None)?;
+    let alpha = projects
+        .iter()
+        .find(|row| row.project_dir.as_deref() == Some("/work/alpha"))
+        .expect("alpha project");
+    assert_eq!(alpha.session_count, 2);
+    assert_eq!(alpha.request_count, 3);
+    assert_eq!(alpha.total_cost, "0.300000");
+    assert_eq!(alpha.app_types, vec!["codex".to_string(), "pi".to_string()]);
+    assert_eq!(alpha.real_total_tokens, 215 + 110);
+    // 混合有价/未定价：总成本非 0，不算整体 unpriced，但保留未定价请求数
+    assert!(!alpha.unpriced);
+    assert_eq!(alpha.unpriced_request_count, 1);
+
+    let unknown_project = projects
+        .iter()
+        .find(|row| row.project_dir.is_none())
+        .expect("unknown project");
+    // no-title 会话无项目映射，归入未知项目；空 session_id 不算会话数
+    assert_eq!(unknown_project.session_count, 1);
+    assert_eq!(unknown_project.request_count, 2);
+
+    // 过滤：app_type 折叠包含 claude-desktop 且不含其它应用
+    let claude_only = db.get_usage_by_session(None, None, Some("claude"), None, None)?;
+    assert!(claude_only.iter().all(|row| row.app_type == "claude"));
+    assert!(claude_only.iter().any(|row| row.session_id == "s5"));
+    assert_eq!(
+        claude_only.iter().map(|row| row.request_count).sum::<u64>(),
+        3
+    );
+
+    // provider 展示名过滤
+    let by_provider = db.get_usage_by_session(None, None, None, Some("p1"), None)?;
+    assert_eq!(by_provider.len(), 1);
+    assert_eq!(by_provider[0].session_id, "s1");
+    assert_eq!(by_provider[0].request_count, 1);
+
+    // effective model 过滤（pricing_model 优先于 model）
+    let by_model = db.get_usage_by_session(None, None, None, None, Some("gpt-5-mini"))?;
+    assert_eq!(by_model.len(), 1);
+    assert_eq!(by_model[0].session_id, "s1");
+    assert_eq!(by_model[0].request_count, 1);
+
+    // 时间范围过滤
+    let by_time =
+        db.get_usage_by_session(Some(base + 3600), Some(base + 3600), None, None, None)?;
+    assert_eq!(by_time.len(), 1);
+    assert_eq!(by_time[0].app_type, "codex");
+    assert_eq!(by_time[0].session_id, "no-title");
+    assert_eq!(by_time[0].request_count, 1);
+
+    Ok(())
+}
+
+#[test]
+fn test_usage_by_session_merges_history_rollups_and_session_summary() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let sessions = vec![session_meta(
+        "codex",
+        "hist-1",
+        Some("历史会话"),
+        Some("/work/hist"),
+    )];
+    crate::services::session_usage_meta::sync_session_usage_meta_from_sessions(&db, &sessions)?;
+
+    let now = Local::now().timestamp();
+    let old_ts = now - 40 * 86400;
+    let recent_ts = now - 2 * 86400;
+    {
+        let conn = lock_conn!(db.conn);
+        insert_session_usage_log(
+            &conn,
+            "old-1",
+            "codex",
+            "p1",
+            "gpt-5",
+            "codex_session",
+            Some("hist-1"),
+            old_ts,
+            100,
+            20,
+            10,
+            5,
+            200,
+            "0.10",
+        )?;
+        insert_session_usage_log(
+            &conn,
+            "old-2",
+            "codex",
+            "p1",
+            "gpt-5",
+            "codex_session",
+            Some("hist-1"),
+            old_ts + 5,
+            50,
+            5,
+            0,
+            0,
+            200,
+            "0.03",
+        )?;
+        // 仅明细的近期会话
+        insert_session_usage_log(
+            &conn,
+            "new-1",
+            "codex",
+            "p2",
+            "gpt-5.5",
+            "codex_session",
+            Some("hist-1"),
+            recent_ts,
+            30,
+            6,
+            2,
+            0,
+            200,
+            "0.04",
+        )?;
+        insert_session_usage_log(
+            &conn,
+            "other-1",
+            "codex",
+            "p1",
+            "gpt-5",
+            "codex_session",
+            Some("other"),
+            recent_ts,
+            1,
+            1,
+            0,
+            0,
+            200,
+            "0.01",
+        )?;
+    }
+
+    assert_eq!(db.rollup_and_prune(30)?, 2);
+    let conn = lock_conn!(db.conn);
+    let old_detail: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM proxy_request_logs WHERE request_id LIKE 'old-%'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(old_detail, 0);
+    drop(conn);
+
+    let rows = db.get_usage_by_session(None, None, None, None, None)?;
+    let hist = rows
+        .iter()
+        .find(|row| row.app_type == "codex" && row.session_id == "hist-1")
+        .expect("history + detail row");
+    assert_eq!(hist.title, "历史会话");
+    assert_eq!(hist.project_dir.as_deref(), Some("/work/hist"));
+    assert_eq!(hist.request_count, 3);
+    assert_eq!(hist.input_tokens, 180);
+    assert_eq!(hist.output_tokens, 31);
+    assert_eq!(hist.cache_read_tokens, 12);
+    assert_eq!(hist.cache_creation_tokens, 5);
+    assert_eq!(hist.total_cost, "0.170000");
+    assert_eq!(hist.last_used_at, recent_ts);
+    assert_eq!(hist.providers, vec!["p1".to_string(), "p2".to_string()]);
+
+    // 只查历史自然日：命中 session rollup，不依赖已删除的明细
+    let old_day = Local
+        .timestamp_opt(old_ts, 0)
+        .single()
+        .expect("old timestamp")
+        .date_naive();
+    let day_start = Local
+        .from_local_datetime(&old_day.and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .unwrap()
+        .timestamp();
+    let day_end = Local
+        .from_local_datetime(&old_day.and_hms_opt(23, 59, 0).unwrap())
+        .single()
+        .unwrap()
+        .timestamp();
+    let old_only =
+        db.get_usage_by_session(Some(day_start), Some(day_end), Some("codex"), None, None)?;
+    assert_eq!(old_only.len(), 1);
+    assert_eq!(old_only[0].session_id, "hist-1");
+    assert_eq!(old_only[0].request_count, 2);
+    assert_eq!(old_only[0].total_cost, "0.130000");
+
+    // 项目聚合同样覆盖历史 + 明细
+    let projects = db.get_usage_by_project(Some(day_start), Some(day_end), None, None, None)?;
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].project_dir.as_deref(), Some("/work/hist"));
+    assert_eq!(projects[0].session_count, 1);
+    assert_eq!(projects[0].request_count, 2);
+
+    // 会话阅读页摘要：明细 + 历史汇总合并
+    let summary = db.get_session_usage_summary("codex", "hist-1")?;
+    assert_eq!(summary.total_requests, 3);
+    assert_eq!(summary.total_cost, "0.170000");
+    assert_eq!(summary.total_input_tokens, 180);
+    assert_eq!(summary.total_output_tokens, 31);
+    assert_eq!(summary.total_cache_read_tokens, 12);
+    assert_eq!(summary.total_cache_creation_tokens, 5);
+    Ok(())
+}

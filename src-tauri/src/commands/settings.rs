@@ -759,6 +759,10 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
 /// 下载并安装 AIswitch+ 自有更新；已下载的安装包优先复用。
 #[tauri::command]
 pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> {
+    if !cfg!(target_os = "windows") {
+        let _ = &app;
+        return Err(crate::app_update::manual_install_hint_for_current_platform());
+    }
     let Some(_installing) = crate::app_update::begin_install() else {
         return Err("正在安装更新，请稍候".to_string());
     };
@@ -857,7 +861,7 @@ async fn install_and_restart(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (app, version, bytes);
-        Err("当前平台暂不支持应用内自动安装，请从 GitHub Release 下载安装包".to_string())
+        Err(crate::app_update::manual_install_hint_for_current_platform())
     }
 }
 

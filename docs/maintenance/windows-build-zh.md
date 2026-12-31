@@ -1,8 +1,10 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2026-12-30。当前源码基于官方 `4.0.65` 主线，主分支 `main`。AIswitch+ 在已发布的上游同号版本之后使用 build metadata 补丁位（`x.y.z+N`，当前内部版本 `4.0.65+4`），显示版本、Git 标签与安装包资产使用对应四段写法（当前 `4.0.65.4` / `v4.0.65.4` / `AIswitch+_4.0.65.4_x64-setup.exe`）；fork 补丁位独立单调递增。旧 `4.0.58+N` 与四段显示版本（如 `4.0.58.10`）仍保留升级比较兼容。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2027-01-01。当前源码基于官方 `4.0.65` 主线，主分支 `main`。AIswitch+ 在已发布的上游同号版本之后使用 build metadata 补丁位（`x.y.z+N`，当前内部版本 `4.0.65+5`），显示版本、Git 标签与安装包资产使用对应四段写法（当前 `4.0.65.5` / `v4.0.65.5` / `AIswitch+_4.0.65.5_x64-setup.exe`）；fork 补丁位独立单调递增。旧 `4.0.58+N` 与四段显示版本（如 `4.0.58.10`）仍保留升级兼容。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
-- 本轮 `4.0.65.4`（内部 `4.0.65+4`）构建包含协作代理角色细分与确定性路由（桥接器/Skill 1.13.0、角色库 v2 自动迁移）、固定会话交互与模型搜索、设置 → Pi 扩展管理、MCP 批量版本检测与更新、Windows Codex npm 修复和配置复制修复；上游基线保持 `4.0.65`。
+- 当前 `4.0.65.5`（内部 `4.0.65+5`）构建包含：用量统计按项目/会话细分（数据库 schema v35、会话/项目维度表与未定价展示）、Pi/OpenCode 模型元数据按精确 ID 自动刷新、固定会话运行中/排队项目默认展开修复、Linux 独立适配首轮（Debian 12 NAS 编译/AppImage+deb+rpm/headless，桌面 GUI/Fedora 未验证、Linux 版尚未发布）、Goal 模式 M1–M4（Goal Spec/CLI/自动派发、T0–T4 分层/自动 verifier + isolated blind reviewer/回修上限/严格 `GOAL_VERDICT`、Goal 只读页签/最终报告/只读 API、可选关机钩子默认关闭双重门控/dry-run、结构化脱敏；真实关机/桌面 GUI/Tauri invoke 未验证，M5 Worktree 规划中）；上游基线保持 `4.0.65`，桥接器 `1.17.0` / Skill `1.13.0`（Skill 文案未更新 Goal 说明）。
+- 本轮 Windows 安装包尚未构建；实际安装包大小/SHA-256 等待构建完成后记录，本文件不预填安装包 hash。
+- 上一轮 `4.0.65.4`（内部 `4.0.65+4`）构建包含协作代理角色细分与确定性路由（桥接器/Skill 1.13.0、角色库 v2 自动迁移）、固定会话交互与模型搜索、设置 → Pi 扩展管理、MCP 批量版本检测与更新、Windows Codex npm 修复和配置复制修复。
 
 ## 2026-12-12 多核安装包构建
 
@@ -29,7 +31,7 @@ pnpm build:installer:msi
 
 所有 `build:installer*` 和 `build:bundle*` 命令在本地打包成功后默认发布两个通道：
 
-- 正式通道使用版本标签 `v<版本>`（例如 `v4.0.65.4`；旧 `+N` 版本按显示版本生成标签，如 `v4.0.58.1`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
+- 正式通道使用版本标签 `v<版本>`（例如 `v4.0.65.5`；旧 `+N` 版本按显示版本生成标签，如 `v4.0.58.1`），每个版本保留独立 Release 和安装包；GitHub 的最新正式 Release 同时承载 `latest.json`。
 - 兼容通道继续更新 `builds-latest`，但将其标记为预发布兼容镜像，供仍使用旧更新地址的已安装客户端升级迁移。新版更新器读取 `https://github.com/boostemotion/aiswitch-plus/releases/latest/download/latest.json`，再按清单中的版本标签下载正式 Release 资产。
 
 发布脚本会先创建或更新正式 Release 并将其设为 Latest，再更新兼容镜像；安装包、`<文件名>.sha256` 和 `latest.json` 会一起上传。兼容清单里的下载地址必须指向 `builds-latest`，正式清单里的下载地址必须指向当前 `v<显示版本>`；版本或地址不匹配时脚本会在上传前失败。脚本从 `GITHUB_TOKEN` 或本机 git credential helper 获取凭据；认证失败时构建命令返回失败，避免把“本地成功、远程未上传”误报为完成。只做本地验证时向脚本传 `-NoPublish`。

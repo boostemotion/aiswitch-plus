@@ -447,6 +447,9 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // 21/22. 会话/项目使用量维度：会话元数据映射 + 30 天外按会话保留的日汇总
+        Self::ensure_session_usage_dimension_tables(conn)?;
+
         // 修复跑过未发布开发版的库：current 标记曾是全局 key，现按应用分组
         // （随 v12 定稿为 current_profile_id_<scope>，不单独 bump 版本）
         if conn
@@ -843,6 +846,11 @@ impl Database {
                         Self::migrate_v33_to_v34(conn)?;
                         Self::set_user_version(conn, 34)?;
                     }
+                    34 => {
+                        log::info!("迁移数据库从 v34 到 v35（会话/项目用量维度表）");
+                        Self::migrate_v34_to_v35(conn)?;
+                        Self::set_user_version(conn, 35)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -908,6 +916,87 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
+    }
+
+    /// 会话/项目使用量维度表：`session_usage_meta` 保存会话→项目/标题映射，
+    /// `usage_session_daily_rollups` 在明细剪枝后保留按会话/项目的日汇总。
+    /// 所有 DDL 均为 IF NOT EXISTS，新库建表与 v34→v35 迁移共用，重复执行幂等。
+    fn ensure_session_usage_dimension_tables(conn: &Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS session_usage_meta (
+                app_type TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                project_dir TEXT,
+                title TEXT,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (app_type, session_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(format!("创建 session_usage_meta 表失败: {e}")))?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_session_usage_meta_project_dir
+             ON session_usage_meta(project_dir)",
+            [],
+        )
+        .map_err(|e| AppError::Database(format!("创建 session_usage_meta 项目索引失败: {e}")))?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS usage_session_daily_rollups (
+                date TEXT NOT NULL,
+                app_type TEXT NOT NULL,
+                session_id TEXT NOT NULL DEFAULT '',
+                project_dir TEXT NOT NULL DEFAULT '',
+                provider_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                request_model TEXT NOT NULL DEFAULT '',
+                pricing_model TEXT NOT NULL DEFAULT '',
+                request_count INTEGER NOT NULL DEFAULT 0,
+                success_count INTEGER NOT NULL DEFAULT 0,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+                input_token_semantics INTEGER NOT NULL DEFAULT 0,
+                total_cost_usd TEXT NOT NULL DEFAULT '0',
+                avg_latency_ms INTEGER NOT NULL DEFAULT 0,
+                unpriced_request_count INTEGER NOT NULL DEFAULT 0,
+                last_used_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (
+                    date, app_type, session_id, project_dir,
+                    provider_id, model, request_model, pricing_model
+                )
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(format!("创建 usage_session_daily_rollups 表失败: {e}")))?;
+        for (name, sql) in [
+            (
+                "idx_session_rollups_project_date",
+                "CREATE INDEX IF NOT EXISTS idx_session_rollups_project_date
+                 ON usage_session_daily_rollups(project_dir, date)",
+            ),
+            (
+                "idx_session_rollups_app_session_date",
+                "CREATE INDEX IF NOT EXISTS idx_session_rollups_app_session_date
+                 ON usage_session_daily_rollups(app_type, session_id, date)",
+            ),
+            (
+                "idx_session_rollups_date",
+                "CREATE INDEX IF NOT EXISTS idx_session_rollups_date
+                 ON usage_session_daily_rollups(date)",
+            ),
+        ] {
+            conn.execute(sql, [])
+                .map_err(|e| AppError::Database(format!("创建 {name} 索引失败: {e}")))?;
+        }
+        Ok(())
+    }
+
+    /// v34 -> v35 迁移：创建会话/项目用量维度表。已有表与数据原样保留，
+    /// 重复启动与全新库初始化都走同一幂等 DDL。
+    fn migrate_v34_to_v35(conn: &Connection) -> Result<(), AppError> {
+        Self::ensure_session_usage_dimension_tables(conn)
     }
 
     /// v27 -> v28 迁移：CodeBuddy 的 MCP 与 Skills 开关。
@@ -5216,7 +5305,6 @@ mod tests {
         assert!(!Database::table_exists(&conn, "session_title_overrides")?);
 
         Database::apply_schema_migrations_on_conn(&conn)?;
-        assert_eq!(Database::get_user_version(&conn)?, 34);
         assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
         assert!(Database::table_exists(&conn, "session_title_overrides")?);
         conn.execute(
@@ -5243,6 +5331,104 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&fresh)?;
         assert_eq!(Database::get_user_version(&fresh)?, SCHEMA_VERSION);
         assert!(Database::table_exists(&fresh, "session_title_overrides")?);
+        Ok(())
+    }
+
+    /// v34 库升级到 v35 创建会话元数据映射表和会话/项目日汇总表，已有数据保留、
+    /// 重复启动幂等、全新库同样有表；不破坏旧 `usage_daily_rollups` / 明细。
+    #[test]
+    fn v34_database_upgrades_to_v35_with_session_usage_dimension_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["session_usage_meta", "usage_session_daily_rollups"] {
+            conn.execute(&format!("DROP TABLE {table}"), [])?;
+            assert!(!Database::table_exists(&conn, table)?);
+        }
+        conn.execute_batch(
+            "INSERT INTO settings (key, value) VALUES ('existing_key', 'existing_value');
+             INSERT INTO usage_daily_rollups
+                (date, app_type, provider_id, model, request_count, success_count,
+                 input_tokens, output_tokens, total_cost_usd, avg_latency_ms)
+                VALUES ('2026-11-30', 'claude', 'p1', 'claude-3', 5, 5, 100, 50, '0.10', 100);
+             INSERT INTO session_title_overrides
+                (provider_id, session_id, custom_title, updated_at)
+                VALUES ('codex', 's1', '旧标题', 1);",
+        )?;
+        Database::set_user_version(&conn, 34)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 35);
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for table in ["session_usage_meta", "usage_session_daily_rollups"] {
+            assert!(Database::table_exists(&conn, table)?);
+        }
+        for column in [
+            "app_type",
+            "session_id",
+            "project_dir",
+            "title",
+            "updated_at",
+        ] {
+            assert!(Database::has_column(&conn, "session_usage_meta", column)?);
+        }
+        for column in [
+            "date",
+            "app_type",
+            "session_id",
+            "project_dir",
+            "provider_id",
+            "model",
+            "request_model",
+            "pricing_model",
+            "request_count",
+            "success_count",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+            "input_token_semantics",
+            "total_cost_usd",
+            "avg_latency_ms",
+            "unpriced_request_count",
+            "last_used_at",
+        ] {
+            assert!(Database::has_column(
+                &conn,
+                "usage_session_daily_rollups",
+                column
+            )?);
+        }
+
+        // 幂等重跑与已有数据保留。
+        conn.execute(
+            "INSERT INTO session_usage_meta
+                (app_type, session_id, project_dir, title, updated_at)
+             VALUES ('codex', 's1', '/work', '旧标题', 2)",
+            [],
+        )?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let (setting, rollup_requests, meta_project): (String, i64, String) = conn.query_row(
+            "SELECT
+                (SELECT value FROM settings WHERE key = 'existing_key'),
+                (SELECT request_count FROM usage_daily_rollups WHERE date = '2026-11-30'),
+                (SELECT project_dir FROM session_usage_meta WHERE app_type = 'codex' AND session_id = 's1')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(setting, "existing_value");
+        assert_eq!(rollup_requests, 5);
+        assert_eq!(meta_project, "/work");
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        assert_eq!(Database::get_user_version(&fresh)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&fresh, "session_usage_meta")?);
+        assert!(Database::table_exists(
+            &fresh,
+            "usage_session_daily_rollups"
+        )?);
         Ok(())
     }
 

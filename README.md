@@ -4,7 +4,9 @@
 
 保留六项功能：**目录迁移与 Junction、Codex 历史导入导出、会话废纸篓、YOLO、完成通知、Claude/Codex 插件目录迁移**。另保留可移植会话恢复命令、模型能力与思考档位自动匹配（含 OpenCode 嵌套 reasoning effort 识别与 V2 `setCacheKey` 清理）、会话历史本地自定义标题/重命名及子代理/协作 Worker 子会话隐藏、RTK 命令输出压缩、工具安装/更新日志、可按项目持久激活的「协作代理」固定 Pi Worker（coder-frontend/coder-backend/coder-docs 细分角色与确定性领域路由，coder 仅作跨领域强耦合兜底，builder/verifier/explore/reviewer 分工，single/queue 两种项目模式含自动派发队列，角色并发与能力分层及 explore 受控报告，主/备模型及独立思考档位与下拉搜索、连续失败降级，桥接器/Skill 版本比较防降级，异步派发与安全唤醒）、设置 → Pi 扩展管理（检测 Pi `settings.json` packages 版本、仅单包显式更新、更新前备份与失败恢复）、MCP npm 安装服务器的批量版本检测与显式更新、Windows Codex npm 可选依赖与破损修复、配置复制带入名称与图标且默认不勾选源应用，以及设置中与 RTK 同级的 Billion-context 集成，以及 AIswitch+ 品牌和两条独立更新通道。Claude Desktop、ZCode、Qoder CLI、WorkBuddy AI、Antigravity 路由与账号、Stack 聚合、供应商预设、MiniMax Code、账号中心、MCP 基础面板、Skills、Prompts、用量与请求日志思考强度等沿用官方。
 
-- [特色功能清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 适配清单（规划）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md)
+协作代理另提供 **Goal 模式（夜间自动推进）**：支持 JSON Goal Spec 与 `goal` 命令行、T0–T4 分层路由/自动验证与隔离盲审、只读 Goal 页签与最终报告、默认关闭的可选关机（双重授权、dry-run）；M5 Worktree 并行模式规划中。详见 [Goal 模式设计与增量路线](docs/AISWITCH_GOAL_MODE_PLAN_ZH.md)。
+
+- [特色功能清单索引](docs/AISWITCH_PLUS_FEATURES_ZH.md) · [Windows 特色清单](docs/AISWITCH_PLUS_FEATURES_WINDOWS_ZH.md) · [Linux 特色清单与适配说明（独立维护，Debian 首轮验证，尚未发布）](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md) · [Linux 验证记录](docs/maintenance/linux-validation-zh.md)
 - [功能对照及尚未迁回的账号能力](docs/maintenance/feature-parity-audit-zh.md)
 - [上游基线与验证记录](docs/maintenance/upstream-rebuild-zh.md)
 - [Windows 构建说明与 MSVC 环境](docs/maintenance/windows-build-zh.md)
@@ -12,7 +14,7 @@
 
 Windows x64 NSIS/MSI 为本地测试包；源码推送不等于发布安装包。设置 → 关于将两条更新通道分开：**AIswitch+ 自身更新**读取本仓库 `boostemotion/aiswitch-plus` 的 GitHub Release / `releases/latest/download/latest.json`（每个版本独立以 `v<版本>` 发布），Windows 安装版可应用内下载并安装，便携版打开本产品发布页下载；**上游 CC Switch 跟进**只检查 `farion1231/cc-switch` 并提醒人工合并底座，不安装上游软件，也不影响 AIswitch+ 自身更新。目录迁移是数据迁移，程序安装位置另行管理；Codex 废纸篓不会完整清理 Desktop 索引，详见特色清单。
 
-以下为保留的 **上游通用说明**，其中官网、赞助、下载、包管理器命令及版本历史属于 CC Switch；它们不代表 AIswitch+ 的发行渠道。AIswitch+ 问题请提交到本产品仓库。
+以下为保留的 **上游通用说明**，其中官网、赞助、下载、包管理器命令及版本历史属于 CC Switch；它们不代表 AIswitch+ 的发行渠道。AIswitch+ 问题请提交到本产品仓库。AIswitch+ Linux 版独立维护，当前尚未发布：已完成 Debian 12 NAS 首轮编译/打包/headless 启动验证（桌面 GUI 仍待验证，后续适配 Fedora），详见 [Linux 特色清单与适配说明](docs/AISWITCH_PLUS_FEATURES_LINUX_ZH.md) 与 [Linux 验证记录](docs/maintenance/linux-validation-zh.md)；下文 Linux 系统要求与下载说明均属于上游 CC Switch。
 
 ---
 

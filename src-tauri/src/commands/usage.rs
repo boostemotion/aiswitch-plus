@@ -58,6 +58,50 @@ pub async fn get_session_usage_summary(
     .await
 }
 
+/// 按会话聚合的使用量（近 30 天明细 + 会话历史汇总）
+#[tauri::command]
+pub async fn get_usage_by_session(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+    app_type: Option<String>,
+    provider_name: Option<String>,
+    model: Option<String>,
+) -> Result<Vec<SessionUsageRow>, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_usage_by_session(
+            start_date,
+            end_date,
+            app_type.as_deref(),
+            provider_name.as_deref(),
+            model.as_deref(),
+        )
+    })
+    .await
+}
+
+/// 按项目（project_dir/cwd）聚合的使用量（近 30 天明细 + 会话历史汇总）
+#[tauri::command]
+pub async fn get_usage_by_project(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+    app_type: Option<String>,
+    provider_name: Option<String>,
+    model: Option<String>,
+) -> Result<Vec<ProjectUsageRow>, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_usage_by_project(
+            start_date,
+            end_date,
+            app_type.as_deref(),
+            provider_name.as_deref(),
+            model.as_deref(),
+        )
+    })
+    .await
+}
+
 /// 获取按 app_type 拆分的使用量汇总
 #[tauri::command]
 pub async fn get_usage_summary_by_app(

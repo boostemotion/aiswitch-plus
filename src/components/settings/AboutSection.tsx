@@ -29,11 +29,25 @@ import ccswitchLogo from "@/assets/icons/app-icon.png";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./SettingsLayout";
+import { isLinux } from "@/lib/platform";
 import { SessionMarkdown } from "@/components/sessions/reader/SessionMarkdown";
 import {
   UPSTREAM_BASELINE_VERSION,
   UPSTREAM_RELEASES_URL,
 } from "@/lib/upstreamUpdate";
+
+const SELF_UPDATE_HINT_DEFAULTS: Record<string, string> = {
+  "settings.selfUpdate.linuxAppImageHint":
+    "This AppImage can't be installed from inside the app. Download the new AppImage from Releases.",
+  "settings.selfUpdate.linuxDebHint":
+    "This deb package should be updated with your system package manager (apt/dpkg), or download the new package from Releases.",
+  "settings.selfUpdate.linuxRpmHint":
+    "This rpm package should be updated with your system package manager (dnf/rpm), or download the new package from Releases.",
+  "settings.selfUpdate.linuxNoAssetHint":
+    "No matching Linux package was found in this release. You can still open Releases to download the new version.",
+  "settings.selfUpdate.manualHint":
+    "Automatic installation isn't available on this platform. Open Releases to download the new version manually.",
+};
 
 interface AboutSectionProps {
   isPortable: boolean;
@@ -99,6 +113,31 @@ export function AboutSection({
   } = useUpdate();
 
   const isDownloading = installingUpdate || autoUpdateDownloading;
+  const linuxPlatform =
+    isLinux() ||
+    updateInfo?.platform?.toLowerCase().startsWith("linux") === true;
+  const installMode = updateInfo?.installMode;
+  const manualOnly = installMode === "manual" || linuxPlatform;
+  const canInstallHere = autoUpdateSupported && !isPortable && !manualOnly;
+  // 更新提示按更新清单实际为当前平台选中的资产形态判断：assetKind 为空说明
+  // 本次发布没有匹配 Linux 的安装包，不能被运行时的 packageKind 掩盖。
+  const assetKind = updateInfo?.assetKind?.trim().toLowerCase() ?? "";
+  let updateHintKey: string | null = null;
+  if (linuxPlatform) {
+    if (!assetKind) {
+      updateHintKey = "settings.selfUpdate.linuxNoAssetHint";
+    } else if (assetKind === "appimage") {
+      updateHintKey = "settings.selfUpdate.linuxAppImageHint";
+    } else if (assetKind === "deb") {
+      updateHintKey = "settings.selfUpdate.linuxDebHint";
+    } else if (assetKind === "rpm") {
+      updateHintKey = "settings.selfUpdate.linuxRpmHint";
+    } else {
+      updateHintKey = "settings.selfUpdate.manualHint";
+    }
+  } else if (installMode === "manual") {
+    updateHintKey = "settings.selfUpdate.manualHint";
+  }
 
   const handleAutoUpdateChange = useCallback(
     async (enabled: boolean) => {
@@ -169,12 +208,15 @@ export function AboutSection({
   const handleSelfUpdate = useCallback(async () => {
     if (hasUpdate) {
       resetDismiss();
-      const canInstallHere = autoUpdateSupported && !isPortable;
       if (!canInstallHere) {
         try {
-          await settingsApi.openPortableUpdateDownload(
-            updateInfo?.availableVersion ?? version ?? "",
-          );
+          if (linuxPlatform && updateInfo?.releaseUrl) {
+            await settingsApi.openExternal(updateInfo.releaseUrl);
+          } else {
+            await settingsApi.openPortableUpdateDownload(
+              updateInfo?.availableVersion ?? version ?? "",
+            );
+          }
         } catch (error) {
           console.error("[AboutSection] Open update page failed", error);
           toast.error(t("settings.checkUpdateFailed"), {
@@ -222,25 +264,26 @@ export function AboutSection({
       });
     }
   }, [
-    autoUpdateSupported,
+    canInstallHere,
     checkUpdate,
     hasUpdate,
-    isPortable,
+    linuxPlatform,
     refreshAutoUpdate,
     resetDismiss,
     t,
     updateInfo?.availableVersion,
+    updateInfo?.releaseUrl,
     version,
   ]);
 
   const displayVersion = version ?? t("common.unknown");
-  const canInstallHere = autoUpdateSupported && !isPortable;
   const readyMatchesAvailable =
     Boolean(updateInfo?.availableVersion) &&
     readyUpdate?.version === updateInfo?.availableVersion;
   const showDownloadState =
     !isPortable &&
     autoUpdateSupported &&
+    !manualOnly &&
     (readyMatchesAvailable || autoUpdateDownloading);
 
   return (
@@ -416,6 +459,13 @@ export function AboutSection({
                   {t("settings.portableUpdateHint")}
                 </p>
               )}
+              {updateHintKey && (
+                <p className="m-0 text-fg-2">
+                  {t(updateHintKey, {
+                    defaultValue: SELF_UPDATE_HINT_DEFAULTS[updateHintKey],
+                  })}
+                </p>
+              )}
             </div>
           )}
 
@@ -505,10 +555,15 @@ export function AboutSection({
               description={
                 autoUpdateSupported
                   ? undefined
-                  : t("autoUpdate.unsupported", {
-                      defaultValue:
-                        "Not available for the portable build or Linux deb / rpm packages",
-                    })
+                  : linuxPlatform && !isPortable
+                    ? t("autoUpdate.unsupportedLinux", {
+                        defaultValue:
+                          "Not available on Linux. Press “Download” to open the Releases page, or update with your package manager.",
+                      })
+                    : t("autoUpdate.unsupported", {
+                        defaultValue:
+                          "Not available for the portable build or Linux deb / rpm packages",
+                      })
               }
               control={
                 <Switch

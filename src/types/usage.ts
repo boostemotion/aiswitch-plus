@@ -118,6 +118,65 @@ export interface UsageSummaryByApp {
   summary: UsageSummary;
 }
 
+/** 按会话聚合的用量行（近期明细 + 会话日汇总）。 */
+export interface SessionUsageRow {
+  appType: string;
+  sessionId: string;
+  /** 会话映射到的项目目录；无映射时为 null，不猜测路径。 */
+  projectDir: string | null;
+  /** 自定义标题优先于扫描标题；无标题时回落 session_id。 */
+  title: string;
+  /** 该会话用到的供应商显示名（去重排序）。 */
+  providers: string[];
+  /** 该会话用到的模型名（去重排序）。 */
+  models: string[];
+  requestCount: number;
+  successRate: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  /** 新增输入 + 输出（与日趋势 total_tokens 同口径）。 */
+  totalTokens: number;
+  /** 新增输入 + 输出 + 缓存写入 + 缓存命中（与指标卡 real_total_tokens 同口径）。 */
+  realTotalTokens: number;
+  cacheHitRate: number;
+  /** 格式化到 6 位小数的美元成本（与 UsageSummary.total_cost 同口径）。 */
+  totalCost: string;
+  /** 成本为 0 且存在未定价成功请求时为 true，不把 $0 当真实费用。 */
+  unpriced: boolean;
+  costKnown: boolean;
+  unpricedRequestCount: number;
+  lastUsedAt: number;
+  dataSources: string[];
+}
+
+/** 按项目（project_dir）聚合的用量行。 */
+export interface ProjectUsageRow {
+  /** 项目目录；未知项目为 null。 */
+  projectDir: string | null;
+  /** 项目内不同非空 session_id 数量。 */
+  sessionCount: number;
+  appTypes: string[];
+  providers: string[];
+  models: string[];
+  requestCount: number;
+  successRate: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  totalTokens: number;
+  realTotalTokens: number;
+  cacheHitRate: number;
+  totalCost: string;
+  unpriced: boolean;
+  costKnown: boolean;
+  unpricedRequestCount: number;
+  lastUsedAt: number;
+  dataSources: string[];
+}
+
 export interface DailyStats {
   date: string;
   requestCount: number;

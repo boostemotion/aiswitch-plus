@@ -19,11 +19,19 @@ import { sessionsApi } from "@/lib/api/sessions";
 import { settingsApi } from "@/lib/api/settings";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures, setSettings } from "../msw/state";
+import {
+  getDefaultTerminalForPlatform,
+  getTerminalLabelKey,
+} from "@/components/settings/TerminalSettings";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
 const copyTextMock = vi.fn();
-const platform = vi.hoisted(() => ({ mac: false, windows: false }));
+const platform = vi.hoisted(() => ({
+  mac: false,
+  windows: false,
+  linux: false,
+}));
 
 vi.mock("@/lib/clipboard", () => ({
   copyText: (...args: unknown[]) => copyTextMock(...args),
@@ -42,6 +50,7 @@ vi.mock("@/lib/platform", async (importOriginal) => {
     ...actual,
     isMac: () => platform.mac,
     isWindows: () => platform.windows,
+    isLinux: () => platform.linux,
   };
 });
 
@@ -175,6 +184,7 @@ describe("SessionManagerPage", () => {
     copyTextMock.mockReset().mockResolvedValue(undefined);
     platform.mac = false;
     platform.windows = false;
+    platform.linux = false;
     window.localStorage.clear();
     // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
     window.localStorage.setItem(
@@ -1315,6 +1325,51 @@ describe("SessionManagerPage", () => {
     discovery.mockRestore();
   });
 
+  it("returns to the usage page when the reader was opened from usage details", async () => {
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "codex-session-1",
+          title: "Alpha Session",
+          projectDir: "/mock/codex",
+          sourcePath: "/mock/codex/session-1.jsonl",
+          lastActiveAt: Date.now() - HOUR,
+        },
+      ],
+      {
+        "codex:/mock/codex/session-1.jsonl": [
+          {
+            role: "user",
+            content: "",
+            turnId: "t1",
+            blocks: [{ type: "text", text: "usage detail question" }],
+          },
+        ],
+      },
+    );
+    const onReturnToSource = vi.fn();
+    renderPage("codex", {
+      sessionTarget: {
+        appId: "codex",
+        sessionId: "codex-session-1",
+        projectDir: "/mock/codex",
+        returnTo: "usage",
+      },
+      onReturnToSource,
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Alpha Session" }),
+    ).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "返回用量统计" });
+    expect(
+      screen.queryByRole("button", { name: "返回协作代理" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(back);
+    expect(onReturnToSource).toHaveBeenCalledTimes(1);
+  });
+
   it("opens a hidden collab worker target directly while keeping it out of the history list", async () => {
     const discovery = vi.spyOn(piApi, "getSessionDiscovery").mockResolvedValue({
       status: "available",
@@ -1448,6 +1503,72 @@ describe("SessionManagerPage", () => {
     expect(
       screen.getByRole("region", { name: "会话列表" }),
     ).toBeInTheDocument();
+  });
+
+  it("resolves the default Linux terminal and its label mapping", async () => {
+    expect(getDefaultTerminalForPlatform("linux")).toBe("gnome-terminal");
+    expect(getTerminalLabelKey("linux", "gnome-terminal")).toBe(
+      "settings.terminal.options.linux.gnomeTerminal",
+    );
+    expect(getTerminalLabelKey("linux", "xfce4-terminal")).toBe(
+      "settings.terminal.options.linux.xfce4Terminal",
+    );
+    expect(getTerminalLabelKey("linux", "kgx")).toBe(
+      "settings.terminal.options.linux.gnomeConsole",
+    );
+
+    platform.linux = true;
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockResolvedValue(true);
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /在 gnome-terminal 中恢复$/,
+    });
+    expect(resume).toBeEnabled();
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith({
+        command: "codex resume codex-session-1",
+        cwd: "/mock/codex",
+      }),
+    );
+    expect(toastSuccessMock).toHaveBeenCalled();
+    expect(screen.queryByText(/settings\.terminal\.options/)).toBeNull();
+    launch.mockRestore();
+  });
+
+  it("uses the configured Linux terminal name and copies the command when launching fails", async () => {
+    platform.linux = true;
+    setSettings({ preferredTerminal: "kgx" });
+    const launch = vi
+      .spyOn(sessionsApi, "launchTerminal")
+      .mockRejectedValue(new Error("GNOME Console not installed"));
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    openRow("Alpha Session");
+
+    const resume = await screen.findByRole("button", {
+      name: /在 kgx 中恢复$/,
+    });
+    fireEvent.click(resume);
+
+    await waitFor(() =>
+      expect(copyTextMock).toHaveBeenCalledWith(
+        buildCdResumeCommand("/mock/codex", "codex resume codex-session-1"),
+      ),
+    );
+    expect(toastErrorMock).toHaveBeenCalledTimes(1);
+    expect(toastErrorMock.mock.calls[0][0]).toContain("无法打开 kgx");
+    expect(toastErrorMock.mock.calls[0][0]).toContain("恢复命令已复制");
+    expect(
+      screen.queryByText(/settings\.terminal\.options/),
+    ).not.toBeInTheDocument();
+    launch.mockRestore();
   });
 
   it("launches the resume command in the preferred terminal on Windows", async () => {

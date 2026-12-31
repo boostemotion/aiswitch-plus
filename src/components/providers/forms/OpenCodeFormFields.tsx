@@ -70,9 +70,10 @@ import {
 import type { ProviderCategory, OpenCodeModel } from "@/types";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
-import type {
-  KnownModelMetadata,
-  PresetModelSource,
+import {
+  metadataFromFetchedModel,
+  type KnownModelMetadata,
+  type PresetModelSource,
 } from "@/lib/modelMetadata";
 import { opencodePresetModelSources } from "@/config/presetModelMetadata";
 import { fillOpenCodeModel, metadataFilledAnything } from "./modelMetadataFill";
@@ -446,6 +447,7 @@ export function OpenCodeFormFields({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const modelFetchGeneration = useRef(0);
+  const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
 
   // Callers without custom headers may pass a fresh {} on every render; compare by content.
   const headersKey = JSON.stringify(headers);
@@ -491,7 +493,43 @@ export function OpenCodeFormFields({
         const models = [
           ...new Map(result.map((model) => [model.id, model])).values(),
         ];
+        const fetchedById = new Map(models.map((model) => [model.id, model]));
+        let existingChanged = false;
+        const nextModels = { ...modelsRef.current };
+        for (const [id, currentModel] of Object.entries(modelsRef.current)) {
+          const reported = metadataFromFetchedModel(fetchedById.get(id.trim()));
+          if (!reported) continue;
+          const filled = fillOpenCodeModel(currentModel, reported, {
+            authoritative: true,
+          });
+          if (!metadataFilledAnything(currentModel, filled)) continue;
+          nextModels[id] = filled;
+          existingChanged = true;
+        }
+        if (existingChanged) commitModels(nextModels);
         setFetchedModels(models);
+        const configuredIds = new Set(
+          Object.keys(modelsRef.current)
+            .map((id) => id.trim())
+            .filter((id) => id.length > 0),
+        );
+        const matchedConfigured = models.filter((model) =>
+          configuredIds.has(model.id),
+        );
+        if (
+          matchedConfigured.length > 0 &&
+          !matchedConfigured.some(
+            (model) =>
+              model.contextWindow !== undefined ||
+              model.maxOutputTokens !== undefined,
+          )
+        ) {
+          toast.info(
+            t("providerForm.modelMetadataMissing", {
+              defaultValue: "供应商模型列表未返回限制信息，已保留现有配置",
+            }),
+          );
+        }
         // 拉到模型时直接打开选择弹窗，不再提示成功。
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
@@ -507,7 +545,7 @@ export function OpenCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, headers, npm, t]);
+  }, [baseUrl, apiKey, commitModels, headers, npm, t]);
 
   // Track which models have expanded options panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -533,7 +571,6 @@ export function OpenCodeFormFields({
 
   // 选中拉取到的模型时补上它已知的 limit 和模态（只补空着的）。
   // 补全可能晚到，要用最新的列表和回调提交。
-  const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: presetModelSources,
