@@ -1996,12 +1996,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.18.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.18.1" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.18.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.18.1");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -2015,7 +2015,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.18.0");
+    expect(status.json.bridgeVersion).toBe("1.18.1");
     expect(status.json.version).toBe(1);
   });
 
@@ -6843,6 +6843,55 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(created.json.created).toBe(true);
     expect(fs.existsSync(lockFile)).toBe(false);
   });
+
+  it("goal locks treat a freshly created empty lock as held before stale takeover", async () => {
+    const { root, project, env } = makeWorkspace();
+    const lockFile = path.join(
+      root,
+      "locks",
+      "goals",
+      `${projectKey(project)}.lock`,
+    );
+    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    // Simulates the brief window between another process's exclusive `openSync`
+    // and its JSON write: the empty lock must not be stolen immediately.
+    fs.writeFileSync(lockFile, "", "utf8");
+    const file = writeGoalSpec(root, "goal-empty-lock.json", {
+      goalId: "goal-empty-lock",
+      title: "Goal empty lock",
+      objective: "Fresh empty lock is respected until grace expires",
+      tasks: [
+        {
+          taskId: "t1",
+          role: "explore",
+          tier: "T0",
+          allowedPaths: ["docs/**"],
+          acceptance: "report",
+        },
+      ],
+    });
+    const blocked = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", file],
+      env,
+    );
+    expect(blocked.result.status).toBe(2);
+    expect(blocked.json.code).toBe("GOAL_LOCK_BUSY");
+    expect(fs.existsSync(lockFile)).toBe(true);
+    expect(fs.existsSync(goalStateFile(root, project))).toBe(false);
+
+    // An old empty lock (crashed writer) is stale and can be taken over.
+    const old = new Date(Date.now() - 10000);
+    fs.utimesSync(lockFile, old, old);
+    const created = runBridge(
+      root,
+      ["goal", "create", "--project", project, "--file", file],
+      env,
+    );
+    expect(created.result.status).toBe(0);
+    expect(created.json.created).toBe(true);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  }, 20000);
 
   it("goal advance requires a running Goal and queue retry rejects Goal entries", async () => {
     const { root, project, env } = makeWorkspace();
@@ -13928,20 +13977,20 @@ console.log(JSON.stringify({ results, prefixes, effective }));
     const workspace = createGitRepoWorkspace();
     const { root, project, env, git } = workspace;
     env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-deadline");
-    env.MOCK_PI_SLOW_MS = "2200";
+    env.MOCK_PI_SLOW_MS = "5500";
     expect(
       createGoal(root, project, env, {
         goalId: "goal-m5-par-deadline",
         title: "M5 parallel deadline",
         objective:
           "Running parallel tasks finish after deadline; pending skipped",
-        deadline: new Date(Date.now() + 1600).toISOString(),
+        deadline: new Date(Date.now() + 4000).toISOString(),
         worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
         tasks: [
           {
             taskId: "t1",
             description:
-              "MOCK_WRITE_FILE:deadline-one.txt::one\nMOCK_BARRIER:dlpair::2",
+              "TASK_SLOW MOCK_WRITE_FILE:deadline-one.txt::one\nMOCK_BARRIER:dlpair::2",
             role: "coder-backend",
             tier: "T1",
             allowedPaths: ["deadline-one.txt"],
@@ -13950,7 +13999,7 @@ console.log(JSON.stringify({ results, prefixes, effective }));
           {
             taskId: "t2",
             description:
-              "MOCK_WRITE_FILE:deadline-two.txt::two\nMOCK_BARRIER:dlpair::2",
+              "TASK_SLOW MOCK_WRITE_FILE:deadline-two.txt::two\nMOCK_BARRIER:dlpair::2",
             role: "coder-backend",
             tier: "T1",
             allowedPaths: ["deadline-two.txt"],

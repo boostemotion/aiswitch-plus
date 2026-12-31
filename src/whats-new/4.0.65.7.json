@@ -1,0 +1,26 @@
+{
+  "version": "4.0.65.7",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复 Worktree 并行锁竞态，避免任务卡 running 或状态更新丢失",
+      "zh-TW": "修復 Worktree 並行鎖競態，避免任務卡 running 或狀態更新遺失",
+      "en": "Fix Worktree parallel lock race that could leave tasks running or lose state updates",
+      "ja": "Worktree 並列ロックの競合を修正し、タスク停止や状態更新消失を防止"
+    },
+    {
+      "type": "improve",
+      "zh": "Worktree 并行与 deadline/macOS 测试修复，CI 更稳定",
+      "zh-TW": "Worktree 並行與 deadline／macOS 測試修復，CI 更穩定",
+      "en": "Worktree parallel stability, deadline fixture and macOS test compatibility fixes",
+      "ja": "Worktree 並列の安定性、deadline フィクスチャ、macOS テスト互換を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "桥接器更新 1.18.1，默认 shared 模式行为保持不变",
+      "zh-TW": "橋接器更新 1.18.1，預設 shared 模式行為保持不變",
+      "en": "Bridge updates to 1.18.1; default shared mode behavior is unchanged",
+      "ja": "ブリッジを 1.18.1 に更新、既定 shared モードの動作は不変"
+    }
+  ]
+}

@@ -1096,8 +1096,15 @@ if (agentDir) {
             log["args"],
             json!(["update", "--extension", "npm:mock-pkg"])
         );
-        assert_eq!(PathBuf::from(log["cwd"].as_str().unwrap()), agent_dir);
-        assert_eq!(PathBuf::from(log["agentDir"].as_str().unwrap()), agent_dir);
+        let canonical_agent_dir = fs::canonicalize(&agent_dir).unwrap();
+        assert_eq!(
+            fs::canonicalize(log["cwd"].as_str().unwrap()).unwrap(),
+            canonical_agent_dir
+        );
+        assert_eq!(
+            fs::canonicalize(log["agentDir"].as_str().unwrap()).unwrap(),
+            canonical_agent_dir
+        );
         assert_eq!(
             fs::read_to_string(agent_dir.join("npm/node_modules/mock-pkg/index.js")).unwrap(),
             "module.exports = \"updated\";\n"

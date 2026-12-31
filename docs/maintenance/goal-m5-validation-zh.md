@@ -54,4 +54,33 @@
 - SharedDirectories 仅创建 junction/symlink，不自动安装依赖；Windows junction / POSIX symlink 真实行为需实机确认；不复制 `.env`/密钥。
 - Worktree 任务可能不激活主项目（已声明边界）；保守 main 合并不一定执行（仅全 done + clean + baseRef），有 issues 时保留 integration/`awaiting_merge` 需人工处理。
 - 既有 `terminal_launch` Copilot 顺序敏感、异步 spawn error 未故障注入、真实模型 `GOAL_VERDICT` 遵循度未真实验证；Worker 原始日志未全文脱敏；Skill 1.13.0 未更新 Goal/M5 文案。
-- 当前发布版本尚未打包/正式发布；未关机；实际发布以用户后续打包发布流程为准。
+- 当前发布版本尚未打包/正式发布；未关机；实际发布以用户后续打包发布流程为准。（后续：4.0.65.6 已发布，CI 暴露的 3 项问题在 4.0.65.7 补丁修复，见下节。）
+
+## 2027-01-01 4.0.65.7 补丁验证（M5 并行锁竞态 + CI 测试修复）
+
+### 背景与 CI 失败项
+
+- 4.0.65.6 已发布（commit `31c75093a`）后，CI Run `53022096625` 暴露 3 项失败：
+  - `M5 auto parallelism` 超时：真实运行时竞态（见下）。
+  - `M5 parallel deadline`：测试 fixture 漏 `TASK_SLOW`/余量不足。
+  - macOS `pi_packages`：测试 `/var` vs `/private/var` 断言不一致。
+- 同 Run 其他项：Ubuntu/Windows backend、Frontend Tests 1/2 & 2/2、typecheck/format/knip/build 已通过；剩余 3 项修复后待 4.0.65.7 推送由新 CI 确认（不写成 CI 已全绿）。
+
+### 修复
+
+- **Worktree 并行锁竞态（真实运行时）**：Goal/exclusive 锁先创建空文件再写 JSON；其他并行完成进程读到空/不完整锁会误判 stale 删除，多个进程并发进入 `advanceGoalLocked` 导致状态更新丢失（例如 `t3` done/merged 而 `t1`/`t2` 卡 `running`）。修复：`PARTIAL_LOCK_GRACE_MS = 5000`；`acquireGoalLock`/`withExclusiveGate` 对新鲜空/半写锁等待并视为占用；旧空锁可回收；新增空锁回归测试；**不改默认 shared 模式行为**。
+- **M5 deadline 测试修复**：补 `TASK_SLOW` fixture，`MOCK_PI_SLOW_MS=5500`、deadline +4000ms（仅测试 fixture，不改运行时逻辑）。
+- **macOS `pi_packages` 测试修复**：断言两边 `fs::canonicalize`（`/var` vs `/private/var`），测试兼容修复，不改生产逻辑。
+- **版本**：桥接器 `collab_worker.js` / `collab.rs` 同步 `BRIDGE_VERSION = "1.18.1"`；`SKILL_VERSION = "1.13.0"`；版本文件按发布流程 bump 至 4.0.65+7 / 显示 4.0.65.7（待发布）。
+
+### 部署与验证
+
+- 外部运行副本已部署桥接器 **1.18.1**：389,044 字节，SHA256 `b0cfc1c5effbbd6ba61751038c56fd8c5cb0ecb9d1e032875e6a19e2216c4c5e`；`--version` 为 1.18.1；`PARTIAL_LOCK_GRACE_MS=5000` 存在；CLI 冒烟（worktree config/report 纯读/非法 `sharedDirectories:["*"]` 拒绝/advance active 错误）通过；真实状态无 Goals/worktrees。
+- `tests/collab/collabWorker.test.ts` **141 passed**（连续两次）；M5 auto 单测连续 10 次通过；`commands::pi_packages::tests` 10 passed；`collab` 29 passed；`cargo clippy --all-targets -- -D warnings -A dead_code -A unused_imports -A unused_variables -A clippy::needless_return` 0 error；`cargo fmt --check`、`cargo check --locked --lib`、`pnpm typecheck`、`pnpm format:check`、`git diff --check` 通过。
+
+### 未验证 / 边界
+
+- 真实大型仓库、真实 Pi 并发、真实桌面 GUI、真实 Tauri invoke、真实关机未验证；Linux `systemctl`/Windows `shutdown` 实机未验证。
+- CI 剩余 3 项修复仍需推送后由新 CI（三平台 Backend Checks）确认；不宣称 CI 已全绿。
+- 4.0.65.7 尚未打包/正式发布、未关机；4.0.65.6 正式 Release `v4.0.65.6` 与历史发布资料保持不变；4.0.65.7 发布后将替换 builds-latest 镜像（由发布流程处理）。
+- Skill 1.13.0 未更新 Goal/M5 文案；无后台守护/定时器、共享目录不自动装依赖等既有边界保持不变。

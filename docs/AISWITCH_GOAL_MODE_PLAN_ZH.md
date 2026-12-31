@@ -1,6 +1,6 @@
 # AIswitch+ Goal 模式（夜间自动推进）设计与增量路线
 
-- 状态：**设计已完成；M1–M5 已实施并验收通过（代码）；外部运行副本已部署 1.18.0；4.0.65.6 待发布**（见 1.3）
+- 状态：**设计已完成；M1–M5 已实施并验收通过（代码）；外部运行副本已部署 1.18.1；4.0.65.6 已发布；4.0.65.7 补丁待发布**（见 1.3）
 - 日期：2026-12-31
 - 适用范围：AIswitch+ 协作代理（当前队列模式）之上的 Goal 编排层；不写死应用版本号，实际版本以 `package.json`、Git 标签与发布页为准
 - 关系：本文不替代现有 [协作代理队列模式（已实施）](./AISWITCH_COLLAB_QUEUE_PLAN_ZH.md)，而是在其之上规划“计划书作为 Goal、夜间自动连续推进”的上层编排能力。M1–M5 已实现并验收的部分以第 1.3、4.2–4.9 节的“已定稿/已实现”为准；后续扩展仍为建议/待确认，不代表已实现
@@ -29,7 +29,7 @@ M1–M5 完成后已经具备 Goal Spec 校验/落盘/查询、Goal 启动/推�
 - 原始 Worker 日志文件仍保留完整 stdout/stderr（未全文脱敏，结构化字段已脱敏）；
 - Skill 文案仍为 1.13.0，未包含 Goal / M3 / M4 / M5 说明；主 Agent 通过本文档、`goal --help`、Goal 页签与用户手册了解能力；
 - 无 PR/CI/跨机；不自动 push/release（除 Goal 完成且满足保守条件时的本地 `main` 合入，且不 push）；
-- 当前 4.0.65.6（含 M5、定价修复、CI 修复）尚未打包/发布；发布后关机，不写成已发布/已关机（见 5.1）。
+- 4.0.65.6 已发布（commit `31c75093a`，发布后未关机）；CI Run `53022096625` 暴露 M5 并行锁竞态及测试问题，已在 4.0.65.7 补丁修复（桥接器 1.18.1 已部署）；**4.0.65.7（内部 4.0.65+7）待发布**，未关机（见 5.1）。
 
 Goal 模式要解决的就是上述“编排层缺失”，而不是重写已完成的队列与角色系统。
 
@@ -42,7 +42,7 @@ Goal 模式要解决的就是上述“编排层缺失”，而不是重写已完
 | M2 Goal Runner 自动派发 + 截止/停止 | 已完成并验收通过（代码）；已部署 1.15.0（后续沿用） | `goal start/advance/decision`；DAG 自动派发、队列 Goal entry 门控、deadline 门控（skip/cancel/keep）、终态单次唤醒、Goal 独立锁与对账恢复；reviewer 发现项修复后 verifier 复核通过 |
 | M3 分层路由 + 审查隔离 + 熔断 | 已完成并验收通过（代码）；已部署 1.16.0（后续沿用） | T0–T4 路由；T2/T3 自动 verifier + isolated blind reviewer；回修上限（T2=1、T3=2 硬上限）；严格 `GOAL_VERDICT` 协议；隔离会话/锁/可取消；脱敏与 deadline/对账适配；reviewer 2 项必须修复后 verifier 复核通过 |
 | M4 报告/关机/API/UI | 已完成并验收通过（代码）；已部署 1.17.0（后续沿用） | `buildGoalReport`/`finalReport`、`goal report`（json/markdown/text，纯读）、可选关机双重门控（默认关闭/dry-run/at-most-once）、Rust 只读 API（`get_collab_goals`/`get_collab_goal`）、协作页 Goal 只读页签（五页签序/3s 轮询/旧兼容）、结构化脱敏；reviewer 修复后 verifier 复核通过 |
-| M5 Worktree 并行模式 | **已完成并验收通过（代码）；已部署 1.18.0** | `worktree` 配置（默认 shared/false；parallelism auto 或 1–3）/ `goal start --parallelism`；managed worktree/任务分支；并行调度/allowedPaths 冲突；任务级会话隔离；越界 staging 阻断；PASS 合入 integration；保守 main 合并（全 done + clean + baseRef）；失败/冲突保留；共享目录校验/cleanup 安全；`collabWorker.test.ts` 140 passed；reviewer 5 项阻塞修复并复核；真实大仓库/Pi 并发/GUI/关机未验证 |
+| M5 Worktree 并行模式 | **已完成并验收通过（代码）；4.0.65.6 已发布；4.0.65.7 补丁待发布（桥接器 1.18.1 已部署）** | `worktree` 配置（默认 shared/false；parallelism auto 或 1–3）/ `goal start --parallelism`；managed worktree/任务分支；并行调度/allowedPaths 冲突；任务级会话隔离；越界 staging 阻断；PASS 合入 integration；保守 main 合并（全 done + clean + baseRef）；失败/冲突保留；共享目录校验/cleanup 安全；`collabWorker.test.ts` 140 passed；reviewer 5 项阻塞修复并复核；后续 4.0.65.7 补丁修复并行锁竞态（`PARTIAL_LOCK_GRACE_MS=5000`）与 CI 测试，141 passed ×2/M5 auto ×10；真实大仓库/Pi 并发/GUI/关机未验证 |
 
 **M1 已实现范围**
 
@@ -144,6 +144,16 @@ Goal 模式要解决的就是上述“编排层缺失”，而不是重写已完
 - `collabWorker.test.ts` **140 passed**（M5 新增 22 项 + 会话隔离/阻塞修复测试；verifier 首轮发现同角色并行固定会话/role state 竞争已修并复核；reviewer 5 项阻塞：清理安全/`git add -A` 越界/exclusive 互斥/Goal 锁竞争/`sharedDirectories` 校验，已修并复核）。
 - `pnpm typecheck`、`cargo fmt --check`、`cargo check --locked --lib`、`cargo test --locked --lib collab`（29 passed）、`git diff --check` 通过；外部副本 1.18.0（400,118 字节，SHA256 见上）CLI 冒烟 worktree 配置/parallelism/非法 sharedDirectories 拒绝/report 纯读通过。
 - 未验证：真实大型仓库、真实 Pi 并发、真实桌面 GUI、真实关机；无后台守护/定时器；共享目录不自动装依赖；无新备份。
+
+**4.0.65.7 补丁（M5 并行锁竞态修复）**
+
+- 4.0.65.6 已发布（commit `31c75093a`）后，CI Run `53022096625` 暴露 3 项失败：`M5 auto parallelism` 超时（真实运行时竞态）、`M5 parallel deadline` 测试 fixture 漏 `TASK_SLOW`/余量不足、macOS `pi_packages` 测试 `/var` vs `/private/var` 断言问题。
+- **Root cause（锁竞态）**：Goal/exclusive 锁先创建空文件再写 JSON；其他并行完成进程读到空/不完整锁会误判 stale 删除，多个进程并发进入 `advanceGoalLocked` 导致状态更新丢失（例如 `t3` done/merged 而 `t1`/`t2` 卡 `running`）。
+- **修复**：新增 `PARTIAL_LOCK_GRACE_MS = 5000`；`acquireGoalLock`/`withExclusiveGate` 对新鲜空/半写锁等待并视为占用，旧空锁可回收；新增空锁回归测试；默认 shared 模式行为不变。
+- **测试修复**：`M5 parallel deadline` 补 `TASK_SLOW`，设置 `MOCK_PI_SLOW_MS=5500`、deadline +4000ms（仅测试 fixture）；macOS `pi_packages` 断言两边 `fs::canonicalize`（测试兼容，不改生产逻辑）。
+- **版本/部署/验证**：桥接器 `collab_worker.js` / `collab.rs` 同步 `BRIDGE_VERSION = "1.18.1"`，Skill 仍 `1.13.0`；外部真实运行副本已部署 1.18.1：389,044 字节，SHA256 `b0cfc1c5effbbd6ba61751038c56fd8c5cb0ecb9d1e032875e6a19e2216c4c5e`，`--version` 为 1.18.1，`PARTIAL_LOCK_GRACE_MS=5000` 存在；CLI 冒烟 worktree config/report 纯读/非法 `sharedDirectories:["*"]` 拒绝/advance active 错误通过；真实状态无 Goals/worktrees。`collabWorker.test.ts` **141 passed**（连续两次）、M5 auto 单测连续 10 次通过、`commands::pi_packages::tests` 10 passed、`collab` 29 passed、`cargo clippy --all-targets -- -D warnings ...` 0 error、`cargo fmt --check`、`cargo check --locked --lib`、`pnpm typecheck`、`pnpm format:check`、`git diff --check` 通过。
+- **CI 状态**：Run `53022096625` 中 Ubuntu/Windows backend、两项 Frontend Tests、typecheck/format/knip/build 已通过；剩余 3 项已修复，**仍需 4.0.65.7 推送后由新 CI 确认**，不写成 CI 已全绿。
+- **边界**：真实大型仓库、真实 Pi 并发、真实桌面 GUI、真实关机未验证；`4.0.65.7`（内部 `4.0.65+7`）尚未打包/发布、未关机；不写成已发布/已关机。
 
 ## 2. 需求与目标 / 非目标
 
@@ -261,7 +271,7 @@ M1 已定稿并实现 JSON-only 的 Goal Spec 校验与存储（Schema version 1
 | 未知扩展字段 | 保留兼容（不因未识别的扩展字段拒绝） | 后续扩展需保持兼容 |
 | 后续参考字段（未实现/未定义） | `start`、`wakePolicy`、`budget`/`limits`、`reportFormat` 等 | 属于后续设计，需定稿后实现，不能当作现有能力 |
 
-- 命令示例（桥接器命令，M1–M5 在仓库规范源已实现，外部运行副本当前已部署 1.18.0；失败为 `{ok:false, code, error}` 风格、退出码 2）：
+- 命令示例（桥接器命令，M1–M5 在仓库规范源已实现，外部运行副本当前已部署 1.18.1；失败为 `{ok:false, code, error}` 风格、退出码 2）：
 
 ```text
 node "<bridge>" goal create --project <dir> --file <spec.json>
@@ -376,7 +386,7 @@ node "<bridge>" goal --help
 
 ### 4.9 M5 Worktree 并行模式（已实现）
 
-**状态：M5 已实现并验收通过（代码），桥接器 1.18.0 已部署；默认仍为 shared，worktree 为显式可选项。**
+**状态：M5 已实现并验收通过（代码），4.0.65.6 已发布；4.0.65.7 补丁待发布（桥接器 1.18.1 已部署）；默认仍为 shared，worktree 为显式可选项。**
 
 - **配置（JSON-only Goal Spec `worktree` 可选对象）**：`enabled` 默认 `false`（缺省/false = shared 原行为）；`parallelism` 为 `"auto"` 或 1/2/3（默认 `"auto"`；`effectiveParallelism`：auto→硬上限 3，整数按值，shared→0）；`baseRef` 默认 `main`（安全分支名校验）；`mergeToMain` 默认 `true`；`sharedDirectories` 默认 `["node_modules"]`（相对目录，拒绝绝对/UNC/`..`/通配元字符/`.git`/任意 `target` 段/控制字符）。
 - **覆盖与查询**：`goal start --parallelism auto|1|2|3` 可覆盖并持久化（仅 `start`；`advance` 拒绝 `GOAL_PARALLELISM_ONLY_FOR_START`；非法 `INVALID_GOAL_PARALLELISM`；非 worktree `WORKTREE_NOT_ENABLED`）；`goal create` 不建树/不覆盖；`goal status`/`goal report`/`finalReport` 包含 worktree/并行/冲突等待/合并摘要。
@@ -386,12 +396,12 @@ node "<bridge>" goal --help
 - **会话隔离**：所有 worktree job 与 isolated reviewer 使用每 job 一次性 UUID sessionId，不读写固定角色 state；shared 普通任务保持固定会话/role state；`append` 复用本 job sessionId；取消/失败/异常一致；worktree 任务不更新固定 role state（结果/历史通过 Goal/job/日志查看）。
 - **任务变更与越界阻断**：仅 `git add` allowedPaths 内文件；提交前 staged/commit diff/rename 校验；越界/forbidden 文件（含任务自行提交）→ 不提交/不合入，转 `needs_decision` 保留 worktree/分支并记录文件，依赖 blocked，独立任务继续；不删除越界未跟踪文件。
 - **合并与保守策略**：任务 PASS 后在 Goal 锁下本地 commit + merge 到 integration（固定 git identity 不改全局），冲突 abort→`needs_decision` 保留；Goal 终态仅**全部任务 done 且主工作区 clean 且位于 baseRef** 时自动本地 `git merge --no-ff` 合入 `main`（本地 commit，不 push/不发布），成功后清理 integration/task worktree/branch；有 failed/cancelled/skipped/blocked/needs_decision 或 dirty/非 baseRef/main 冲突时保留 integration 并记 `needs_decision`/`awaiting_merge`（`mergeToMain:false` 保留 integration 等待手动），不破坏 main；deadline 不强杀运行中任务、不新建/不派 pending，完成后按上述策略收尾；重启对账多任务 worktree 不重复建/派发/提交/合并；目标 worktree 任务可能不激活主项目（已声明边界）。
-- **测试与验收**：`collabWorker.test.ts` 140 passed（M5 新增 22 项 + 会话隔离/阻塞修复测试）；verifier 首轮发现同角色并行固定会话/role state 竞争已修并复核；reviewer 5 项阻塞（清理安全/`git add -A` 越界/exclusive 互斥/Goal 锁竞争/sharedDirectories 校验）已修并复核；typecheck/cargo fmt/check/Rust collab 29 passed/git diff check 通过；外部副本 1.18.0 CLI 冒烟 worktree 配置/parallelism/非法 sharedDirectories 拒绝/report 纯读通过。
+- **测试与验收**：`collabWorker.test.ts` 140 passed（M5 新增 22 项 + 会话隔离/阻塞修复测试）；verifier 首轮发现同角色并行固定会话/role state 竞争已修并复核；reviewer 5 项阻塞（清理安全/`git add -A` 越界/exclusive 互斥/Goal 锁竞争/sharedDirectories 校验）已修并复核；typecheck/cargo fmt/check/Rust collab 29 passed/git diff check 通过；外部副本 1.18.0 CLI 冒烟 worktree 配置/parallelism/非法 sharedDirectories 拒绝/report 纯读通过。后续 4.0.65.7 补丁修复并行锁竞态（`PARTIAL_LOCK_GRACE_MS=5000`）及 CI 测试，`collabWorker.test.ts` 141 passed ×2、M5 auto 单测 ×10，部署外部副本 1.18.1（389,044 字节，SHA256 `b0cfc1c5effbbd6ba61751038c56fd8c5cb0ecb9d1e032875e6a19e2216c4c5e`）。
 - **未验证/不做**：真实大型仓库、真实 Pi 并发、真实桌面 GUI、真实关机未验证；无后台守护/定时器；共享目录不自动装依赖（`node_modules` 链接策略）；Windows junction / POSIX symlink 真实行为需实机确认；不做 PR/CI/跨机；不 push/发布。
 
 ## 5. 增量推进路线（一点一点对接）
 
-> 当前状态：M0 设计/术语已定稿（本文档）；M1–M4 已完成并验收通过（已部署 1.15.0→1.17.0）；M5 Worktree 已完成、verifier 首轮发现修复 + reviewer 5 项阻塞修复后复核通过并部署到外部真实运行副本（1.18.0）；当前 4.0.65.6 待发布。每阶段保持可独立验收、可回退；默认 shared 与现有行为保持。
+> 当前状态：M0 设计/术语已定稿（本文档）；M1–M4 已完成并验收通过（已部署 1.15.0→1.17.0）；M5 Worktree 已完成并验收通过，4.0.65.6 已发布；4.0.65.7 补丁（并行锁竞态修复 + CI 测试修复）待发布，桥接器 1.18.1 已部署。每阶段保持可独立验收、可回退；默认 shared 与现有行为保持。
 
 | 里程碑 | 状态 | 范围 | 涉及模块/文档（模块级） | 验收标准 | 明确不做 | 前置依赖 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -400,7 +410,7 @@ node "<bridge>" goal --help
 | **M2 Goal Runner 自动派发 + 截止/停止** | 已完成并验收通过（代码）；已部署 1.15.0（M3 1.16.0 沿用） | `goal start/advance/decision`；Goal 状态 active/running/终态；DAG 就绪自动入队派发；队列 Goal entry 门控（noWake/notifyOnDone false/不自动重试/retry 拒绝/取消推进）；deadline 门控（skip/cancel/keep、防 race、不强杀）；终态单次唤醒与占位恢复；Goal 独立锁；重启/队列对账恢复；reviewer 2 个必须修复项 + 建议项修复并复核 | Goal Runner 上层编排；现有队列/信箱/唤醒/锁接口；`collab_worker.js` / `collab.rs` 版本同步；测试夹具与 CLI 冒烟 | 最终 `collabWorker.test.ts` 82 passed / 0 failed（含 6 项修复测试）；`cargo fmt --check`、`cargo check --locked --lib`（63 warnings/0 error）、`cargo test --locked --lib collab`（25 passed）、`git diff --check`、`node --check` 通过；临时 CLI 冒烟外部副本 1.15.0 单任务 Goal start 自动派发→completed、wake 恰好 1 条；真实项目只读 goal list 空且无副作用；仓库源与外部副本一致 | M2 当时不做（后续 M3/M4 已实现）：tier 路由/盲审/隔离/熔断、Goal UI/最终汇总/可选关机钩子；仍不做/仅存储：`waitForRunning=false`/`decisionPolicy`/`optional` 执行；无后台守护/定时器（deadline 依赖后续调用触发）；无 worktree/PR/CI/跨机；不自动 commit/push/release；Skill 文案未更新（1.13.0） | M1 |
 | **M3 分层路由 + 审查隔离 + 熔断** | **已完成并验收通过（代码）；已部署 1.16.0** | T0–T4 路由；T2/T3 自动 verifier + isolated blind reviewer；回修上限（T0/T1/T4=0、T2=1、T3=2 硬上限）；严格 `GOAL_VERDICT` 协议；一次性隔离会话/锁/可取消；状态字段与脱敏；deadline/重启对账/launch 失败适配；reviewer 2 项必须修复 + 建议项修复并复核 | Goal Runner 路由/阶段模块；隔离 reviewer 会话/锁；队列 Goal entry 扩展；`collab_worker.js` / `collab.rs` 版本同步；测试夹具与 CLI 冒烟 | 首轮 verifier 94 passed；修复后最终 `collabWorker.test.ts` **103 passed / 0 failed**（新增 9 项：strict final verdict、isolated cancel/lock、T3 reviewer 2 轮触顶、auto stage deadline cancel/keep、decision pending/running、restart reviewer/rework history、敏感脱敏、launch failure 推进、fallback 旧 PASS 忽略）；`cargo fmt --check`、`cargo check --locked --lib`（63 warnings/0 error）、`cargo test --locked --lib collab`（25 passed）、`node --check`、`git diff --check` 通过；部署后外部副本 1.16.0 冒烟 T1 自动派发→completed、T2 自动 coder→verifier→mock PASS isolated reviewer→completed、mock wake 各 1 次；仓库源与外部副本 hash 一致 | 不做：`optional`/`waitForRunning=false`/`shutdown=true`/`decisionPolicy` 执行；M4 UI/最终汇总页面/自动关机；无后台守护/定时器（deadline 仍依赖后续调用触发）；无 worktree/PR/CI/跨机；不自动 commit/push/release；无跨模型外部集成；真实 Pi 模型严格 verdict 遵循度未验证；异步 spawn error 未直接测试；Skill 文案未更新（1.13.0） | M2 |
 | **M4 报告/关机/API/UI + 文档验收** | **已完成并验收通过（代码）；已部署 1.17.0** | 共享 `buildGoalReport`/`finalReport`；`goal report`（json/markdown/text，纯读，固定章节）；可选关机钩子（默认关闭、双重门控 `stopPolicy.shutdown` && `goal start --allow-shutdown`、`shutdownAuthorizedAt`、绝对路径 argv、dry-run、at-most-once）；Rust 只读 API `get_collab_goals`/`get_collab_goal`；协作页 Goal 只读页签（五页签序、3s 轮询、旧兼容、无 mutation 按钮）；结构化脱敏；reviewer 修复后 verifier 复核 | 协作桥接器报告/关机模块；Rust Tauri API/`lib.rs` 注册；协作页 Goal 页签与 8 语言 keys；`collab_worker.js` / `collab.rs` 版本同步；验证记录 | 最终 `collabWorker.test.ts` **114 passed**（1 次既有队列优先级 batch wake flake 重跑通过）；Goal UI 测试 67 passed（`CollabAgentPage` + `CollabGoalPanel`）；`pnpm typecheck` 通过；Goal keys 0 缺失/0 多余；`localeParity` 既有 2 项无关失败；`cargo fmt --check`、`cargo check --locked --lib`（63 warnings/0 error）、`cargo test --locked --lib collab`（29 passed）、`git diff --check` 通过；外部副本 1.17.0 dry-run 冒烟 `goal report` json/md/text 纯读、T1/T2 自动派发/report final:true、未真实关机 | 不做：真实关机执行/验证（仅 dry-run/注入 runner，绝不实际关机）；`waitForRunning=false`/`decisionPolicy`/`optional` 执行；真实桌面 GUI/真实 Tauri invoke 实机验证；无后台守护/定时器；无 M5 Worktree/PR/CI/跨机；不自动 commit/push/release；Skill 文案未更新（1.13.0）；未运行前端全量/未构建安装包 | M3 |
-| **M5 Worktree 并行模式** | **已完成并验收通过（代码）；已部署 1.18.0** | 见 4.9：默认 shared 不变；`worktree` 可选对象（enabled 默认 false、parallelism auto/1/2/3、baseRef main、mergeToMain true、sharedDirectories 默认 node_modules）；managed worktree/任务分支；任务级会话隔离；并行调度/allowedPaths 冲突；越界 staging 阻断；PASS 合入 integration；仅全 done+clean+baseRef 自动本地合入 main（不 push）；失败/冲突保留并转 `needs_decision`/`awaiting_merge`；共享目录 junction/symlink 安全与清理；reviewer 5 项阻塞修复并复核 | Goal Runner/队列锁/worktree 管理；`collab_worker.js` / `collab.rs` 版本同步；验证记录 | 最终 `collabWorker.test.ts` **140 passed**（M5 新增 22 项 + 会话隔离/阻塞修复测试）；`pnpm typecheck`、`cargo fmt --check`、`cargo check --locked --lib`、`cargo test --locked --lib collab`（29 passed）、`git diff --check` 通过；外部副本 1.18.0（400,118 字节，SHA256 `1ff26eb592bbb9c66ebb726dc4a979a04b2a62f5cf3d19dcdeb08e6275b6e6da`）CLI 冒烟 worktree 配置/parallelism/非法 sharedDirectories 拒绝/report 纯读通过 | 不做：真实大型仓库/Pi 并发/GUI/关机实机验证；共享目录不自动装依赖；Windows junction/POSIX symlink 真实行为待实机；无后台守护/定时器；不做 PR/CI/跨机；不 push/发布；Skill 文案未更新（1.13.0）；`optional`/waitForRunning=false/decisionPolicy 仍仅存储 | M4 |
+| **M5 Worktree 并行模式** | **已完成并验收通过（代码）；4.0.65.6 已发布；4.0.65.7 补丁待发布（桥接器 1.18.1 已部署）** | 见 4.9：默认 shared 不变；`worktree` 可选对象（enabled 默认 false、parallelism auto/1/2/3、baseRef main、mergeToMain true、sharedDirectories 默认 node_modules）；managed worktree/任务分支；任务级会话隔离；并行调度/allowedPaths 冲突；越界 staging 阻断；PASS 合入 integration；仅全 done+clean+baseRef 自动本地合入 main（不 push）；失败/冲突保留并转 `needs_decision`/`awaiting_merge`；共享目录 junction/symlink 安全与清理；reviewer 5 项阻塞修复并复核；4.0.65.7 修并行锁竞态（`PARTIAL_LOCK_GRACE_MS=5000`）与 CI 测试 | Goal Runner/队列锁/worktree 管理；`collab_worker.js` / `collab.rs` 版本同步；验证记录 | 最终 `collabWorker.test.ts` **140 passed**（M5 新增 22 项 + 会话隔离/阻塞修复测试）；4.0.65.7 补丁后 **141 passed ×2**、M5 auto 单测 ×10、`commands::pi_packages::tests` 10；`pnpm typecheck`、`cargo fmt --check`、`cargo check --locked --lib`、`cargo test --locked --lib collab`（29 passed）、`git diff --check` 通过；外部副本 1.18.0/1.18.1（1.18.1：389,044 字节，SHA256 `b0cfc1c5effbbd6ba61751038c56fd8c5cb0ecb9d1e032875e6a19e2216c4c5e`）CLI 冒烟 worktree 配置/parallelism/非法 sharedDirectories 拒绝/report 纯读通过；CI Run 53022096625 其他 job 已通过，剩余 3 项修复待新 CI 确认 | 不做：真实大型仓库/Pi 并发/GUI/关机实机验证；共享目录不自动装依赖；Windows junction/POSIX symlink 真实行为待实机；无后台守护/定时器；不做 PR/CI/跨机；不 push/发布；Skill 文案未更新（1.13.0）；`optional`/waitForRunning=false/decisionPolicy 仍仅存储 | M4 |
 
 补充原则：
 
@@ -411,10 +421,11 @@ node "<bridge>" goal --help
 ### 5.1 后续排期与待办（防忘）
 
 1. **4.0.65.5 已发布**：v4.0.65.5 已发布（commit `4f281c97a`）；4.0.65.5 发布后未关机。
-2. **M5 Worktree 并行模式**：已完成并验收通过（代码），桥接器 1.18.0 已部署；默认 shared 不变。
+2. **M5 Worktree 并行模式**：已完成并验收通过（代码），已包含在已发布的 4.0.65.6 中；默认 shared 不变；4.0.65.7 补丁修复并行锁竞态后桥接器 1.18.1 已部署。
 3. **定价统计 bug 已修复**：provider `tokey`、模型 `group/auto-deepseek-v4.1-flash`（及点号变体）未定价根因为 `auto-` 网关前缀未剥离、无法匹配 canonical `deepseek-v4.1-flash`；已修复（同步 `find_direct_model_pricing_row`，保留显式自定义 alias 优先；`group/auto-kimi-k3-2-flash` → `kimi-k3.2-flash`）；应用启动 `backfill_missing_usage_costs()` 回填最近明细零成本 `group/auto-*` 行（幂等）；`muse-ember-1.1`、`deepseek-v4.1-flash-fast/free/eco`、unknown 仍保持未定价/待价格确认；已超 30 天被 rollup 剪枝旧汇总无法逐条恢复。
-4. **CI 修复**：Rust Clippy 13 项、dead Tauri commands 清理、`ci.yml` backend-windows-clippy 对齐、前端测试/格式化修复已完成（本地验证见验证记录）；仍需推送后确认三平台 Backend Checks。
-5. **4.0.65.6 待发布**：当前本地版本 `4.0.65+6` / 显示 `4.0.65.6` 尚未打包/发布；本轮打包/文档/release/发布完成后关机（待发布，不写成已发布/已关机）。
+4. **CI 修复**：Rust Clippy 13 项、dead Tauri commands 清理、`ci.yml` backend-windows-clippy 对齐、前端测试/格式化修复已完成；CI Run `53022096625` 中 Ubuntu/Windows backend、Frontend Tests 1/2 & 2/2、typecheck/format/knip/build 已通过，剩余 3 项（M5 auto parallelism、M5 parallel deadline、macOS pi_packages）已在 4.0.65.7 修复，**仍需推送后新 CI 确认，不写成 CI 已全绿**。
+5. **4.0.65.6 已发布**：v4.0.65.6 已发布（commit `31c75093a`），发布后未关机；其 CI 暴露 M5 并行锁竞态与测试问题。
+6. **4.0.65.7 补丁待发布**：内部 `4.0.65+7` / 显示 `4.0.65.7` 尚未打包/发布；修复 Worktree 并行锁竞态（`PARTIAL_LOCK_GRACE_MS=5000`）、M5 deadline/macOS 测试；桥接器 1.18.1 已部署，Skill 1.13.0 未更新 Goal 文案；发布完成后关机（待发布，不写成已发布/已关机）。
 
 ## 6. 待确认事项（按 M1–M5 实际决策标注）
 
@@ -431,11 +442,12 @@ node "<bridge>" goal --help
 11. **现有唤醒/通知语义**：M2/M3 已定稿；M4 终态唤醒与共享 `finalReport` 一致；Goal 中间任务/阶段不逐条/批量唤醒；Goal entry `noWake:true`、`notifyOnDone:false`；Goal 终态只唤醒一次，最终唤醒含 goalId/状态/任务计数/失败-阻塞-决策摘要/tier/轮次/verdict 摘要/日志路径；占位 `wakeStatus:"pending"`/`finalizePendingStatus` 持久化后发送，重复 start/对账不重发；崩溃在发送中恢复标记 failed 不重发（at-most-once，可能丢失一次通知）；M5 worktree 任务同样不新增普通唤醒，终态报告包含 worktree/并行/合并摘要。是否接受该语义/增加补偿待确认。
 12. **Goal 与队列多项目/多 Goal 并发**：M2/M3 已定稿单项目同时仅允许一个 running Goal（冲突 `GOAL_RUNNING_CONFLICT`），多 Goal 可存储但仅一个运行；M4 Rust API/Goal 只读页签可列出多项目多 Goal，但不提供启动/并发操作；M5 已实现单 Goal 内多任务 `effectiveParallelism` 并行（auto=3 硬上限，1 等价串行），不等同多 running Goal；只读并行上限复用现有队列设置；是否允许同一项目并行多个 running Goal 待后续决定。
 13. **Skill 文案与真实模型验证**：`SKILL_VERSION` 仍为 1.13.0，Skill 文案未包含 Goal/M3/M4/M5 说明；主 Agent 依赖本文档、`goal --help` 与 Goal 页签。是否更新 Skill 文案待后续；真实 Pi 模型对严格 `GOAL_VERDICT` 行的遵循度未在真实环境验证（缺失按失败保守处理），异步 spawn error 未直接测试；真实大型仓库、真实 Pi 并发、Windows junction/POSIX symlink 真实行为、真实桌面 GUI/真实关机未验证。
-14. **M4/M5 未验证项与当前发布排期**：4.0.65.5 已发布（commit `4f281c97a`，发布后未关机）；M5 Worktree 已完成并验收（桥接器 1.18.0 已部署）；定价统计 bug 已修复（`group/auto-*` 前缀/别名映射，启动回填最近明细；`muse-ember-1.1`、`deepseek-v4.1-flash-fast/free/eco`、unknown 仍待价格确认；超 30 天剪枝旧汇总无法逐条恢复）；CI 修复已完成（仍需推送后确认三平台 Backend Checks）；当前 `4.0.65+6` / 显示 `4.0.65.6` 尚未打包/发布；发布完成后关机（见 5.1，不写成已发布/已关机）；真实桌面 GUI、真实 Tauri invoke、真实关机、Linux systemctl/Windows shutdown 实机、Worker 原始日志全文脱敏均未验证。
+14. **M4/M5 未验证项与当前发布排期**：4.0.65.5 已发布（commit `4f281c97a`）；4.0.65.6 已发布（commit `31c75093a`，发布后未关机）；CI Run `53022096625` 暴露 3 项失败（M5 auto parallelism 锁竞态、M5 parallel deadline fixture、macOS pi_packages 测试），已在 4.0.65.7 修复；桥接器 1.18.1 已部署（4.0.65.6 正式 Release 不变）；当前 `4.0.65+7` / 显示 `4.0.65.7` 尚未打包/发布，发布完成后关机（不写成已发布/已关机）；CI 剩余 3 项需推送后新 CI 确认；定价统计 bug 已修复；真实桌面 GUI、真实 Tauri invoke、真实关机、Linux systemctl/Windows shutdown 实机、Worker 原始日志全文脱敏均未验证。
 
 ## 7. 风险与边界
 
-- **部署与 Skill 文案不同步**：M5 已部署外部真实运行副本 1.18.0（400,118 字节，SHA256 `1ff26eb592bbb9c66ebb726dc4a979a04b2a62f5cf3d19dcdeb08e6275b6e6da`，与仓库源一致，无新备份）；`SKILL_VERSION` 仍为 1.13.0，Skill 文本未包含 Goal/M3/M4/M5 说明；主 Agent 依赖本文档、`goal --help`、Goal 页签与用户手册了解能力；未来部署需独立受控流程。
+- **部署与 Skill 文案不同步**：4.0.65.6 已发布（commit `31c75093a`）；4.0.65.7 补丁已部署外部真实运行副本桥接器 1.18.1（389,044 字节，SHA256 `b0cfc1c5effbbd6ba61751038c56fd8c5cb0ecb9d1e032875e6a19e2216c4c5e`，与仓库源一致，无新备份）；`SKILL_VERSION` 仍为 1.13.0，Skill 文本未包含 Goal/M3/M4/M5 说明；主 Agent 依赖本文档、`goal --help`、Goal 页签与用户手册了解能力；未来部署需独立受控流程。
+- **M5 并行锁竞态（4.0.65.6 CI 暴露，4.0.65.7 修复）**：锁文件先创建空文件再写 JSON，并行完成进程可能读到空/不完整锁误判 stale 删除，多个进程并发进入 `advanceGoalLocked` 导致状态更新丢失；4.0.65.7 新增 `PARTIAL_LOCK_GRACE_MS=5000`，对新鲜空/半写锁等待并视为占用、旧空锁可回收，并新增回归测试；默认 shared 模式行为不变；CI 新提交后仍需确认。
 - **无后台守护/定时器（重要限制）**：deadline 到点处理/推进只在后续桥接调用（`goal start/advance/decision/report`、队列完成/reconcile、`queue list/status` 等）触发；系统完全空闲且无任何调用时不会在截止瞬间主动处理/唤醒；M3–M5 同依赖这些调用触发；是否引入后台定时器待后续决定。
 - **最终唤醒 at-most-once**：终态唤醒先持久化占位再发送；进程恰在发送中崩溃则恢复标记 wake failed 不重发，可能丢失一次最终通知；状态/任务结果/最终报告仍已落盘可查。
 - **真实关机风险/未验证**：M4 关机钩子默认关闭且需 `stopPolicy.shutdown === true` **且** `goal start --allow-shutdown` 双重授权；`goal create` 不授权，`goal advance --allow-shutdown` 返回 `GOAL_ALLOW_SHUTDOWN_ONLY_FOR_START`；测试全程 dry-run/注入 runner，**真实关机从未执行**；真实 Windows `shutdown.exe` / Linux `systemctl poweroff` 实机未验证，macOS/其他返回 `unsupported`；`shutdown.status` at-most-once，崩溃 pending 恢复标 failed 不重试；绝不得在无用户显式确认时执行真实关机。
@@ -449,14 +461,14 @@ node "<bridge>" goal --help
 - **Goal/Worktree 锁等待与竞争**：`goal create`/写操作加 Goal 独立锁，busy 返回 `GOAL_LOCK_BUSY`（约 3s 等待）；Goal 锁竞争等待 + pending-advance/drain；worktree 使用 shared/worktree exclusive 项目级原子互斥与 registry/gate；取消/失败异常需一致释放；高频操作可能遇到锁竞争，需重试。
 - **仅存储字段风险**：`optional`、`stopPolicy.waitForRunning=false`、`decisionPolicy` 仍仅存储，不执行特殊 optional 语义/不同等待/自动决策跳过；M4 已实现 `stopPolicy.shutdown` 双重门控/默认关闭/dry-run 但真实关机未验证；M3 已实现 tier 路由/回修上限/verdict，M5 已实现 worktree/并行/合并/隔离。
 - **审查与复核记录**：M3 首轮 verifier 94 passed，reviewer 2 项必须修复 + 建议修复后复核通过，最终 103 passed；M4 实现后 reviewer 修复后端/前端项，verifier 复核通过；M5 verifier 首轮发现同角色并行固定会话/role state 竞争已修并复核，reviewer 5 项阻塞（清理安全/`git add -A` 越界/exclusive 互斥/Goal 锁竞争/sharedDirectories 校验）已修并复核，最终 140 passed；不应写成“实现后从未发现问题”。
-- **测试与验证观察**：最终 4.0.65.6 验收：`collabWorker.test.ts` 140 passed；前端全量 6478 passed / 0 failed；typecheck/format:check 通过；Rust fmt/check 66 warnings 0 error、clippy 0 error、collab 29、usage_stats 85、session_usage_pi 44 passed；Rust 全量 lib 本机 6440 passed / 13 failed / 14 ignored（既有环境/并行 flaky：proxy::server 单跑通过、真实 Pi/MCP/中文 PowerShell 环境隔离，待推送后三平台 Backend Checks 确认）；`terminal_launch` Copilot 顺序敏感风险；`git diff --check` 通过；未 commit/push/发布。
+- **测试与验证观察**：4.0.65.6 验收为 `collabWorker.test.ts` 140 passed、前端全量 6478 passed / 0 failed；4.0.65.7 补丁后 `collabWorker.test.ts` 141 passed ×2、M5 auto 单测 ×10、`commands::pi_packages::tests` 10、`collab` 29、clippy 0 error、typecheck/format/check/diff 通过；CI Run `53022096625` 其余 job 已通过，剩余 3 项修复待新 CI 确认（不写成 CI 已全绿）；Rust 全量 lib 本机 6440 passed / 13 failed / 14 ignored 为既有环境/并行 flaky；`terminal_launch` Copilot 顺序敏感风险。
 - **兼容性风险**：M2/M3 的 Goal entry 门控、M4 的只读 API/报告/关机钩子、M5 的 worktree registry/锁/会话隔离与合并/清理均不改变普通非 Goal 与默认 shared 行为；worktree 为显式可选，不启用时保持原行为；后续变更仍需回归测试。
 - **重启/重复派发**：M2/M3 已实现重启/对账/Goal task 丢失/未入队恢复幂等、不重复派发；M4 finalReport/关机状态先持久化再动作；M5 重启对账多任务 worktree 不重复建/派发/提交/合并；剩余风险主要是唤醒/关机崩溃边界、锁竞争、清理失败与异步 spawn error。
 - **失败/阻塞/触顶终态**：T2/T3 失败/触顶由回修或转 `needs_decision`；T3 第 3 次失败转 `needs_decision`、依赖 blocked、独立任务继续，Goal `completed_with_issues`；M5 越界/合并冲突转 `needs_decision` 保留；不自动无限重试/自动返工；`decisionPolicy` 不自动执行，需显式 `goal decision`。
 - **上下文膨胀**：固定 Pi 会话长期运行可能导致上下文膨胀；M3 隔离审查会话、M5 worktree 每 job 一次性会话减少固定上下文污染，但 shared 固定会话仍会增长；必要时另设计会话重建/压缩。
 - **凭据与敏感信息**：Goal Spec、任务简报、状态文件、日志与最终报告不得写入密钥、SSH 密码、私钥、API Key、token 或真实本地敏感路径；共享目录不复制 `.env`/密钥；结构化字段已脱敏但原始日志未全文脱敏；关机钩子绝不能用于无授权脚本。
 - **大计划拆解质量**：M1 校验基础结构；M3 路由/回修/判定、M4 报告/UI、M5 worktree/并行/allowedPaths 冲突已实现，但效果仍依赖计划书任务粒度/语义质量，复杂计划需人工审视。
-- **不夸大未实现能力**：本文中 M1–M5 已实现/已验证内容以第 1.3 节与 [Goal M4 验证记录](./maintenance/goal-m4-validation-zh.md)、[Goal M5 验证记录](./maintenance/goal-m5-validation-zh.md) 为准；4.0.65.6 尚未打包/发布，发布后关机（不写成已发布/已关机）；真实关机仅 dry-run/注入验证，不宣称已实机关机；不 push/release、不承诺 PR/CI 收口。
+- **不夸大未实现能力**：本文中 M1–M5 已实现/已验证内容以第 1.3 节与 [Goal M4 验证记录](./maintenance/goal-m4-validation-zh.md)、[Goal M5 验证记录](./maintenance/goal-m5-validation-zh.md) 为准；4.0.65.6 已发布（commit `31c75093a`），4.0.65.7 尚未打包/发布、发布后关机（不写成已发布/已关机）；CI 剩余 3 项修复待新提交确认，不宣称 CI 已全绿；真实关机仅 dry-run/注入验证，不宣称已实机关机；不 push/release、不承诺 PR/CI 收口。
 
 ## 8. 相关文档
 

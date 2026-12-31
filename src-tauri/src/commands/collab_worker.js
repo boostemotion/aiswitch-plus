@@ -24,6 +24,10 @@ const MAX_CAPTURE_CHARS = 256 * 1024;
 const MAX_FINAL_OUTPUT_TAIL_CHARS = 8000;
 const DEFAULT_WAKE_TIMEOUT_MS = 120000;
 const QUEUED_LOCK_GRACE_MS = 15000;
+// A lock file is created with `wx` and then populated with JSON. On busy CI
+// hosts another process can read it in that empty/partial window; treat a
+// freshly-created unreadable lock as held instead of stealing it.
+const PARTIAL_LOCK_GRACE_MS = 5000;
 const MAX_APPEND_CHARS = 10000;
 const MAX_APPEND_TURNS = 10;
 const DEFAULT_ROLE = "coder";
@@ -44,7 +48,7 @@ const NEW_BUILTIN_ROLE_NAMES = [
   "coder-backend",
   "coder-docs",
 ];
-const BRIDGE_VERSION = "1.18.0";
+const BRIDGE_VERSION = "1.18.1";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -1204,7 +1208,20 @@ function withExclusiveGate(project, callback) {
     } catch (error) {
       if (!error || error.code !== "EEXIST") throw error;
       const existing = readJsonFile(file);
-      if (!existing || !isProcessAlive(existing.pid)) {
+      if (!existing) {
+        let stat = null;
+        try {
+          stat = fs.statSync(file);
+        } catch {}
+        if (!stat) continue;
+        if (Date.now() - stat.mtimeMs < PARTIAL_LOCK_GRACE_MS) {
+          sleepSync(20);
+          continue;
+        }
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      if (!isProcessAlive(existing.pid)) {
         fs.rmSync(file, { force: true });
         continue;
       }
@@ -5943,8 +5960,20 @@ function acquireGoalLock(project, options = {}) {
     } catch (error) {
       if (!error || error.code !== "EEXIST") throw error;
       const existing = readJsonFile(file);
-      const stale = !existing || !isProcessAlive(existing.pid);
-      if (stale) {
+      if (!existing) {
+        let stat = null;
+        try {
+          stat = fs.statSync(file);
+        } catch {}
+        if (!stat) continue;
+        if (Date.now() - stat.mtimeMs < PARTIAL_LOCK_GRACE_MS) {
+          sleepSync(20);
+          continue;
+        }
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      if (!isProcessAlive(existing.pid)) {
         fs.rmSync(file, { force: true });
         continue;
       }
