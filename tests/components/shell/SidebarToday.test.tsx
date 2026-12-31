@@ -131,8 +131,9 @@ describe("sidebar Today label", () => {
       .getAllByRole("button")
       .map((button) => button.textContent);
     expect(labels).toEqual(
-      expect.arrayContaining(["nav.skills", "nav.plugins", "nav.prompts"]),
+      expect.arrayContaining(["nav.skills", "nav.prompts", "nav.collab"]),
     );
+    expect(screen.queryByRole("button", { name: "nav.plugins" })).toBeNull();
     expect(screen.queryByRole("button", { name: "MCP" })).toBeNull();
     expect(screen.queryByRole("button", { name: "nav.sessions" })).toBeNull();
     expect(screen.queryByRole("button", { name: /nav\.usage/ })).toBeNull();

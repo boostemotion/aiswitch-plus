@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,11 +13,16 @@ const BRIDGE = path.resolve(
 
 const MOCK_PI = `
 import fs from 'node:fs';
+import path from 'node:path';
 const args = process.argv.slice(2);
 const pidFile = process.env.MOCK_PI_PID_FILE;
-if (pidFile) fs.appendFileSync(pidFile, JSON.stringify({ pid: process.pid, args }) + '\\n');
+if (pidFile) fs.appendFileSync(pidFile, JSON.stringify({ pid: process.pid, args, cwd: process.cwd() }) + '\\n');
 const argsLog = process.env.MOCK_PI_ARGS_LOG;
-if (argsLog) fs.appendFileSync(argsLog, JSON.stringify({ args }) + '\\n');
+if (argsLog) {
+  const sessionIdIndex = args.indexOf('--session-id');
+  const sessionId = sessionIdIndex >= 0 ? args[sessionIdIndex + 1] : '';
+  fs.appendFileSync(argsLog, JSON.stringify({ args, cwd: process.cwd(), sessionId }) + '\\n');
+}
 const task = args[args.length - 1] || '';
 const isGoalVerifierTask = task.includes('[aiswitch-collab Goal verifier phase]');
 const isGoalReviewerTask = task.includes('[aiswitch-collab Goal reviewer phase');
@@ -26,6 +31,51 @@ if (isGoalVerifierTask && task.includes('MOCK_VERDICT_FALLBACK_PRIMARY_PASS') &&
   console.log('GOAL_VERDICT: PASS');
   console.error('MOCK_PI_FAILURE: primary attempt failed after pass decoy');
   process.exit(7);
+}
+if (!isGoalVerifierTask && !isGoalReviewerTask && task.includes('MOCK_WRITE_FILE:')) {
+  const marker = 'MOCK_WRITE_FILE:';
+  for (const line of task.split(String.fromCharCode(10))) {
+    const markerIndex = line.indexOf(marker);
+    if (markerIndex < 0) continue;
+    const writeSpec = line.slice(markerIndex + marker.length).trim();
+    const sep = writeSpec.indexOf('::');
+    const rel = sep >= 0 ? writeSpec.slice(0, sep).trim() : 'worktree-created.txt';
+    const content = sep >= 0 ? writeSpec.slice(sep + 2).trim() : (writeSpec || 'created');
+    const target = path.join(process.cwd(), rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content + String.fromCharCode(10));
+  }
+}
+if (!isGoalVerifierTask && !isGoalReviewerTask && task.includes('MOCK_BARRIER:')) {
+  const marker = 'MOCK_BARRIER:';
+  const markerIndex = task.indexOf(marker);
+  const barrierSpec = task
+    .slice(markerIndex + marker.length)
+    .split(String.fromCharCode(10))[0]
+    .trim();
+  const sep = barrierSpec.indexOf('::');
+  const name = (sep >= 0 ? barrierSpec.slice(0, sep) : barrierSpec).trim();
+  const total = sep >= 0 ? Number(barrierSpec.slice(sep + 2).trim()) || 2 : 2;
+  const barrierDir = process.env.MOCK_PI_BARRIER_DIR;
+  if (barrierDir && name) {
+    fs.mkdirSync(barrierDir, { recursive: true });
+    const markerFile = path.join(
+      barrierDir,
+      name + '-' + process.pid + '-' + Math.random().toString(36).slice(2) + '.marker',
+    );
+    fs.writeFileSync(markerFile, '1');
+    const timeout = Number(process.env.MOCK_PI_BARRIER_TIMEOUT_MS || 6000);
+    const started = Date.now();
+    while (true) {
+      const count = fs.readdirSync(barrierDir).filter((file) => file.startsWith(name + '-')).length;
+      if (count >= total) break;
+      if (Date.now() - started > timeout) {
+        console.error('MOCK_PI_BARRIER_TIMEOUT:' + name + ':' + count + '/' + total);
+        process.exit(9);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
 }
 const sleepMs = Number(process.env.MOCK_PI_SLEEP_MS || 0);
 if (sleepMs > 0) await new Promise((resolve) => setTimeout(resolve, sleepMs));
@@ -205,6 +255,8 @@ function makeWorkspace() {
     "MOCK_REVIEWER_SLOW_MS",
     "MOCK_PI_REVIEWER_SLOW_ONCE_FILE",
     "AISWITCH_COLLAB_SHUTDOWN_DRY_RUN",
+    "MOCK_PI_BARRIER_DIR",
+    "MOCK_PI_BARRIER_TIMEOUT_MS",
     "AISWITCH_COLLAB_FALLBACK_DELAY_MS",
     "MOCK_PI_SLOW_MS",
     "PI_CODING_AGENT_DIR",
@@ -221,6 +273,43 @@ function makeWorkspace() {
   // Never allow any test to invoke a real OS shutdown command.
   env.AISWITCH_COLLAB_SHUTDOWN_DRY_RUN = "1";
   return { root, project, mockPi, mockWake, env };
+}
+
+function createGitRepoWorkspace(initialFiles: Record<string, string> = {}) {
+  const workspace = makeWorkspace();
+  const { project, env } = workspace;
+  const gitExec = (args: string[], cwd = project) =>
+    spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      windowsHide: true,
+    });
+  const git = (args: string[], cwd = project) => {
+    const result = gitExec(args, cwd);
+    if (result.status !== 0) {
+      throw new Error(
+        `git ${args.join(" ")} failed: ${result.stderr || result.stdout}`,
+      );
+    }
+    return String(result.stdout || "").trim();
+  };
+  git(["init", "-q"]);
+  git(["symbolic-ref", "HEAD", "refs/heads/main"]);
+  git(["config", "user.name", "AI Switch Test"]);
+  git(["config", "user.email", "aiswitch-test@local"]);
+  const files: Record<string, string> = {
+    "README.md": "# temp git repo\n",
+    ...initialFiles,
+  };
+  for (const [relative, content] of Object.entries(files)) {
+    const target = path.join(project, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, "utf8");
+  }
+  git(["add", "-A"]);
+  git(["commit", "-q", "-m", "initial commit"]);
+  return { ...workspace, git, gitExec };
 }
 
 function projectKey(project: string) {
@@ -270,12 +359,7 @@ function readState(root: string, project: string, role = "coder") {
 }
 
 function goalStateFile(root: string, project: string) {
-  return path.join(
-    root,
-    "projects",
-    "goals",
-    `${projectKey(project)}.json`,
-  );
+  return path.join(root, "projects", "goals", `${projectKey(project)}.json`);
 }
 
 function readGoalStateFile(root: string, project: string) {
@@ -301,6 +385,61 @@ async function waitForGoal(
       }
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for goal ${goalId}; last=${JSON.stringify(last)}`,
+  );
+}
+
+async function waitForGoalWithMetrics(
+  root: string,
+  project: string,
+  goalId: string,
+  predicate: (goal: any) => boolean,
+  timeoutMs = 30000,
+) {
+  const terminalTaskStatuses = new Set([
+    "done",
+    "failed",
+    "cancelled",
+    "blocked",
+    "skipped",
+    "needs_decision",
+  ]);
+  const started = Date.now();
+  let maxActiveTasks = 0;
+  let maxRunningWorktreeEntries = 0;
+  let last: any = null;
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const state = readGoalStateFile(root, project);
+      const goal = state.goals.find((item: any) => item.goalId === goalId);
+      if (goal) {
+        last = goal;
+        const activeTasks = goal.tasks.filter(
+          (task: any) =>
+            !terminalTaskStatuses.has(task.status) &&
+            task.worktree &&
+            task.worktree.status === "active",
+        ).length;
+        maxActiveTasks = Math.max(maxActiveTasks, activeTasks);
+        const runningWorktreeEntries = readQueueEntries(root, project).filter(
+          (entry: any) => entry.worktreeId && entry.status === "running",
+        ).length;
+        maxRunningWorktreeEntries = Math.max(
+          maxRunningWorktreeEntries,
+          runningWorktreeEntries,
+        );
+        if (predicate(goal)) {
+          return {
+            goal,
+            maxActiveTasks,
+            maxRunningWorktreeEntries,
+          };
+        }
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(
     `Timed out waiting for goal ${goalId}; last=${JSON.stringify(last)}`,
@@ -506,17 +645,130 @@ function goalBriefPhase(brief: string) {
   return best?.phase || "";
 }
 
-afterEach(() => {
+function collectWorkspaceRunnerPids(dir: string): number[] {
+  const pids = new Set<number>();
+  const collectFromJson = (folder: string, extension: string) => {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(folder);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.endsWith(extension)) continue;
+      try {
+        const record = JSON.parse(
+          fs.readFileSync(path.join(folder, name), "utf8"),
+        );
+        const pid = Number(record?.runnerPid ?? record?.pid);
+        if (
+          Number.isInteger(pid) &&
+          pid > 0 &&
+          pid !== process.pid &&
+          processAlive(pid)
+        ) {
+          pids.add(pid);
+        }
+      } catch {}
+    }
+  };
+  collectFromJson(path.join(dir, "jobs"), ".json");
+  collectFromJson(path.join(dir, "locks"), ".lock");
+  return [...pids];
+}
+
+function terminateWorkspaceRunner(pid: number, force = false) {
+  if (pid === process.pid || !processAlive(pid)) return;
+  try {
+    if (process.platform === "win32") {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 5000,
+      });
+    } else if (force) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    } else {
+      try {
+        process.kill(-pid, "SIGTERM");
+      } catch {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
+async function cleanupTempDir(dir: string) {
+  // Prefer letting recently finished detached runners exit on their own so
+  // their final mailbox/queue writes complete before the directory vanishes.
+  const waitStart = Date.now();
+  let alive = collectWorkspaceRunnerPids(dir);
+  while (alive.length > 0 && Date.now() - waitStart < 600) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    alive = collectWorkspaceRunnerPids(dir);
+  }
+  for (const pid of alive) terminateWorkspaceRunner(pid);
+  if (alive.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    for (const pid of collectWorkspaceRunnerPids(dir)) {
+      terminateWorkspaceRunner(pid, true);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error: any) {
+      if (error?.code === "ENOENT") return;
+      if (
+        attempt % 5 === 4 ||
+        (error?.code !== "ENOTEMPTY" &&
+          error?.code !== "EBUSY" &&
+          error?.code !== "EPERM")
+      ) {
+        for (const pid of collectWorkspaceRunnerPids(dir)) {
+          terminateWorkspaceRunner(pid, true);
+        }
+      }
+      if (
+        error?.code !== "ENOTEMPTY" &&
+        error?.code !== "EBUSY" &&
+        error?.code !== "EPERM"
+      ) {
+        console.warn(
+          `[collabWorker.test] cleanup stopped for ${dir}: ${error?.code || error}`,
+        );
+        return;
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(500, 100 + attempt * 20)),
+      );
+    }
+  }
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch (error: any) {
+    // Never fail a test run because a dying detached runner still holds a
+    // transient file; surface the residual directory instead of hiding it.
+    console.warn(
+      `[collabWorker.test] residual temp directory ${dir}: ${error?.code || error}`,
+    );
+  }
+}
+
+afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) {
-      fs.rmSync(dir, {
-        recursive: true,
-        force: true,
-        maxRetries: 20,
-        retryDelay: 100,
-      });
-    }
+    if (dir) await cleanupTempDir(dir);
   }
 });
 
@@ -1744,12 +1996,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     for (const flag of ["--version", "version"]) {
       const versioned = runBridge(root, [flag], env);
       expect(versioned.result.status).toBe(0);
-      expect(versioned.json).toEqual({ bridgeVersion: "1.17.0" });
+      expect(versioned.json).toEqual({ bridgeVersion: "1.18.0" });
     }
 
     const emptyStatus = runBridge(root, ["status", "--project", project], env);
     expect(emptyStatus.result.status).toBe(0);
-    expect(emptyStatus.json.bridgeVersion).toBe("1.17.0");
+    expect(emptyStatus.json.bridgeVersion).toBe("1.18.0");
     expect(emptyStatus.json.worker).toBeNull();
 
     const sent = send(
@@ -1763,7 +2015,7 @@ describe("aiswitch-collab worker bridge v2", () => {
 
     const status = runBridge(root, ["status", "--project", project], env);
     expect(status.result.status).toBe(0);
-    expect(status.json.bridgeVersion).toBe("1.17.0");
+    expect(status.json.bridgeVersion).toBe("1.18.0");
     expect(status.json.version).toBe(1);
   });
 
@@ -4716,9 +4968,11 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(listed.result.status).toBe(0);
     expect(listed.json.ok).toBe(true);
     expect(listed.json.goalCount).toBe(3);
-    expect(
-      listed.json.goals.map((item: any) => item.goalId),
-    ).toEqual(["goal-alpha", "goal-null", "goal-tz"]);
+    expect(listed.json.goals.map((item: any) => item.goalId)).toEqual([
+      "goal-alpha",
+      "goal-null",
+      "goal-tz",
+    ]);
     const alphaSummary = listed.json.goals.find(
       (item: any) => item.goalId === "goal-alpha",
     );
@@ -4823,7 +5077,10 @@ describe("aiswitch-collab worker bridge v2", () => {
       ],
     });
     const expectFailure = (spec: unknown, code?: string) => {
-      const result = runSpec(`bad-${Math.random().toString(16).slice(2)}.json`, spec);
+      const result = runSpec(
+        `bad-${Math.random().toString(16).slice(2)}.json`,
+        spec,
+      );
       expect(result.result.status).toBe(2);
       expect(result.json?.ok).toBe(false);
       if (code) expect(result.json.code).toBe(code);
@@ -4858,70 +5115,106 @@ describe("aiswitch-collab worker bridge v2", () => {
     expectFailure({ ...baseSpec(), title: "  " }, "INVALID_GOAL_SPEC");
     expectFailure({ ...baseSpec(), objective: "" }, "INVALID_GOAL_SPEC");
     expectFailure({ ...baseSpec(), tasks: [] }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], role: "not-a-role" }],
-    }, "UNKNOWN_ROLE");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [baseSpec().tasks[0], baseSpec().tasks[0]],
-    }, "DUPLICATE_TASK_ID");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], dependsOn: ["missing"] }],
-    }, "DEPENDENCY_NOT_FOUND");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], dependsOn: ["t1"] }],
-    }, "DEPENDENCY_CYCLE");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [
-        { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
-        { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t1"] },
-      ],
-    }, "DEPENDENCY_CYCLE");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [
-        { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
-        { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t2"] },
-      ],
-    }, "DEPENDENCY_CYCLE");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [
-        {
-          ...baseSpec().tasks[0],
-          taskId: "t1",
-          dependsOn: ["t2", "t2"],
-        },
-        { ...baseSpec().tasks[0], taskId: "t2" },
-      ],
-    }, "INVALID_GOAL_SPEC");
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], role: "not-a-role" }],
+      },
+      "UNKNOWN_ROLE",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [baseSpec().tasks[0], baseSpec().tasks[0]],
+      },
+      "DUPLICATE_TASK_ID",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], dependsOn: ["missing"] }],
+      },
+      "DEPENDENCY_NOT_FOUND",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], dependsOn: ["t1"] }],
+      },
+      "DEPENDENCY_CYCLE",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [
+          { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
+          { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t1"] },
+        ],
+      },
+      "DEPENDENCY_CYCLE",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [
+          { ...baseSpec().tasks[0], taskId: "t1", dependsOn: ["t2"] },
+          { ...baseSpec().tasks[0], taskId: "t2", dependsOn: ["t2"] },
+        ],
+      },
+      "DEPENDENCY_CYCLE",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [
+          {
+            ...baseSpec().tasks[0],
+            taskId: "t1",
+            dependsOn: ["t2", "t2"],
+          },
+          { ...baseSpec().tasks[0], taskId: "t2" },
+        ],
+      },
+      "INVALID_GOAL_SPEC",
+    );
 
     for (const acceptance of ["", "   ", [], ["ok", ""], ["ok", 3]]) {
-      expectFailure({
-        ...baseSpec(),
-        tasks: [{ ...baseSpec().tasks[0], acceptance }],
-      }, "INVALID_GOAL_SPEC");
+      expectFailure(
+        {
+          ...baseSpec(),
+          tasks: [{ ...baseSpec().tasks[0], acceptance }],
+        },
+        "INVALID_GOAL_SPEC",
+      );
     }
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], tier: "T5" }],
-    }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], maxRetries: -1 }],
-    }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], maxRetries: 1.5 }],
-    }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      tasks: [{ ...baseSpec().tasks[0], optional: "yes" }],
-    }, "INVALID_GOAL_SPEC");
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], tier: "T5" }],
+      },
+      "INVALID_GOAL_SPEC",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], maxRetries: -1 }],
+      },
+      "INVALID_GOAL_SPEC",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], maxRetries: 1.5 }],
+      },
+      "INVALID_GOAL_SPEC",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        tasks: [{ ...baseSpec().tasks[0], optional: "yes" }],
+      },
+      "INVALID_GOAL_SPEC",
+    );
 
     for (const allowedPaths of [
       [],
@@ -4933,16 +5226,22 @@ describe("aiswitch-collab worker bridge v2", () => {
       [""],
       ["a\nb"],
     ]) {
-      expectFailure({
-        ...baseSpec(),
-        tasks: [{ ...baseSpec().tasks[0], allowedPaths }],
-      }, "INVALID_PATH_PATTERN");
+      expectFailure(
+        {
+          ...baseSpec(),
+          tasks: [{ ...baseSpec().tasks[0], allowedPaths }],
+        },
+        "INVALID_PATH_PATTERN",
+      );
     }
     for (const forbiddenPaths of [["/etc/passwd"], ["../x"], [""]]) {
-      expectFailure({
-        ...baseSpec(),
-        tasks: [{ ...baseSpec().tasks[0], forbiddenPaths }],
-      }, "INVALID_PATH_PATTERN");
+      expectFailure(
+        {
+          ...baseSpec(),
+          tasks: [{ ...baseSpec().tasks[0], forbiddenPaths }],
+        },
+        "INVALID_PATH_PATTERN",
+      );
     }
 
     for (const deadline of [
@@ -4953,18 +5252,27 @@ describe("aiswitch-collab worker bridge v2", () => {
     ]) {
       expectFailure({ ...baseSpec(), deadline }, "INVALID_DEADLINE");
     }
-    expectFailure({
-      ...baseSpec(),
-      stopPolicy: { pendingAtDeadline: "bogus" },
-    }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      stopPolicy: { waitForRunning: "yes" },
-    }, "INVALID_GOAL_SPEC");
-    expectFailure({
-      ...baseSpec(),
-      decisionPolicy: { onDecisionRequired: "ask" },
-    }, "INVALID_GOAL_SPEC");
+    expectFailure(
+      {
+        ...baseSpec(),
+        stopPolicy: { pendingAtDeadline: "bogus" },
+      },
+      "INVALID_GOAL_SPEC",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        stopPolicy: { waitForRunning: "yes" },
+      },
+      "INVALID_GOAL_SPEC",
+    );
+    expectFailure(
+      {
+        ...baseSpec(),
+        decisionPolicy: { onDecisionRequired: "ask" },
+      },
+      "INVALID_GOAL_SPEC",
+    );
 
     // No invalid spec may create or overwrite goal state.
     expect(fs.existsSync(goalStateFile(root, project))).toBe(false);
@@ -5071,12 +5379,9 @@ describe("aiswitch-collab worker bridge v2", () => {
       env,
     );
     expect(unsupportedResult.result.status).toBe(2);
-    expect(unsupportedResult.json.code).toBe(
-      "UNSUPPORTED_GOAL_STATE_VERSION",
-    );
+    expect(unsupportedResult.json.code).toBe("UNSUPPORTED_GOAL_STATE_VERSION");
     expect(fs.readFileSync(statePath, "utf8")).toBe(unsupported);
   });
-
 
   it("goal start dispatches a DAG through the queue, sends one final wake, and keeps status/list read-only", async () => {
     const { root, project, env, mockWake } = makeWorkspace();
@@ -5189,11 +5494,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(status.result.status).toBe(0);
     expect(status.json.goal.status).toBe("completed");
     expect(status.json.taskCounts.done).toBe(3);
-    const list = runBridge(
-      root,
-      ["goal", "list", "--project", project],
-      env,
-    );
+    const list = runBridge(root, ["goal", "list", "--project", project], env);
     expect(list.result.status).toBe(0);
     expect(list.json.goalCount).toBe(1);
     expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(before);
@@ -5221,7 +5522,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(root, project, env, {
         goalId: "goal-fail",
         title: "Goal failure",
-        objective: "Failed dependency blocks dependents, independent task continues",
+        objective:
+          "Failed dependency blocks dependents, independent task continues",
         tasks: [
           {
             taskId: "f1",
@@ -5284,15 +5586,15 @@ describe("aiswitch-collab worker bridge v2", () => {
     const briefs = calls.map((call: any) =>
       String(call.args[call.args.length - 1] || ""),
     );
-    expect(briefs.some((brief: string) => brief.includes("Goal task: f1"))).toBe(
-      true,
-    );
-    expect(briefs.some((brief: string) => brief.includes("Goal task: f2"))).toBe(
-      false,
-    );
-    expect(briefs.some((brief: string) => brief.includes("Goal task: f3"))).toBe(
-      true,
-    );
+    expect(
+      briefs.some((brief: string) => brief.includes("Goal task: f1")),
+    ).toBe(true);
+    expect(
+      briefs.some((brief: string) => brief.includes("Goal task: f2")),
+    ).toBe(false);
+    expect(
+      briefs.some((brief: string) => brief.includes("Goal task: f3")),
+    ).toBe(true);
 
     const wakeEntries = readWakeLog(wakeLog);
     expect(wakeEntries).toHaveLength(1);
@@ -5435,12 +5737,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     const briefs = calls.map((call: any) =>
       String(call.args[call.args.length - 1] || ""),
     );
-    expect(briefs.some((brief: string) => brief.includes("Goal task: d1"))).toBe(
-      false,
-    );
-    expect(briefs.some((brief: string) => brief.includes("Goal task: d2"))).toBe(
-      false,
-    );
+    expect(
+      briefs.some((brief: string) => brief.includes("Goal task: d1")),
+    ).toBe(false);
+    expect(
+      briefs.some((brief: string) => brief.includes("Goal task: d2")),
+    ).toBe(false);
     expect(readWakeLog(wakeLog)).toHaveLength(1);
     expect(wakePrompt(readWakeLog(wakeLog)[0])).toContain("needs_decision=1");
   });
@@ -5510,15 +5812,15 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(midGoal.status).toBe("running");
     const midQueue = readQueueEntries(root, project);
-    expect(midQueue.find((entry: any) => entry.goalTaskId === "t1").status).toBe(
-      "running",
-    );
-    expect(midQueue.find((entry: any) => entry.goalTaskId === "t3").status).toBe(
+    expect(
+      midQueue.find((entry: any) => entry.goalTaskId === "t1").status,
+    ).toBe("running");
+    expect(
+      midQueue.find((entry: any) => entry.goalTaskId === "t3").status,
+    ).toBe("pending");
+    expect(midGoal.tasks.find((task: any) => task.taskId === "t3").status).toBe(
       "pending",
     );
-    expect(
-      midGoal.tasks.find((task: any) => task.taskId === "t3").status,
-    ).toBe("pending");
 
     const goal = await waitForGoal(
       root,
@@ -5694,7 +5996,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       "projects",
       `${projectKey(project)}.queue.json`,
     );
-    fs.writeFileSync(queueFile, `${JSON.stringify([queueEntry], null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify([queueEntry], null, 2)}\n`,
+      "utf8",
+    );
 
     // A normal queue activity triggers dispatchQueue but must not dispatch the expired Goal entry.
     const enqueued = runBridge(
@@ -5796,7 +6102,8 @@ describe("aiswitch-collab worker bridge v2", () => {
     const goal = state.goals.find((item: any) => item.goalId === "goal-resume");
     goal.status = "running";
     goal.startedAt = new Date().toISOString();
-    const task = (id: string) => goal.tasks.find((item: any) => item.taskId === id);
+    const task = (id: string) =>
+      goal.tasks.find((item: any) => item.taskId === id);
     task("t1").status = "running";
     task("t1").queueId = "q-done-1";
     task("t1").jobId = "job-done-1";
@@ -5998,7 +6305,6 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(secondGoal.tasks[0].status).toBe("done");
   });
 
-
   it("goal start maps cancelled queue tasks to cancelled Goal tasks", async () => {
     const { root, project, env, mockWake } = makeWorkspace();
     const argsLog = path.join(root, "goal-cancel-args.log");
@@ -6117,7 +6423,6 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(readWakeLog(wakeLog)).toHaveLength(1);
   });
 
-
   it("goal deadline keep parks queued-pending tasks without suppressing normal queue batch wakes", async () => {
     const { root, project, env, mockWake } = makeWorkspace();
     const argsLog = path.join(root, "goal-keep-args.log");
@@ -6132,7 +6437,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(root, project, env, {
         goalId: "goal-keep-queue",
         title: "Goal keep queue",
-        objective: "Keep pending queued task at deadline without blocking non-goal wake",
+        objective:
+          "Keep pending queued task at deadline without blocking non-goal wake",
         deadline: new Date(Date.now() + 400).toISOString(),
         stopPolicy: {
           pendingAtDeadline: "keep",
@@ -6169,12 +6475,12 @@ describe("aiswitch-collab worker bridge v2", () => {
     const initial = readGoalStateFile(root, project).goals.find(
       (item: any) => item.goalId === "goal-keep-queue",
     );
-    expect(
-      initial.tasks.find((task: any) => task.taskId === "t1").status,
-    ).toBe("running");
-    expect(
-      initial.tasks.find((task: any) => task.taskId === "t2").status,
-    ).toBe("pending");
+    expect(initial.tasks.find((task: any) => task.taskId === "t1").status).toBe(
+      "running",
+    );
+    expect(initial.tasks.find((task: any) => task.taskId === "t2").status).toBe(
+      "pending",
+    );
     const initialQueue = readQueueEntries(root, project);
     expect(
       initialQueue.find((entry: any) => entry.goalTaskId === "t2").status,
@@ -6222,7 +6528,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     }
     const wakeEntries = readWakeLog(wakeLog);
     expect(wakeEntries).toHaveLength(2);
-    expect(wakePrompt(wakeEntries[1])).toContain("Queue batch completion event");
+    expect(wakePrompt(wakeEntries[1])).toContain(
+      "Queue batch completion event",
+    );
     expect(wakePrompt(wakeEntries[1])).toContain(normalQueueId);
     expect(wakePrompt(wakeEntries[1])).not.toContain("Goal task: t2");
 
@@ -6237,9 +6545,7 @@ describe("aiswitch-collab worker bridge v2", () => {
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => String(JSON.parse(line).args.at(-1) || ""));
-    expect(
-      briefs.some((brief) => brief.includes("Goal task: t2")),
-    ).toBe(false);
+    expect(briefs.some((brief) => brief.includes("Goal task: t2"))).toBe(false);
   });
 
   it("goal start and queue list dispatch an existing unexpired pending Goal queue entry after restart", async () => {
@@ -6371,8 +6677,12 @@ describe("aiswitch-collab worker bridge v2", () => {
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => String(JSON.parse(line).args.at(-1) || ""));
-    expect(briefs.filter((brief) => brief.includes("goal-pending-1"))).toHaveLength(1);
-    expect(briefs.filter((brief) => brief.includes("goal-pending-2"))).toHaveLength(1);
+    expect(
+      briefs.filter((brief) => brief.includes("goal-pending-1")),
+    ).toHaveLength(1);
+    expect(
+      briefs.filter((brief) => brief.includes("goal-pending-2")),
+    ).toHaveLength(1);
   });
 
   it("goal deadline final report uses latest terminal queue state", async () => {
@@ -6565,7 +6875,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(help.result.stdout).toContain("stored-only");
 
     const state = readGoalStateFile(root, project);
-    const goal = state.goals.find((item: any) => item.goalId === "goal-advance");
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-advance",
+    );
     goal.status = "running";
     goal.tasks[0].status = "failed";
     fs.writeFileSync(
@@ -6737,7 +7049,6 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(finished.wakeFinishedAt).toBeTruthy();
   });
 
-
   it("M3 T0/T1/T4 work tasks and explicit read-only roles skip auto verifier and reviewer stages", async () => {
     const { root, project, env } = makeWorkspace();
     const argsLog = path.join(root, "m3-tier-basic-args.log");
@@ -6746,7 +7057,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(root, project, env, {
         goalId: "goal-m3-basic",
         title: "M3 tier basics",
-        objective: "No automatic verifier/reviewer for T0/T1/T4 or explicit read-only roles",
+        objective:
+          "No automatic verifier/reviewer for T0/T1/T4 or explicit read-only roles",
         tasks: [
           {
             taskId: "t0",
@@ -6829,9 +7141,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(calls).toHaveLength(6);
     const entries = readQueueEntries(root, project);
     expect(entries).toHaveLength(6);
-    expect(entries.every((entry: any) => entry.goalPhase === "implementation")).toBe(
-      true,
-    );
+    expect(
+      entries.every((entry: any) => entry.goalPhase === "implementation"),
+    ).toBe(true);
     expect(
       entries.some((entry: any) =>
         ["verifier", "reviewer", "rework"].includes(entry.goalPhase),
@@ -6918,9 +7230,15 @@ describe("aiswitch-collab worker bridge v2", () => {
       "verifier",
       "reviewer",
     ]);
-    const implEntry = entries.find((entry: any) => entry.goalPhase === "implementation");
-    const verifierEntry = entries.find((entry: any) => entry.goalPhase === "verifier");
-    const reviewerEntry = entries.find((entry: any) => entry.goalPhase === "reviewer");
+    const implEntry = entries.find(
+      (entry: any) => entry.goalPhase === "implementation",
+    );
+    const verifierEntry = entries.find(
+      (entry: any) => entry.goalPhase === "verifier",
+    );
+    const reviewerEntry = entries.find(
+      (entry: any) => entry.goalPhase === "reviewer",
+    );
     expect(implEntry.role).toBe("coder-backend");
     expect(implEntry.accessMode).toBe("exclusive");
     expect(verifierEntry.role).toBe("verifier");
@@ -6963,12 +7281,18 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(dependentIndex).toBeGreaterThan(reviewerIndex);
     expect(briefs[verifierIndex]).toContain("GOAL_VERDICT: PASS");
     expect(briefs[verifierIndex]).toContain("GOAL_VERDICT: FAIL");
-    expect(briefs[verifierIndex]).not.toContain("IMPLEMENTATION_SECRET_SUMMARY");
+    expect(briefs[verifierIndex]).not.toContain(
+      "IMPLEMENTATION_SECRET_SUMMARY",
+    );
     expect(briefs[reviewerIndex]).toContain("blind independent review");
     expect(briefs[reviewerIndex]).toContain("Blind review boundary");
-    expect(briefs[reviewerIndex]).not.toContain("IMPLEMENTATION_SECRET_SUMMARY");
+    expect(briefs[reviewerIndex]).not.toContain(
+      "IMPLEMENTATION_SECRET_SUMMARY",
+    );
 
-    expect(goal.finalReport.tasks.find((task: any) => task.taskId === "t1")).toMatchObject({
+    expect(
+      goal.finalReport.tasks.find((task: any) => task.taskId === "t1"),
+    ).toMatchObject({
       tier: "T2",
       round: 0,
       maxReworkRounds: 1,
@@ -7014,7 +7338,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-vrework"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-t2-vrework",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -7081,7 +7412,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-rrework"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-t2-rrework",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -7104,9 +7442,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(t1.reviewHistory[0].verdict).toBe("FAIL");
     expect(t1.reviewHistory[1].verdict).toBe("PASS");
     expect(t1.verificationHistory).toHaveLength(2);
-    expect(t1.verificationHistory.every((item: any) => item.verdict === "PASS")).toBe(
-      true,
-    );
+    expect(
+      t1.verificationHistory.every((item: any) => item.verdict === "PASS"),
+    ).toBe(true);
     const briefs = fs
       .readFileSync(argsLog, "utf8")
       .trim()
@@ -7164,7 +7502,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-missing"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-t2-missing",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -7220,7 +7565,13 @@ describe("aiswitch-collab worker bridge v2", () => {
     const fixedSend = send(
       root,
       project,
-      ["--role", "reviewer", "--prompt", "TASK_OK fixed reviewer baseline", "--no-wake"],
+      [
+        "--role",
+        "reviewer",
+        "--prompt",
+        "TASK_OK fixed reviewer baseline",
+        "--no-wake",
+      ],
       env,
     );
     expect(fixedSend.result.status).toBe(0);
@@ -7280,7 +7631,9 @@ describe("aiswitch-collab worker bridge v2", () => {
       "verifier",
       "reviewer",
     ]);
-    const reviewerEntry = entries.find((entry: any) => entry.goalPhase === "reviewer");
+    const reviewerEntry = entries.find(
+      (entry: any) => entry.goalPhase === "reviewer",
+    );
     expect(reviewerEntry.isolated).toBe(true);
     const reviewerJob = readJob(root, reviewerEntry.jobId);
     expect(reviewerJob.isolated).toBe(true);
@@ -7475,7 +7828,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(second.root, second.project, second.env, {
         goalId: "goal-m3-stored-only",
         title: "M3 stored-only fields",
-        objective: "T1 optional failure still blocks dependent; shutdown policy not executed",
+        objective:
+          "T1 optional failure still blocks dependent; shutdown policy not executed",
         stopPolicy: {
           pendingAtDeadline: "skip",
           waitForRunning: false,
@@ -7505,7 +7859,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const secondStart = runBridge(
       second.root,
-      ["goal", "start", "--project", second.project, "--goal-id", "goal-m3-stored-only"],
+      [
+        "goal",
+        "start",
+        "--project",
+        second.project,
+        "--goal-id",
+        "goal-m3-stored-only",
+      ],
       second.env,
     );
     expect(secondStart.result.status).toBe(0);
@@ -7536,7 +7897,10 @@ describe("aiswitch-collab worker bridge v2", () => {
       finishedAt: null,
     });
     expect(storedGoal.finalReport.shutdown.status).toBe("not_authorized");
-    expect(storedGoal.finalReport.tasks.find((task: any) => task.taskId === "f1").maxReworkRounds).toBe(0);
+    expect(
+      storedGoal.finalReport.tasks.find((task: any) => task.taskId === "f1")
+        .maxReworkRounds,
+    ).toBe(0);
   }, 30000);
 
   it("M3 deadline blocks new auto stages and waits for a running verifier before deadline_reached", async () => {
@@ -7570,7 +7934,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(
       runBridge(
         first.root,
-        ["goal", "start", "--project", first.project, "--goal-id", "goal-m3-deadline-impl"],
+        [
+          "goal",
+          "start",
+          "--project",
+          first.project,
+          "--goal-id",
+          "goal-m3-deadline-impl",
+        ],
         first.env,
       ).result.status,
     ).toBe(0);
@@ -7600,7 +7971,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(second.root, second.project, second.env, {
         goalId: "goal-m3-deadline-verifier",
         title: "M3 deadline verifier",
-        objective: "Wait for running verifier then deadline_reached without reviewer",
+        objective:
+          "Wait for running verifier then deadline_reached without reviewer",
         deadline: new Date(Date.now() + 500).toISOString(),
         stopPolicy: {
           pendingAtDeadline: "skip",
@@ -7622,7 +7994,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(
       runBridge(
         second.root,
-        ["goal", "start", "--project", second.project, "--goal-id", "goal-m3-deadline-verifier"],
+        [
+          "goal",
+          "start",
+          "--project",
+          second.project,
+          "--goal-id",
+          "goal-m3-deadline-verifier",
+        ],
         second.env,
       ).result.status,
     ).toBe(0);
@@ -7669,7 +8048,9 @@ describe("aiswitch-collab worker bridge v2", () => {
       }).result.status,
     ).toBe(0);
     const state = readGoalStateFile(root, project);
-    const goal = state.goals.find((item: any) => item.goalId === "goal-m3-resume");
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m3-resume",
+    );
     goal.status = "running";
     goal.startedAt = new Date().toISOString();
     const task = goal.tasks[0];
@@ -7744,7 +8125,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       "projects",
       `${projectKey(project)}.queue.json`,
     );
-    fs.writeFileSync(queueFile, `${JSON.stringify([queueEntry], null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify([queueEntry], null, 2)}\n`,
+      "utf8",
+    );
     const start = runBridge(
       root,
       ["goal", "start", "--project", project, "--goal-id", "goal-m3-resume"],
@@ -7789,7 +8174,8 @@ describe("aiswitch-collab worker bridge v2", () => {
       createGoal(root, project, env, {
         goalId: "goal-m3-t2-impl-rework",
         title: "M3 T2 implementation rework",
-        objective: "Failed implementation auto-reworks once then verifies/reviews",
+        objective:
+          "Failed implementation auto-reworks once then verifies/reviews",
         tasks: [
           {
             taskId: "t1",
@@ -7805,7 +8191,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-t2-impl-rework"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-t2-impl-rework",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -7867,7 +8260,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-verdict-parse"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-verdict-parse",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -8134,7 +8534,11 @@ describe("aiswitch-collab worker bridge v2", () => {
         "projects",
         `${projectKey(project)}.queue.json`,
       );
-      fs.writeFileSync(queueFile, `${JSON.stringify([entry], null, 2)}\n`, "utf8");
+      fs.writeFileSync(
+        queueFile,
+        `${JSON.stringify([entry], null, 2)}\n`,
+        "utf8",
+      );
       const start = runBridge(
         root,
         ["goal", "start", "--project", project, "--goal-id", goalId],
@@ -8170,7 +8574,13 @@ describe("aiswitch-collab worker bridge v2", () => {
     const fixedSend = send(
       root,
       project,
-      ["--role", "reviewer", "--prompt", "TASK_OK fixed reviewer baseline", "--no-wake"],
+      [
+        "--role",
+        "reviewer",
+        "--prompt",
+        "TASK_OK fixed reviewer baseline",
+        "--no-wake",
+      ],
       env,
     );
     expect(fixedSend.result.status).toBe(0);
@@ -8237,7 +8647,8 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     const started = Date.now();
     while (
-      (!fs.existsSync(isolatedLock) || !fs.existsSync(env.MOCK_PI_REVIEWER_SLOW_ONCE_FILE!)) &&
+      (!fs.existsSync(isolatedLock) ||
+        !fs.existsSync(env.MOCK_PI_REVIEWER_SLOW_ONCE_FILE!)) &&
       Date.now() - started < 10000
     ) {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -8245,14 +8656,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(fs.existsSync(isolatedLock)).toBe(true);
     const cancelled = runBridge(
       root,
-      [
-        "queue",
-        "cancel",
-        "--project",
-        project,
-        "--id",
-        reviewerEntry.id,
-      ],
+      ["queue", "cancel", "--project", project, "--id", reviewerEntry.id],
       env,
     );
     expect(cancelled.result.status).toBe(0);
@@ -8352,12 +8756,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(byId("t1").phase).toBe("needs_decision");
     expect(byId("t1").round).toBe(2);
     expect(byId("t1").reworkHistory).toHaveLength(2);
-    expect(byId("t1").reworkHistory.every((item: any) => item.source === "reviewer")).toBe(
-      true,
-    );
+    expect(
+      byId("t1").reworkHistory.every((item: any) => item.source === "reviewer"),
+    ).toBe(true);
     expect(byId("t1").verificationHistory).toHaveLength(3);
     expect(
-      byId("t1").verificationHistory.every((item: any) => item.verdict === "PASS"),
+      byId("t1").verificationHistory.every(
+        (item: any) => item.verdict === "PASS",
+      ),
     ).toBe(true);
     expect(byId("t1").reviewHistory).toHaveLength(3);
     expect(
@@ -8419,7 +8825,14 @@ describe("aiswitch-collab worker bridge v2", () => {
       ).toBe(0);
       const start = runBridge(
         root,
-        ["goal", "start", "--project", project, "--goal-id", `goal-m3-auto-${policy}`],
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          `goal-m3-auto-${policy}`,
+        ],
         env,
       );
       expect(start.result.status).toBe(0);
@@ -8531,7 +8944,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       isolated: false,
     };
     fs.writeFileSync(
-      path.join(pendingWs.root, "projects", `${projectKey(pendingWs.project)}.queue.json`),
+      path.join(
+        pendingWs.root,
+        "projects",
+        `${projectKey(pendingWs.project)}.queue.json`,
+      ),
       `${JSON.stringify([pendingEntry], null, 2)}\n`,
       "utf8",
     );
@@ -8553,9 +8970,10 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     expect(decided.result.status).toBe(0);
     expect(decided.json.status).toBe("needs_decision");
-    const pendingAfter = readGoalStateFile(pendingWs.root, pendingWs.project).goals.find(
-      (item: any) => item.goalId === "goal-m3-decision-auto",
-    );
+    const pendingAfter = readGoalStateFile(
+      pendingWs.root,
+      pendingWs.project,
+    ).goals.find((item: any) => item.goalId === "goal-m3-decision-auto");
     expect(pendingAfter.status).toBe("completed_with_issues");
     expect(pendingAfter.tasks[0].phase).toBe("needs_decision");
     expect(pendingAfter.tasks[1].status).toBe("blocked");
@@ -8613,7 +9031,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       "utf8",
     );
     fs.writeFileSync(
-      path.join(runningWs.root, "projects", `${projectKey(runningWs.project)}.queue.json`),
+      path.join(
+        runningWs.root,
+        "projects",
+        `${projectKey(runningWs.project)}.queue.json`,
+      ),
       `${JSON.stringify(
         [
           {
@@ -8673,7 +9095,10 @@ describe("aiswitch-collab worker bridge v2", () => {
         ],
       }).result.status,
     ).toBe(0);
-    const reviewerState = readGoalStateFile(reviewerWs.root, reviewerWs.project);
+    const reviewerState = readGoalStateFile(
+      reviewerWs.root,
+      reviewerWs.project,
+    );
     const reviewerGoal = reviewerState.goals.find(
       (item: any) => item.goalId === "goal-m3-resume-reviewer",
     );
@@ -8744,7 +9169,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       isolated: true,
     };
     fs.writeFileSync(
-      path.join(reviewerWs.root, "projects", `${projectKey(reviewerWs.project)}.queue.json`),
+      path.join(
+        reviewerWs.root,
+        "projects",
+        `${projectKey(reviewerWs.project)}.queue.json`,
+      ),
       `${JSON.stringify([reviewerEntry], null, 2)}\n`,
       "utf8",
     );
@@ -8855,7 +9284,11 @@ describe("aiswitch-collab worker bridge v2", () => {
       isolated: false,
     };
     fs.writeFileSync(
-      path.join(reworkWs.root, "projects", `${projectKey(reworkWs.project)}.queue.json`),
+      path.join(
+        reworkWs.root,
+        "projects",
+        `${projectKey(reworkWs.project)}.queue.json`,
+      ),
       `${JSON.stringify([reworkEntry], null, 2)}\n`,
       "utf8",
     );
@@ -8984,14 +9417,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     }
     const reportJson = runBridge(
       root,
-      [
-        "goal",
-        "report",
-        "--project",
-        project,
-        "--goal-id",
-        "goal-m3-redact",
-      ],
+      ["goal", "report", "--project", project, "--goal-id", "goal-m3-redact"],
       env,
     );
     expect(reportJson.result.status).toBe(0);
@@ -9053,7 +9479,14 @@ describe("aiswitch-collab worker bridge v2", () => {
     ).toBe(0);
     const start = runBridge(
       root,
-      ["goal", "start", "--project", project, "--goal-id", "goal-m3-launch-fail"],
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m3-launch-fail",
+      ],
       env,
     );
     expect(start.result.status).toBe(0);
@@ -9175,14 +9608,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     const stateBefore = fs.readFileSync(goalStateFile(root, project), "utf8");
     const report = runBridge(
       root,
-      [
-        "goal",
-        "report",
-        "--project",
-        project,
-        "--goal-id",
-        "goal-m4-progress",
-      ],
+      ["goal", "report", "--project", project, "--goal-id", "goal-m4-progress"],
       env,
     );
     expect(report.result.status).toBe(0);
@@ -9253,7 +9679,9 @@ describe("aiswitch-collab worker bridge v2", () => {
       ),
     ).toBe(false);
     const lockFiles = fs.existsSync(path.join(root, "locks"))
-      ? fs.readdirSync(path.join(root, "locks")).filter((name) => name.endsWith(".lock"))
+      ? fs
+          .readdirSync(path.join(root, "locks"))
+          .filter((name) => name.endsWith(".lock"))
       : [];
     expect(lockFiles).toEqual([]);
 
@@ -9266,14 +9694,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(missingId.json.code).toBe("GOAL_ID_REQUIRED");
     const notFound = runBridge(
       root,
-      [
-        "goal",
-        "report",
-        "--project",
-        project,
-        "--goal-id",
-        "missing-goal",
-      ],
+      ["goal", "report", "--project", project, "--goal-id", "missing-goal"],
       env,
     );
     expect(notFound.result.status).toBe(2);
@@ -9489,14 +9910,7 @@ describe("aiswitch-collab worker bridge v2", () => {
     );
     const report = runBridge(
       root,
-      [
-        "goal",
-        "report",
-        "--project",
-        project,
-        "--goal-id",
-        "goal-m4-issues",
-      ],
+      ["goal", "report", "--project", project, "--goal-id", "goal-m4-issues"],
       env,
     );
     expect(report.result.status).toBe(0);
@@ -9586,9 +10000,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     expect(
       skippedBody.nextSteps.some((step: string) => step.includes("s1")),
     ).toBe(true);
-    expect(goal.finalReport.tasks.find((task: any) => task.taskId === "ind").status).toBe(
-      "done",
-    );
+    expect(
+      goal.finalReport.tasks.find((task: any) => task.taskId === "ind").status,
+    ).toBe("done");
   }, 25000);
 
   it("M4 goal report markdown/text render fixed sections without raw log bodies", async () => {
@@ -9696,7 +10110,9 @@ describe("aiswitch-collab worker bridge v2", () => {
     ]) {
       expect(text.result.stdout).toContain(heading);
     }
-    expect(text.result.stdout).not.toContain("RAW_LOG_BODY_SHOULD_NOT_APPEAR_123");
+    expect(text.result.stdout).not.toContain(
+      "RAW_LOG_BODY_SHOULD_NOT_APPEAR_123",
+    );
     expect(fs.readFileSync(goalStateFile(root, project), "utf8")).toBe(
       stateBefore,
     );
@@ -10285,15 +10701,34 @@ console.log(JSON.stringify(out));
       args: ["poweroff", "--no-wall"],
     });
     expect(out.linuxMissing).toMatchObject({ supported: false, program: "" });
-    expect(out.darwin).toMatchObject({ supported: false, program: "", args: [] });
+    expect(out.darwin).toMatchObject({
+      supported: false,
+      program: "",
+      args: [],
+    });
     expect(out.safeBare).toBe(false);
     expect(out.safeAbs).toBe(true);
-    expect(out.should.running).toMatchObject({ ok: false, reason: "not_terminal" });
-    expect(out.should.notRequested).toMatchObject({ ok: false, reason: "not_requested" });
-    expect(out.should.notAuthorized).toMatchObject({ ok: false, reason: "not_authorized" });
+    expect(out.should.running).toMatchObject({
+      ok: false,
+      reason: "not_terminal",
+    });
+    expect(out.should.notRequested).toMatchObject({
+      ok: false,
+      reason: "not_requested",
+    });
+    expect(out.should.notAuthorized).toMatchObject({
+      ok: false,
+      reason: "not_authorized",
+    });
     expect(out.should.allowed).toMatchObject({ ok: true, reason: "allowed" });
-    expect(out.should.pending).toMatchObject({ ok: false, reason: "pending_recovery" });
-    expect(out.should.attempted).toMatchObject({ ok: false, reason: "already_attempted" });
+    expect(out.should.pending).toMatchObject({
+      ok: false,
+      reason: "pending_recovery",
+    });
+    expect(out.should.attempted).toMatchObject({
+      ok: false,
+      reason: "already_attempted",
+    });
     expect(out.dry).toMatchObject({
       status: "dry_run",
       dryRun: true,
@@ -10648,4 +11083,3925 @@ console.log(JSON.stringify({
     );
   }, 20000);
 
+  it("M5 worktree config validates defaults, options, and invalid specs; legacy Goals default shared", async () => {
+    const { root, project, env } = makeWorkspace();
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-default",
+        title: "M5 default shared",
+        objective: "Default remains shared",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    let state = readGoalStateFile(root, project);
+    let goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m5-default",
+    );
+    expect(goal.worktree).toMatchObject({
+      enabled: false,
+      parallelism: "auto",
+      effectiveParallelism: 0,
+      baseRef: "main",
+      mergeToMain: true,
+      sharedDirectories: ["node_modules"],
+      status: "disabled",
+      integrationBranch: "",
+      integrationPath: "",
+    });
+    expect(goal.tasks[0].worktree).toBeNull();
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-valid",
+        title: "M5 valid worktree",
+        objective: "Valid worktree config",
+        worktree: {
+          enabled: true,
+          parallelism: 2,
+          baseRef: "feature/base",
+          mergeToMain: false,
+          sharedDirectories: ["node_modules", "cache-dir"],
+          futureOption: true,
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    state = readGoalStateFile(root, project);
+    goal = state.goals.find((item: any) => item.goalId === "goal-m5-valid");
+    expect(goal.worktree).toMatchObject({
+      enabled: true,
+      parallelism: 2,
+      effectiveParallelism: 2,
+      baseRef: "feature/base",
+      mergeToMain: false,
+      sharedDirectories: ["node_modules", "cache-dir"],
+      status: "pending",
+    });
+
+    const invalidWorktrees: Array<any> = [
+      "enabled",
+      [],
+      123,
+      { enabled: "yes" },
+      { enabled: true, parallelism: 0 },
+      { enabled: true, parallelism: 4 },
+      { enabled: true, parallelism: "2" },
+      { enabled: true, parallelism: "manual" },
+      { enabled: true, baseRef: "" },
+      { enabled: true, baseRef: "bad ref" },
+      { enabled: true, baseRef: "a..b" },
+      { enabled: true, baseRef: "a~b" },
+      { enabled: true, baseRef: "a^b" },
+      { enabled: true, baseRef: "a:b" },
+      { enabled: true, baseRef: "a?b" },
+      { enabled: true, baseRef: "a*b" },
+      { enabled: true, baseRef: "a[b" },
+      { enabled: true, baseRef: "a\\b" },
+      { enabled: true, baseRef: "bad\nref" },
+      { enabled: true, mergeToMain: "yes" },
+      { enabled: true, sharedDirectories: "node_modules" },
+      { enabled: true, sharedDirectories: [""] },
+      { enabled: true, sharedDirectories: ["/abs"] },
+      { enabled: true, sharedDirectories: ["C:\\abs"] },
+      { enabled: true, sharedDirectories: [".."] },
+      { enabled: true, sharedDirectories: ["a/../b"] },
+      { enabled: true, sharedDirectories: ["src-tauri/target"] },
+      { enabled: true, sharedDirectories: [1] },
+      { enabled: true, sharedDirectories: ["*"] },
+      { enabled: true, sharedDirectories: [".git"] },
+      { enabled: true, sharedDirectories: [".git/config"] },
+      { enabled: true, sharedDirectories: ["target"] },
+      { enabled: true, sharedDirectories: ["packages/app/target"] },
+      { enabled: true, sharedDirectories: ["../escape"] },
+      { enabled: true, sharedDirectories: ["\\\\server\\share"] },
+      { enabled: true, sharedDirectories: ["!important"] },
+      { enabled: true, sharedDirectories: ["cache#1"] },
+      { enabled: true, sharedDirectories: ["cache?1"] },
+      { enabled: true, sharedDirectories: ["[cache]"] },
+      { enabled: true, sharedDirectories: ["{cache}"] },
+      { enabled: true, sharedDirectories: ["bad\tname"] },
+    ];
+    for (let index = 0; index < invalidWorktrees.length; index += 1) {
+      const result = createGoal(root, project, env, {
+        goalId: `goal-m5-invalid-${index}`,
+        title: "Invalid worktree",
+        objective: "Invalid worktree config",
+        worktree: invalidWorktrees[index],
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      });
+      expect(
+        result.result.status,
+        JSON.stringify(invalidWorktrees[index]),
+      ).toBe(2);
+      expect(result.json.code).toBe("INVALID_GOAL_SPEC");
+    }
+
+    const legacyWs = makeWorkspace();
+    const legacyStatePath = goalStateFile(legacyWs.root, legacyWs.project);
+    fs.mkdirSync(path.dirname(legacyStatePath), { recursive: true });
+    fs.writeFileSync(
+      legacyStatePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          project: legacyWs.project,
+          goals: [
+            {
+              goalId: "goal-legacy-m5",
+              title: "Legacy shared",
+              objective: "No worktree field",
+              status: "completed",
+              createdAt: "2025-01-01T00:00:00.000Z",
+              updatedAt: "2025-01-01T00:00:00.000Z",
+              tasks: [
+                {
+                  taskId: "t1",
+                  role: "explore",
+                  tier: "T0",
+                  status: "done",
+                  dependsOn: [],
+                },
+              ],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const legacyBefore = fs.readFileSync(legacyStatePath, "utf8");
+    const legacyStatus = runBridge(
+      legacyWs.root,
+      [
+        "goal",
+        "status",
+        "--project",
+        legacyWs.project,
+        "--goal-id",
+        "goal-legacy-m5",
+      ],
+      legacyWs.env,
+    );
+    expect(legacyStatus.result.status).toBe(0);
+    expect(legacyStatus.json.goal.worktree).toMatchObject({
+      enabled: false,
+      status: "disabled",
+      baseRef: "main",
+    });
+    const legacyReport = runBridge(
+      legacyWs.root,
+      [
+        "goal",
+        "report",
+        "--project",
+        legacyWs.project,
+        "--goal-id",
+        "goal-legacy-m5",
+      ],
+      legacyWs.env,
+    );
+    expect(legacyReport.result.status).toBe(0);
+    expect(legacyReport.json.report.worktree).toMatchObject({
+      enabled: false,
+      status: "disabled",
+    });
+    expect(fs.readFileSync(legacyStatePath, "utf8")).toBe(legacyBefore);
+  }, 30000);
+
+  it("M5 worktree runs serial task worktrees, merges into integration, and finally merges locally into main", async () => {
+    const { root, project, env, git, gitExec } = createGitRepoWorkspace();
+    const argsLog = path.join(root, "m5-success-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "900";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-success",
+        title: "M5 success",
+        objective: "Serial worktree lifecycle and local main merge",
+        worktree: {
+          enabled: true,
+          parallelism: "auto",
+          baseRef: "main",
+          mergeToMain: true,
+          sharedDirectories: [],
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            title: "Task one",
+            description: "TASK_SLOW MOCK_WRITE_FILE:feature1.txt::from-t1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["feature1.txt"],
+            acceptance: "write feature1",
+          },
+          {
+            taskId: "t2",
+            title: "Task two",
+            description: "MOCK_WRITE_FILE:feature2.txt::from-t2",
+            role: "coder-backend",
+            tier: "T2",
+            dependsOn: ["t1"],
+            allowedPaths: ["feature2.txt"],
+            acceptance: "write feature2",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m5-success"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const runningEntries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.goalTaskId === "t1" &&
+            entry.goalPhase === "implementation" &&
+            entry.status === "running",
+        ),
+      15000,
+    );
+    const t1Entry = runningEntries.find(
+      (entry) =>
+        entry.goalTaskId === "t1" &&
+        entry.goalPhase === "implementation" &&
+        entry.status === "running",
+    );
+    expect(t1Entry.worktreeId).toBe("t1");
+    expect(t1Entry.branch).toBe("aiswitch/goal-m5-success/task-t1");
+    expect(t1Entry.worktreePath).toContain(
+      path.join(
+        "worktrees",
+        projectKey(project),
+        "goal-m5-success",
+        "tasks",
+        "t1",
+      ),
+    );
+    const t1Job = readJob(root, t1Entry.jobId);
+    expect(t1Job.worktreeId).toBe("t1");
+    expect(t1Job.worktreePath).toBe(t1Entry.worktreePath);
+    expect(t1Job.branch).toBe("aiswitch/goal-m5-success/task-t1");
+    // Wait briefly for mock Pi to write inside the task worktree.
+    let t1WorktreeFile = path.join(t1Entry.worktreePath, "feature1.txt");
+    const waitStart = Date.now();
+    while (!fs.existsSync(t1WorktreeFile) && Date.now() - waitStart < 5000) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    expect(fs.existsSync(t1WorktreeFile)).toBe(true);
+    expect(fs.readFileSync(t1WorktreeFile, "utf8").trim()).toBe("from-t1");
+    // Main workspace must not receive task changes before the final merge.
+    expect(fs.existsSync(path.join(project, "feature1.txt"))).toBe(false);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-success",
+    );
+    const integrationPath = runningGoal.worktree.integrationPath;
+    expect(fs.existsSync(integrationPath)).toBe(true);
+    const worktreeListBefore = git(["worktree", "list", "--porcelain"]);
+    const worktreeListBeforeLower = worktreeListBefore.toLowerCase();
+    expect(worktreeListBeforeLower).toContain(
+      path.resolve(integrationPath).replace(/\\/g, "/").toLowerCase(),
+    );
+    expect(worktreeListBeforeLower).toContain(
+      path.resolve(t1Entry.worktreePath).replace(/\\/g, "/").toLowerCase(),
+    );
+    // Re-entering goal start while running reuses integration/task worktrees.
+    const repeatStart = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m5-success"],
+      env,
+    );
+    expect(repeatStart.result.status).toBe(0);
+    const worktreeListAfterRepeat = git(["worktree", "list", "--porcelain"]);
+    expect(
+      worktreeListAfterRepeat
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("worktree ")).length,
+    ).toBe(
+      worktreeListBefore
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("worktree ")).length,
+    );
+
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-success",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.worktree).toMatchObject({
+      enabled: true,
+      effectiveParallelism: 3,
+      status: "merged",
+      mergeStatus: "merged",
+      mainMerged: true,
+      cleaned: true,
+    });
+    expect(goal.worktree.mainMergeCommit).toBeTruthy();
+    expect(goal.worktree.mergeCommit).toBe(goal.worktree.mainMergeCommit);
+    expect(goal.worktree.mergedAt).toBeTruthy();
+    expect(fs.existsSync(goal.worktree.integrationPath)).toBe(false);
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-success/integration"]),
+    ).toBe("");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(
+      fs.readFileSync(path.join(project, "feature1.txt"), "utf8").trim(),
+    ).toBe("from-t1");
+    expect(
+      fs.readFileSync(path.join(project, "feature2.txt"), "utf8").trim(),
+    ).toBe("from-t2");
+    expect(fs.readFileSync(path.join(project, "README.md"), "utf8")).toBe(
+      "# temp git repo\n",
+    );
+    const mainLog = git(["log", "--oneline", "-3"]);
+    expect(mainLog).toContain("aiswitch/goal-m5-success/integration");
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-success/integration"]),
+    ).toBe("");
+    expect(git(["worktree", "list", "--porcelain"])).not.toContain("worktrees");
+    for (const task of goal.tasks) {
+      expect(task.worktree).toMatchObject({
+        status: "merged",
+        mergeStatus: "merged",
+        cleaned: true,
+      });
+      expect(task.worktree.mergeCommit).toBeTruthy();
+      expect(fs.existsSync(task.worktree.path)).toBe(false);
+      expect(git(["branch", "--list", task.worktree.branch])).toBe("");
+    }
+    const entries = readQueueEntries(root, project);
+    const t1Entries = entries.filter((entry: any) => entry.goalTaskId === "t1");
+    expect(t1Entries).toHaveLength(1);
+    const t2Entries = entries.filter((entry: any) => entry.goalTaskId === "t2");
+    expect(t2Entries.map((entry: any) => entry.goalPhase)).toEqual([
+      "implementation",
+      "verifier",
+      "reviewer",
+    ]);
+    const t2Path = goal.tasks.find((task: any) => task.taskId === "t2").worktree
+      .path;
+    const t2Branch = goal.tasks.find((task: any) => task.taskId === "t2")
+      .worktree.branch;
+    for (const entry of t2Entries) {
+      expect(entry.worktreeId).toBe("t2");
+      expect(entry.worktreePath).toBe(t2Path);
+      expect(entry.branch).toBe(t2Branch);
+      const job = readJob(root, entry.jobId);
+      expect(job.worktreePath).toBe(t2Path);
+      expect(job.branch).toBe(t2Branch);
+      expect(job.worktreeId).toBe("t2");
+    }
+    const reviewerEntry = t2Entries.find(
+      (entry: any) => entry.goalPhase === "reviewer",
+    );
+    const reviewerJob = readJob(root, reviewerEntry.jobId);
+    expect(reviewerJob.isolated).toBe(true);
+    const callLines = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const t1Calls = callLines.filter((line: any) =>
+      String(line.args.at(-1) || "").includes("Goal task: t1"),
+    );
+    expect(t1Calls).toHaveLength(1);
+    expect(path.resolve(t1Calls[0].cwd)).toBe(
+      path.resolve(t1Entry.worktreePath),
+    );
+    const t2Calls = callLines.filter((line: any) =>
+      String(line.args.at(-1) || "").includes("Goal task: t2"),
+    );
+    expect(t2Calls).toHaveLength(3);
+    for (const call of t2Calls) {
+      expect(path.resolve(call.cwd)).toBe(path.resolve(t2Path));
+      const brief = String(call.args.at(-1) || "");
+      expect(brief).toContain("Worktree path:");
+      expect(brief).toContain("do not modify the main workspace");
+    }
+    const report = runBridge(
+      root,
+      ["goal", "report", "--project", project, "--goal-id", "goal-m5-success"],
+      env,
+    );
+    expect(report.result.status).toBe(0);
+    expect(report.json.report.worktree).toMatchObject({
+      enabled: true,
+      status: "merged",
+      mergeStatus: "merged",
+      mainMerged: true,
+    });
+    expect(
+      report.json.report.tasks.find((task: any) => task.taskId === "t2")
+        .worktree,
+    ).toMatchObject({
+      status: "merged",
+      cleaned: true,
+    });
+    const markdown = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m5-success",
+        "--format",
+        "markdown",
+      ],
+      env,
+    );
+    expect(markdown.result.status).toBe(0);
+    expect(markdown.result.stdout).toContain("## Worktree/合并");
+    expect(markdown.result.stdout).toContain("merged");
+    expect(goal.finalReport.worktree.status).toBe("merged");
+    expect(gitExec(["status", "--porcelain"]).status).toBe(0);
+  }, 40000);
+
+  it("M5 worktree integration and task branches coexist under the Goal branch namespace", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_SLOW_MS = "900";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-branch-namespace",
+        title: "M5 branch namespace",
+        objective:
+          "Integration and task branches coexist under aiswitch/<goalId>/",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:namespace.txt::namespace-ok",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["namespace.txt"],
+            acceptance: "namespace",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-branch-namespace",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+        ),
+      15000,
+    );
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-branch-namespace",
+    );
+    const integrationBranch = runningGoal.worktree.integrationBranch;
+    const taskBranch = runningGoal.tasks[0].worktree.branch;
+    expect(integrationBranch).toBe(
+      "aiswitch/goal-m5-branch-namespace/integration",
+    );
+    expect(taskBranch).toBe("aiswitch/goal-m5-branch-namespace/task-t1");
+    const refs = git([
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads/aiswitch",
+    ])
+      .split(/\r?\n/)
+      .filter(Boolean);
+    expect(refs).toEqual(
+      expect.arrayContaining([integrationBranch, taskBranch]),
+    );
+    expect(
+      git(["rev-parse", "--verify", `refs/heads/${integrationBranch}`]),
+    ).toBeTruthy();
+    expect(
+      git(["rev-parse", "--verify", `refs/heads/${taskBranch}`]),
+    ).toBeTruthy();
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-branch-namespace",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.worktree.status).toBe("merged");
+    expect(
+      fs.readFileSync(path.join(project, "namespace.txt"), "utf8").trim(),
+    ).toBe("namespace-ok");
+    expect(git(["branch", "--list", integrationBranch])).toBe("");
+    expect(git(["branch", "--list", taskBranch])).toBe("");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+  }, 30000);
+
+  it("M5 worktree preflight rejects non-git, non-root, dirty tree, and missing baseRef without modifying workspace", async () => {
+    // Non-git project.
+    const nonGit = makeWorkspace();
+    expect(
+      createGoal(nonGit.root, nonGit.project, nonGit.env, {
+        goalId: "goal-m5-non-git",
+        title: "M5 non git",
+        objective: "Reject non-git project",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const nonGitStart = runBridge(
+      nonGit.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        nonGit.project,
+        "--goal-id",
+        "goal-m5-non-git",
+      ],
+      nonGit.env,
+    );
+    expect(nonGitStart.result.status).toBe(2);
+    expect(nonGitStart.json.code).toBe("WORKTREE_NOT_GIT_REPO");
+    expect(fs.existsSync(path.join(nonGit.root, "worktrees"))).toBe(false);
+    const nonGitGoal = readGoalStateFile(
+      nonGit.root,
+      nonGit.project,
+    ).goals.find((item: any) => item.goalId === "goal-m5-non-git");
+    expect(nonGitGoal.status).toBe("active");
+    expect(nonGitGoal.worktree.status).toBe("pending");
+
+    // Git project passed as a subdirectory, not the repository root.
+    const subdirWs = makeWorkspace();
+    const subdirGit = createGitRepoWorkspace();
+    // Reuse the subdir workspace project as a repository containing a nested project path.
+    fs.cpSync(
+      path.join(subdirGit.project, ".git"),
+      path.join(subdirWs.project, ".git"),
+      {
+        recursive: true,
+      },
+    );
+    const subProject = path.join(subdirWs.project, "nested");
+    fs.mkdirSync(subProject, { recursive: true });
+    fs.writeFileSync(path.join(subProject, "note.txt"), "nested\n", "utf8");
+    expect(
+      createGoal(subdirWs.root, subProject, subdirWs.env, {
+        goalId: "goal-m5-subdir",
+        title: "M5 subdir",
+        objective: "Reject non-root project",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const subdirStart = runBridge(
+      subdirWs.root,
+      ["goal", "start", "--project", subProject, "--goal-id", "goal-m5-subdir"],
+      subdirWs.env,
+    );
+    expect(subdirStart.result.status).toBe(2);
+    expect(subdirStart.json.code).toBe("WORKTREE_PROJECT_NOT_GIT_ROOT");
+    expect(fs.existsSync(path.join(subdirWs.root, "worktrees"))).toBe(false);
+
+    // Dirty main workspace (tracked modification + untracked file).
+    const dirty = createGitRepoWorkspace();
+    fs.writeFileSync(
+      path.join(dirty.project, "README.md"),
+      "# modified dirty\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(dirty.project, "untracked.txt"),
+      "keep me\n",
+      "utf8",
+    );
+    const dirtyStatusBefore = dirty.git([
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+    ]);
+    const dirtyLogBefore = dirty.git(["log", "--oneline"]);
+    expect(
+      createGoal(dirty.root, dirty.project, dirty.env, {
+        goalId: "goal-m5-dirty",
+        title: "M5 dirty",
+        objective: "Reject dirty workspace",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const dirtyStart = runBridge(
+      dirty.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        dirty.project,
+        "--goal-id",
+        "goal-m5-dirty",
+      ],
+      dirty.env,
+    );
+    expect(dirtyStart.result.status).toBe(2);
+    expect(dirtyStart.json.code).toBe("WORKTREE_REQUIRES_CLEAN_TREE");
+    expect(
+      dirty.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+    ).toBe(dirtyStatusBefore);
+    expect(fs.readFileSync(path.join(dirty.project, "README.md"), "utf8")).toBe(
+      "# modified dirty\n",
+    );
+    expect(
+      fs.readFileSync(path.join(dirty.project, "untracked.txt"), "utf8"),
+    ).toBe("keep me\n");
+    expect(dirty.git(["log", "--oneline"])).toBe(dirtyLogBefore);
+    expect(dirty.git(["stash", "list"])).toBe("");
+    expect(
+      dirty
+        .git(["worktree", "list", "--porcelain"])
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("worktree ")),
+    ).toHaveLength(1);
+    expect(dirty.git(["branch", "--list"])).toBe("* main");
+    expect(fs.existsSync(path.join(dirty.root, "worktrees"))).toBe(false);
+
+    // Missing baseRef.
+    const missingBase = createGitRepoWorkspace();
+    expect(
+      createGoal(missingBase.root, missingBase.project, missingBase.env, {
+        goalId: "goal-m5-missing-base",
+        title: "M5 missing base",
+        objective: "Reject missing baseRef",
+        worktree: {
+          enabled: true,
+          baseRef: "no-such-base",
+          sharedDirectories: [],
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const missingBaseStart = runBridge(
+      missingBase.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        missingBase.project,
+        "--goal-id",
+        "goal-m5-missing-base",
+      ],
+      missingBase.env,
+    );
+    expect(missingBaseStart.result.status).toBe(2);
+    expect(missingBaseStart.json.code).toBe("WORKTREE_BASE_REF_NOT_FOUND");
+    expect(
+      missingBase
+        .git(["worktree", "list", "--porcelain"])
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("worktree ")),
+    ).toHaveLength(1);
+    expect(missingBase.git(["branch", "--list"])).toBe("* main");
+    expect(fs.existsSync(path.join(missingBase.root, "worktrees"))).toBe(false);
+  }, 30000);
+
+  it("M5 worktree links configured shared directories without copying and records missing dirs", async () => {
+    const workspace = createGitRepoWorkspace({
+      ".gitignore": "node_modules/\nshared-assets/\n",
+    });
+    const { root, project, env, git } = workspace;
+    const argsLog = path.join(root, "m5-shared-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_SLOW_MS = "800";
+    fs.mkdirSync(path.join(project, "node_modules", "pkg"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(project, "node_modules", "pkg", "index.js"),
+      "module.exports = 1;\n",
+      "utf8",
+    );
+    fs.mkdirSync(path.join(project, "shared-assets"), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, "shared-assets", "data.txt"),
+      "shared-data\n",
+      "utf8",
+    );
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-shared",
+        title: "M5 shared directories",
+        objective: "Link configured shared dirs only",
+        worktree: {
+          enabled: true,
+          sharedDirectories: ["node_modules", "shared-assets", "missing-dir"],
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:shared-task.txt::shared-ok",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["shared-task.txt"],
+            acceptance: "shared dirs available",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      root,
+      ["goal", "start", "--project", project, "--goal-id", "goal-m5-shared"],
+      env,
+    );
+    expect(start.result.status).toBe(0);
+    const runningEntries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.goalTaskId === "t1" &&
+            entry.goalPhase === "implementation" &&
+            entry.status === "running",
+        ),
+      15000,
+    );
+    const entry = runningEntries.find(
+      (item) => item.goalTaskId === "t1" && item.status === "running",
+    );
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-shared",
+    );
+    const integrationPath = runningGoal.worktree.integrationPath;
+    const taskPath = entry.worktreePath;
+    const mainRealNodeModules = fs.realpathSync(
+      path.join(project, "node_modules"),
+    );
+    const mainRealAssets = fs.realpathSync(path.join(project, "shared-assets"));
+    for (const wtPath of [integrationPath, taskPath]) {
+      expect(
+        fs.existsSync(path.join(wtPath, "node_modules", "pkg", "index.js")),
+      ).toBe(true);
+      expect(
+        fs.readFileSync(
+          path.join(wtPath, "node_modules", "pkg", "index.js"),
+          "utf8",
+        ),
+      ).toContain("module.exports");
+      expect(fs.realpathSync(path.join(wtPath, "node_modules"))).toBe(
+        mainRealNodeModules,
+      );
+      expect(fs.realpathSync(path.join(wtPath, "shared-assets"))).toBe(
+        mainRealAssets,
+      );
+      expect(
+        fs.readFileSync(path.join(wtPath, "shared-assets", "data.txt"), "utf8"),
+      ).toBe("shared-data\n");
+      expect(fs.existsSync(path.join(wtPath, "missing-dir"))).toBe(false);
+    }
+    expect(
+      fs.readFileSync(
+        path.join(project, "node_modules", "pkg", "index.js"),
+        "utf8",
+      ),
+    ).toContain("module.exports");
+    const runningTask = runningGoal.tasks.find(
+      (task: any) => task.taskId === "t1",
+    );
+    expect(
+      runningTask.worktree.warnings.some((warning: string) =>
+        warning.includes("missing-dir"),
+      ),
+    ).toBe(true);
+    expect(
+      runningGoal.worktree.warnings.some((warning: string) =>
+        warning.includes("missing-dir"),
+      ),
+    ).toBe(true);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-shared",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.worktree.status).toBe("merged");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(git(["ls-files", "node_modules", "shared-assets"])).toBe("");
+    expect(git(["log", "--name-only", "--pretty=format:", "-2"])).not.toContain(
+      "node_modules",
+    );
+    expect(git(["log", "--name-only", "--pretty=format:", "-2"])).not.toContain(
+      "shared-assets",
+    );
+    expect(fs.existsSync(integrationPath)).toBe(false);
+    expect(fs.existsSync(taskPath)).toBe(false);
+    // Cleanup must unlink shared-directory links, never the main repo targets.
+    expect(
+      fs.existsSync(path.join(project, "node_modules", "pkg", "index.js")),
+    ).toBe(true);
+    expect(
+      fs.readFileSync(
+        path.join(project, "node_modules", "pkg", "index.js"),
+        "utf8",
+      ),
+    ).toContain("module.exports");
+    expect(fs.existsSync(path.join(project, "shared-assets", "data.txt"))).toBe(
+      true,
+    );
+    expect(
+      fs.readFileSync(path.join(project, "shared-assets", "data.txt"), "utf8"),
+    ).toBe("shared-data\n");
+  }, 35000);
+
+  it("M5 failed, needs_decision, and cancelled tasks preserve worktrees/branches while manual worktrees are untouched", async () => {
+    // Failed T1 task retains its worktree and branch.
+    const failed = createGitRepoWorkspace();
+    const manualFailedPath = path.join(failed.root, "manual-wt");
+    failed.git([
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      "manual-branch",
+      manualFailedPath,
+      "main",
+    ]);
+    expect(
+      createGoal(failed.root, failed.project, failed.env, {
+        goalId: "goal-m5-failed",
+        title: "M5 failed",
+        objective: "Failed task preserves worktree",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_FAIL MOCK_WRITE_FILE:failed-only.txt::no-merge",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["failed-only.txt"],
+            acceptance: "must fail",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        failed.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          failed.project,
+          "--goal-id",
+          "goal-m5-failed",
+        ],
+        failed.env,
+      ).result.status,
+    ).toBe(0);
+    const failedGoal = await waitForGoal(
+      failed.root,
+      failed.project,
+      "goal-m5-failed",
+      (item) => item.status === "completed_with_issues",
+    );
+    const failedTask = failedGoal.tasks[0];
+    expect(failedTask.status).toBe("failed");
+    expect(failedTask.worktree).toMatchObject({
+      status: "failed",
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(failedTask.worktree.path)).toBe(true);
+    expect(
+      failed.git(["branch", "--list", failedTask.worktree.branch]),
+    ).not.toBe("");
+    expect(fs.existsSync(path.join(failed.project, "failed-only.txt"))).toBe(
+      false,
+    );
+    expect(
+      failed.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+    ).toBe("");
+    expect(fs.existsSync(manualFailedPath)).toBe(true);
+    expect(failed.git(["branch", "--list", "manual-branch"])).not.toBe("");
+    expect(failedGoal.worktree.status).toBe("no_changes");
+    expect(failedGoal.worktree.cleaned).toBe(true);
+
+    // Needs-decision T2 task preserves worktree/branch and manual worktree remains.
+    const decision = createGitRepoWorkspace();
+    const manualDecisionPath = path.join(decision.root, "manual-wt");
+    decision.git([
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      "manual-branch",
+      manualDecisionPath,
+      "main",
+    ]);
+    expect(
+      createGoal(decision.root, decision.project, decision.env, {
+        goalId: "goal-m5-decision",
+        title: "M5 decision",
+        objective: "Needs decision preserves worktree",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_VERDICT_VERIFIER_FAIL_ALWAYS",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["decision.txt"],
+            acceptance: "verifier fails",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        decision.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          decision.project,
+          "--goal-id",
+          "goal-m5-decision",
+        ],
+        decision.env,
+      ).result.status,
+    ).toBe(0);
+    const decisionGoal = await waitForGoal(
+      decision.root,
+      decision.project,
+      "goal-m5-decision",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const decisionTask = decisionGoal.tasks[0];
+    expect(decisionTask.status).toBe("needs_decision");
+    expect(decisionTask.worktree).toMatchObject({
+      status: "needs_decision",
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(decisionTask.worktree.path)).toBe(true);
+    expect(
+      decision.git(["branch", "--list", decisionTask.worktree.branch]),
+    ).not.toBe("");
+    expect(fs.existsSync(manualDecisionPath)).toBe(true);
+    expect(decision.git(["branch", "--list", "manual-branch"])).not.toBe("");
+    // Main + manual worktree + retained failed task worktree; integration was
+    // cleaned as no_changes because the failed task never merged commits.
+    expect(
+      decision
+        .git(["worktree", "list", "--porcelain"])
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("worktree ")),
+    ).toHaveLength(3);
+
+    // Cancelled running task in worktree scope retains worktree/branch and releases locks.
+    const cancelled = createGitRepoWorkspace();
+    const cancelArgs = path.join(cancelled.root, "m5-cancel-args.log");
+    cancelled.env.MOCK_PI_ARGS_LOG = cancelArgs;
+    cancelled.env.MOCK_PI_SLOW_MS = "2500";
+    expect(
+      createGoal(cancelled.root, cancelled.project, cancelled.env, {
+        goalId: "goal-m5-cancel",
+        title: "M5 cancel",
+        objective: "Cancel running worktree task",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:cancel.txt::cancel-value",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["cancel.txt"],
+            acceptance: "slow task",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        cancelled.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          cancelled.project,
+          "--goal-id",
+          "goal-m5-cancel",
+        ],
+        cancelled.env,
+      ).result.status,
+    ).toBe(0);
+    const cancelEntries = await waitForQueue(
+      cancelled.root,
+      cancelled.project,
+      (items) =>
+        items.some(
+          (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+        ),
+      15000,
+    );
+    const cancelEntry = cancelEntries.find(
+      (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+    );
+    const cancelResult = runBridge(
+      cancelled.root,
+      [
+        "queue",
+        "cancel",
+        "--project",
+        cancelled.project,
+        "--id",
+        cancelEntry.id,
+      ],
+      cancelled.env,
+    );
+    expect(cancelResult.result.status).toBe(0);
+    expect(cancelResult.json.killed).toBe(true);
+    expect(cancelResult.json.cancelled).toBe(true);
+    const cancelGoal = await waitForGoal(
+      cancelled.root,
+      cancelled.project,
+      "goal-m5-cancel",
+      (item) => item.status === "completed_with_issues",
+      20000,
+    );
+    const cancelTask = cancelGoal.tasks[0];
+    expect(cancelTask.status).toBe("cancelled");
+    expect(cancelTask.worktree).toMatchObject({
+      status: "cancelled",
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(cancelTask.worktree.path)).toBe(true);
+    expect(
+      cancelled.git(["branch", "--list", cancelTask.worktree.branch]),
+    ).not.toBe("");
+    expect(fs.existsSync(path.join(cancelled.project, "cancel.txt"))).toBe(
+      false,
+    );
+    expect(
+      cancelled.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+    ).toBe("");
+    const leftoverLocks = fs.existsSync(path.join(cancelled.root, "locks"))
+      ? fs
+          .readdirSync(path.join(cancelled.root, "locks"))
+          .filter((name) => name.endsWith(".lock"))
+      : [];
+    expect(leftoverLocks).toEqual([]);
+  }, 45000);
+
+  it("M5 task merge conflict turns the task into needs_decision and preserves task/integration worktrees", async () => {
+    const workspace = createGitRepoWorkspace({ "conflict.txt": "base\n" });
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_SLOW_MS = "1400";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-task-conflict",
+        title: "M5 task conflict",
+        objective: "Task branch conflicts with integration",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:conflict.txt::task-version",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["conflict.txt"],
+            acceptance: "conflict",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-task-conflict",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const runningEntries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+        ),
+      15000,
+    );
+    const entry = runningEntries.find(
+      (item) => item.goalTaskId === "t1" && item.status === "running",
+    );
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+      try {
+        if (
+          fs
+            .readFileSync(path.join(entry.worktreePath, "conflict.txt"), "utf8")
+            .trim() === "task-version"
+        ) {
+          break;
+        }
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    expect(
+      fs
+        .readFileSync(path.join(entry.worktreePath, "conflict.txt"), "utf8")
+        .trim(),
+    ).toBe("task-version");
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-task-conflict",
+    );
+    const integrationPath = runningGoal.worktree.integrationPath;
+    fs.writeFileSync(
+      path.join(integrationPath, "conflict.txt"),
+      "integration-version\n",
+      "utf8",
+    );
+    git(["add", "conflict.txt"], integrationPath);
+    git(
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "integration side",
+      ],
+      integrationPath,
+    );
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-task-conflict",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const task = goal.tasks[0];
+    expect(task.status).toBe("needs_decision");
+    expect(task.worktree).toMatchObject({
+      status: "needs_decision",
+      conflict: true,
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(task.worktree.path)).toBe(true);
+    expect(
+      fs
+        .readFileSync(path.join(task.worktree.path, "conflict.txt"), "utf8")
+        .trim(),
+    ).toBe("task-version");
+    expect(git(["branch", "--list", task.worktree.branch])).not.toBe("");
+    expect(fs.existsSync(integrationPath)).toBe(true);
+    expect(goal.worktree).toMatchObject({
+      status: "needs_decision",
+      mergeStatus: "needs_decision",
+      mainMerged: false,
+    });
+    expect(goal.worktree.integrationBranch).toBe(
+      "aiswitch/goal-m5-task-conflict/integration",
+    );
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-task-conflict/integration"]),
+    ).not.toBe("");
+    expect(
+      git(
+        ["status", "--porcelain=v1", "--untracked-files=all"],
+        integrationPath,
+      ),
+    ).toBe("");
+    // Main stays untouched and clean.
+    expect(fs.readFileSync(path.join(project, "conflict.txt"), "utf8")).toBe(
+      "base\n",
+    );
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(git(["log", "--oneline"])).not.toContain("integration side");
+    expect(goal.finalReport.worktree.mergeStatus).toBe("needs_decision");
+    expect(
+      goal.finalReport.nextSteps.some((step: string) =>
+        step.includes("worktree"),
+      ),
+    ).toBe(true);
+  }, 35000);
+
+  it("M5 main merge conflict aborts safely, keeps main clean, and preserves the integration worktree", async () => {
+    const workspace = createGitRepoWorkspace({ "shared.txt": "base\n" });
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_SLOW_MS = "1800";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-main-conflict",
+        title: "M5 main conflict",
+        objective: "Final main merge conflicts with main-side commit",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:shared.txt::task-one",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["shared.txt"],
+            acceptance: "first",
+          },
+          {
+            taskId: "t2",
+            description: "TASK_SLOW MOCK_WRITE_FILE:other.txt::two",
+            role: "coder-backend",
+            tier: "T1",
+            dependsOn: ["t1"],
+            allowedPaths: ["other.txt"],
+            acceptance: "second",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-main-conflict",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.goalTaskId === "t1" &&
+            entry.status === "done" &&
+            entry.goalPhase === "implementation",
+        ) &&
+        items.some(
+          (entry) => entry.goalTaskId === "t2" && entry.status === "running",
+        ),
+      20000,
+    );
+    // Advance main with a conflicting commit while the second task runs.
+    fs.writeFileSync(path.join(project, "shared.txt"), "main-side\n", "utf8");
+    git(["add", "shared.txt"]);
+    git([
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-qm",
+      "main side commit",
+    ]);
+    const mainLogBeforeMerge = git(["log", "--oneline"]);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-main-conflict",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    expect(goal.tasks.every((task: any) => task.status === "done")).toBe(true);
+    expect(goal.worktree).toMatchObject({
+      status: "needs_decision",
+      mergeStatus: "needs_decision",
+      mainMerged: false,
+    });
+    expect(fs.existsSync(goal.worktree.integrationPath)).toBe(true);
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-main-conflict/integration"]),
+    ).not.toBe("");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(
+      fs.readFileSync(path.join(project, "shared.txt"), "utf8").trim(),
+    ).toBe("main-side");
+    expect(fs.existsSync(path.join(project, "other.txt"))).toBe(false);
+    expect(git(["log", "--oneline"])).toBe(mainLogBeforeMerge);
+    expect(
+      goal.finalReport.nextSteps.some((step: string) =>
+        step.includes("worktree"),
+      ),
+    ).toBe(true);
+    // Task worktrees merged into integration were cleaned; integration is kept.
+    for (const task of goal.tasks) {
+      expect(task.worktree.cleaned).toBe(true);
+      expect(fs.existsSync(task.worktree.path)).toBe(false);
+    }
+  }, 35000);
+
+  it("M5 final main merge waits for clean main on baseRef and honors mergeToMain=false", async () => {
+    // Dirty main blocks the final local merge and preserves integration.
+    const dirty = createGitRepoWorkspace();
+    dirty.env.MOCK_PI_SLOW_MS = "1200";
+    expect(
+      createGoal(dirty.root, dirty.project, dirty.env, {
+        goalId: "goal-m5-dirty-final",
+        title: "M5 dirty final",
+        objective: "Dirty main blocks automatic merge",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:auto.txt::auto",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["auto.txt"],
+            acceptance: "auto merge",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        dirty.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          dirty.project,
+          "--goal-id",
+          "goal-m5-dirty-final",
+        ],
+        dirty.env,
+      ).result.status,
+    ).toBe(0);
+    await waitForQueue(
+      dirty.root,
+      dirty.project,
+      (items) =>
+        items.some(
+          (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+        ),
+      15000,
+    );
+    fs.writeFileSync(
+      path.join(dirty.project, "dirty-main.txt"),
+      "local change\n",
+      "utf8",
+    );
+    const dirtyGoal = await waitForGoal(
+      dirty.root,
+      dirty.project,
+      "goal-m5-dirty-final",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    expect(dirtyGoal.tasks[0].status).toBe("done");
+    expect(dirtyGoal.worktree).toMatchObject({
+      status: "needs_decision",
+      mergeStatus: "needs_decision",
+      mainMerged: false,
+    });
+    expect(fs.existsSync(dirtyGoal.worktree.integrationPath)).toBe(true);
+    expect(fs.existsSync(path.join(dirty.project, "auto.txt"))).toBe(false);
+    expect(
+      fs.readFileSync(path.join(dirty.project, "dirty-main.txt"), "utf8"),
+    ).toBe("local change\n");
+    expect(
+      dirty.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+    ).toContain("dirty-main.txt");
+    expect(dirtyGoal.tasks[0].worktree.cleaned).toBe(true);
+
+    // mergeToMain=false completes the Goal but leaves integration for manual merge.
+    const manual = createGitRepoWorkspace();
+    expect(
+      createGoal(manual.root, manual.project, manual.env, {
+        goalId: "goal-m5-awaiting",
+        title: "M5 awaiting merge",
+        objective: "Keep integration for manual merge",
+        worktree: {
+          enabled: true,
+          mergeToMain: false,
+          sharedDirectories: [],
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:awaiting.txt::awaiting-value",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["awaiting.txt"],
+            acceptance: "branch only",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        manual.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          manual.project,
+          "--goal-id",
+          "goal-m5-awaiting",
+        ],
+        manual.env,
+      ).result.status,
+    ).toBe(0);
+    const manualGoal = await waitForGoal(
+      manual.root,
+      manual.project,
+      "goal-m5-awaiting",
+      (item) => item.status === "completed",
+    );
+    expect(manualGoal.worktree).toMatchObject({
+      status: "awaiting_merge",
+      mergeStatus: "awaiting_merge",
+      mainMerged: false,
+      cleaned: false,
+    });
+    expect(fs.existsSync(manualGoal.worktree.integrationPath)).toBe(true);
+    expect(
+      manual.git(["branch", "--list", "aiswitch/goal-m5-awaiting/integration"]),
+    ).not.toBe("");
+    expect(fs.existsSync(path.join(manual.project, "awaiting.txt"))).toBe(
+      false,
+    );
+    expect(
+      manual.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+    ).toBe("");
+    expect(
+      fs
+        .readFileSync(
+          path.join(manualGoal.worktree.integrationPath, "awaiting.txt"),
+          "utf8",
+        )
+        .trim(),
+    ).toBe("awaiting-value");
+    expect(manualGoal.tasks[0].worktree.cleaned).toBe(true);
+    const manualReport = runBridge(
+      manual.root,
+      [
+        "goal",
+        "report",
+        "--project",
+        manual.project,
+        "--goal-id",
+        "goal-m5-awaiting",
+      ],
+      manual.env,
+    );
+    expect(manualReport.result.status).toBe(0);
+    expect(manualReport.json.report.worktree.mergeStatus).toBe(
+      "awaiting_merge",
+    );
+    expect(
+      manualReport.json.report.nextSteps.some((step: string) =>
+        step.includes("aiswitch/goal-m5-awaiting/integration"),
+      ),
+    ).toBe(true);
+  }, 40000);
+
+  it("M5 deadline skips new worktrees, merges finished work, and preserves integration when tasks remain", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_SLOW_MS = "2200";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-deadline",
+        title: "M5 deadline",
+        objective:
+          "Deadline stops new worktrees and preserves partial integration",
+        deadline: new Date(Date.now() + 1200).toISOString(),
+        worktree: { enabled: true, parallelism: 1, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:deadline-task.txt::deadline",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["deadline-task.txt"],
+            acceptance: "first",
+          },
+          {
+            taskId: "t2",
+            description: "MOCK_WRITE_FILE:never-created.txt::never",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["never-created.txt"],
+            acceptance: "second",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-deadline",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-deadline",
+      (item) => item.status === "deadline_reached",
+      30000,
+    );
+    expect(goal.tasks.find((task: any) => task.taskId === "t1").status).toBe(
+      "done",
+    );
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(t2.status).toBe("skipped");
+    expect(t2.worktree).toBeNull();
+    expect(
+      goal.tasks.find((task: any) => task.taskId === "t1").worktree.cleaned,
+    ).toBe(true);
+    expect(goal.worktree).toMatchObject({
+      status: "needs_decision",
+      mergeStatus: "needs_decision",
+      mainMerged: false,
+    });
+    expect(fs.existsSync(goal.worktree.integrationPath)).toBe(true);
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-deadline/integration"]),
+    ).not.toBe("");
+    expect(fs.existsSync(path.join(project, "deadline-task.txt"))).toBe(false);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(goal.finalReport.worktree.mergeStatus).toBe("needs_decision");
+  }, 35000);
+
+  it("M5 missing integration worktree returns an explicit error without silently recreating it", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-broken-integration",
+        title: "M5 broken integration",
+        objective: "Do not recreate missing integration worktree",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const integrationBranch = "aiswitch/goal-m5-broken-integration/integration";
+    const integrationPath = path.join(
+      root,
+      "worktrees",
+      projectKey(project),
+      "goal-m5-broken-integration",
+      "integration",
+    );
+    git(["branch", integrationBranch, "main"]);
+    fs.mkdirSync(path.dirname(integrationPath), { recursive: true });
+    git(["worktree", "add", integrationPath, integrationBranch]);
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m5-broken-integration",
+    );
+    goal.status = "running";
+    goal.startedAt = new Date().toISOString();
+    goal.worktree.status = "active";
+    goal.worktree.integrationBranch = integrationBranch;
+    goal.worktree.integrationPath = integrationPath;
+    goal.worktree.integrationWorktreeId =
+      "goal-m5-broken-integration__integration";
+    goal.worktree.baseCommit = git(["rev-parse", "main"]);
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    fs.rmSync(integrationPath, { recursive: true, force: true });
+    expect(fs.existsSync(integrationPath)).toBe(false);
+    const advance = runBridge(
+      root,
+      [
+        "goal",
+        "advance",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m5-broken-integration",
+      ],
+      env,
+    );
+    expect(advance.result.status).toBe(2);
+    expect(advance.json.code).toBe("WORKTREE_INTEGRATION_MISSING");
+    expect(fs.existsSync(integrationPath)).toBe(false);
+    expect(git(["branch", "--list", integrationBranch])).not.toBe("");
+    const updated = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-broken-integration",
+    );
+    expect(updated.worktree.status).toBe("needs_decision");
+    expect(updated.worktree.error).toMatch(/missing|corrupt/i);
+    expect(updated.tasks[0].worktree).toBeNull();
+  }, 25000);
+
+  it("M5 allowedPaths conflict detector handles prefixes, wildcards, casing, and POSIX separators", async () => {
+    const { project, env } = makeWorkspace();
+    const cases: Array<[string[], string[], boolean]> = [
+      [["src/components/a"], ["src/components/b"], false],
+      [["src/**"], ["src/a.ts"], true],
+      [["src/a.ts"], ["src/a.ts"], true],
+      [["docs/*.md"], ["docs/a.md"], true],
+      [["./src/a"], ["src/a"], true],
+      [["SRC/Components/A"], ["src/components/a"], true],
+      [["src\\components\\a"], ["src/components/a"], true],
+      [["**/*.ts"], ["docs/x.md"], true],
+      [["src/a/*.ts"], ["src/b/*.ts"], false],
+      [["src/a"], ["src/a/b"], true],
+      [["src/a*"], ["src/b"], true],
+      [["docs/*.md"], ["docs/sub/a.md"], true],
+      [["tests/**"], ["src-tauri/**"], false],
+    ];
+    const bridgeUrl = pathToFileURL(BRIDGE).href;
+    const script = `
+const bridge = await import(${JSON.stringify(bridgeUrl)});
+const cases = ${JSON.stringify(cases)};
+const results = cases.map(([left, right]) => {
+  const detail = bridge.goalAllowedPathsConflictDetail(left, right);
+  return {
+    conflict: bridge.goalAllowedPathsConflict(left, right),
+    detailConflict: detail.conflict,
+    reason: detail.reason,
+  };
+});
+const prefixes = {
+  wildcard: bridge.goalAllowedPathStaticPrefix("src/**"),
+  docs: bridge.goalAllowedPathStaticPrefix("docs/*.md"),
+  exact: bridge.goalAllowedPathStaticPrefix("./SRC\\\\a.ts"),
+  root: bridge.goalAllowedPathStaticPrefix("**/*.ts"),
+};
+const effective = {
+  auto: bridge.goalWorktreeEffectiveParallelism({ worktree: { enabled: true, parallelism: "auto" } }),
+  p2: bridge.goalWorktreeEffectiveParallelism({ worktree: { enabled: true, parallelism: 2 } }),
+  override: bridge.goalWorktreeEffectiveParallelism({ worktree: { enabled: true, parallelism: "auto", parallelismOverride: 1 } }),
+  disabled: bridge.goalWorktreeEffectiveParallelism({ worktree: { enabled: false, parallelism: 3 } }),
+};
+console.log(JSON.stringify({ results, prefixes, effective }));
+`;
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { encoding: "utf8", cwd: project, env, windowsHide: true },
+    );
+    expect(result.status).toBe(0);
+    const out = JSON.parse(result.stdout);
+    for (let index = 0; index < cases.length; index += 1) {
+      const [left, right, expected] = cases[index];
+      expect(out.results[index].conflict, JSON.stringify([left, right])).toBe(
+        expected,
+      );
+      expect(out.results[index].detailConflict).toBe(expected);
+      if (expected)
+        expect(out.results[index].reason).toContain("allowedPaths overlap");
+    }
+    expect(out.prefixes).toEqual({
+      wildcard: "src",
+      docs: "docs",
+      exact: "src/a.ts",
+      root: "",
+    });
+    expect(out.effective).toEqual({
+      auto: 3,
+      p2: 2,
+      override: 1,
+      disabled: 0,
+    });
+  }, 20000);
+
+  it("M5 goal start --parallelism overrides worktree lanes while advance rejects the flag and invalid values do not persist", async () => {
+    const first = createGitRepoWorkspace();
+    first.env.MOCK_PI_SLOW_MS = "700";
+    expect(
+      createGoal(first.root, first.project, first.env, {
+        goalId: "goal-m5-par-override",
+        title: "M5 parallelism override",
+        objective: "CLI parallelism override persists and is preserved",
+        worktree: { enabled: true, parallelism: "auto", sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:override.txt::override",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["override.txt"],
+            acceptance: "override",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const start = runBridge(
+      first.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        first.project,
+        "--goal-id",
+        "goal-m5-par-override",
+        "--parallelism",
+        "2",
+      ],
+      first.env,
+    );
+    expect(start.result.status).toBe(0);
+    let state = readGoalStateFile(first.root, first.project);
+    let goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m5-par-override",
+    );
+    expect(goal.worktree).toMatchObject({
+      parallelism: "auto",
+      parallelismOverride: 2,
+      requestedParallelism: 2,
+      effectiveParallelism: 2,
+    });
+    const repeat = runBridge(
+      first.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        first.project,
+        "--goal-id",
+        "goal-m5-par-override",
+      ],
+      first.env,
+    );
+    expect(repeat.result.status).toBe(0);
+    state = readGoalStateFile(first.root, first.project);
+    goal = state.goals.find(
+      (item: any) => item.goalId === "goal-m5-par-override",
+    );
+    expect(goal.worktree).toMatchObject({
+      parallelismOverride: 2,
+      requestedParallelism: 2,
+      effectiveParallelism: 2,
+    });
+    const completed = await waitForGoal(
+      first.root,
+      first.project,
+      "goal-m5-par-override",
+      (item) => item.status === "completed",
+    );
+    const status = runBridge(
+      first.root,
+      [
+        "goal",
+        "status",
+        "--project",
+        first.project,
+        "--goal-id",
+        "goal-m5-par-override",
+      ],
+      first.env,
+    );
+    expect(status.result.status).toBe(0);
+    expect(status.json.goal.worktree).toMatchObject({
+      parallelism: "auto",
+      parallelismOverride: 2,
+      requestedParallelism: 2,
+      effectiveParallelism: 2,
+    });
+    const report = runBridge(
+      first.root,
+      [
+        "goal",
+        "report",
+        "--project",
+        first.project,
+        "--goal-id",
+        "goal-m5-par-override",
+      ],
+      first.env,
+    );
+    expect(report.result.status).toBe(0);
+    expect(report.json.report.worktree).toMatchObject({
+      parallelism: "auto",
+      parallelismOverride: 2,
+      requestedParallelism: 2,
+      effectiveParallelism: 2,
+    });
+    expect(completed.worktree.effectiveParallelism).toBe(2);
+
+    // --parallelism auto override on another Goal records auto / hard cap 3.
+    expect(
+      createGoal(first.root, first.project, first.env, {
+        goalId: "goal-m5-par-auto",
+        title: "M5 parallelism auto override",
+        objective: "auto override",
+        worktree: { enabled: true, parallelism: 1, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["auto-par.txt"],
+            acceptance: "auto",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        first.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          first.project,
+          "--goal-id",
+          "goal-m5-par-auto",
+          "--parallelism",
+          "auto",
+        ],
+        first.env,
+      ).result.status,
+    ).toBe(0);
+    const autoGoal = readGoalStateFile(first.root, first.project).goals.find(
+      (item: any) => item.goalId === "goal-m5-par-auto",
+    );
+    expect(autoGoal.worktree).toMatchObject({
+      parallelism: 1,
+      parallelismOverride: "auto",
+      requestedParallelism: "auto",
+      effectiveParallelism: 3,
+    });
+    await waitForGoal(
+      first.root,
+      first.project,
+      "goal-m5-par-auto",
+      (item) => item.status === "completed",
+    );
+
+    const errors = createGitRepoWorkspace();
+    expect(
+      createGoal(errors.root, errors.project, errors.env, {
+        goalId: "goal-m5-par-errors",
+        title: "M5 parallelism errors",
+        objective: "Validate flags",
+        worktree: { enabled: true, parallelism: "auto", sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["x.txt"],
+            acceptance: "x",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const errorsBefore = fs.readFileSync(
+      goalStateFile(errors.root, errors.project),
+      "utf8",
+    );
+    for (const invalid of ["0", "4", "manual", "2.5", ""]) {
+      const result = runBridge(
+        errors.root,
+        [
+          "goal",
+          "start",
+          "--project",
+          errors.project,
+          "--goal-id",
+          "goal-m5-par-errors",
+          "--parallelism",
+          invalid,
+        ],
+        errors.env,
+      );
+      expect(result.result.status, invalid).toBe(2);
+      expect(result.json.code).toBe("INVALID_GOAL_PARALLELISM");
+    }
+    for (const args of [
+      ["--parallelism", "2"],
+      ["--parallelism", "auto"],
+      ["--parallelism=3"],
+    ]) {
+      const result = runBridge(
+        errors.root,
+        [
+          "goal",
+          "advance",
+          "--project",
+          errors.project,
+          "--goal-id",
+          "goal-m5-par-errors",
+          ...args,
+        ],
+        errors.env,
+      );
+      expect(result.result.status).toBe(2);
+      expect(result.json.code).toBe("GOAL_PARALLELISM_ONLY_FOR_START");
+    }
+    expect(
+      fs.readFileSync(goalStateFile(errors.root, errors.project), "utf8"),
+    ).toBe(errorsBefore);
+    expect(
+      createGoal(errors.root, errors.project, errors.env, {
+        goalId: "goal-m5-par-shared",
+        title: "M5 shared no worktree",
+        objective: "Reject parallelism override on shared goal",
+        tasks: [
+          {
+            taskId: "t1",
+            role: "explore",
+            tier: "T0",
+            allowedPaths: ["docs/**"],
+            acceptance: "done",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const sharedBefore = fs.readFileSync(
+      goalStateFile(errors.root, errors.project),
+      "utf8",
+    );
+    const sharedStart = runBridge(
+      errors.root,
+      [
+        "goal",
+        "start",
+        "--project",
+        errors.project,
+        "--goal-id",
+        "goal-m5-par-shared",
+        "--parallelism",
+        "2",
+      ],
+      errors.env,
+    );
+    expect(sharedStart.result.status).toBe(2);
+    expect(sharedStart.json.code).toBe("WORKTREE_NOT_ENABLED");
+    expect(
+      fs.readFileSync(goalStateFile(errors.root, errors.project), "utf8"),
+    ).toBe(sharedBefore);
+  }, 40000);
+
+  it("M5 worktree parallelism 1 remains fully serial across independent tasks", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env } = workspace;
+    env.MOCK_PI_SLOW_MS = "650";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-serial-one",
+        title: "M5 serial one",
+        objective: "parallelism 1 serializes independent tasks",
+        worktree: { enabled: true, parallelism: 1, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:serial-one.txt::one",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["serial-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description: "MOCK_WRITE_FILE:serial-two.txt::two",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["serial-two.txt"],
+            acceptance: "two",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-serial-one",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const metrics = await waitForGoalWithMetrics(
+      root,
+      project,
+      "goal-m5-serial-one",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(metrics.maxActiveTasks).toBe(1);
+    expect(metrics.maxRunningWorktreeEntries).toBeLessThanOrEqual(1);
+    const t1 = metrics.goal.tasks.find((task: any) => task.taskId === "t1");
+    const t2 = metrics.goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(Date.parse(t2.worktree.createdAt)).toBeGreaterThanOrEqual(
+      Date.parse(t1.worktree.mergedAt),
+    );
+    expect(metrics.goal.worktree).toMatchObject({
+      parallelism: 1,
+      requestedParallelism: 1,
+      effectiveParallelism: 1,
+    });
+    expect(
+      fs.readFileSync(path.join(project, "serial-one.txt"), "utf8").trim(),
+    ).toBe("one");
+    expect(
+      fs.readFileSync(path.join(project, "serial-two.txt"), "utf8").trim(),
+    ).toBe("two");
+  }, 30000);
+
+  it("M5 worktree parallelism 2 limits lanes while allowing two barrier-synchronized tasks", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-p2");
+    env.MOCK_PI_SLOW_MS = "600";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-limit-two",
+        title: "M5 limit two",
+        objective: "Two lanes and third waits",
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "MOCK_WRITE_FILE:p2-one.txt::one\nMOCK_BARRIER:pair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["p2-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "MOCK_WRITE_FILE:p2-two.txt::two\nMOCK_BARRIER:pair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["p2-two.txt"],
+            acceptance: "two",
+          },
+          {
+            taskId: "t3",
+            description: "MOCK_WRITE_FILE:p2-three.txt::three",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["p2-three.txt"],
+            acceptance: "three",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-limit-two",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const waitStart = Date.now();
+    let midGoal: any = null;
+    while (Date.now() - waitStart < 10000) {
+      midGoal = readGoalStateFile(root, project).goals.find(
+        (item: any) => item.goalId === "goal-m5-limit-two",
+      );
+      const t1 = midGoal?.tasks.find((task: any) => task.taskId === "t1");
+      const t2 = midGoal?.tasks.find((task: any) => task.taskId === "t2");
+      if (
+        t1?.worktree?.status === "active" &&
+        t2?.worktree?.status === "active"
+      ) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(
+      midGoal.tasks.find((task: any) => task.taskId === "t3").worktree,
+    ).toBeNull();
+    expect(
+      midGoal.tasks.filter(
+        (task: any) => task.worktree && task.worktree.status === "active",
+      ).length,
+    ).toBe(2);
+    const metrics = await waitForGoalWithMetrics(
+      root,
+      project,
+      "goal-m5-limit-two",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(metrics.maxActiveTasks).toBe(2);
+    expect(metrics.maxRunningWorktreeEntries).toBeLessThanOrEqual(2);
+    expect(metrics.maxRunningWorktreeEntries).toBeGreaterThanOrEqual(2);
+    expect(metrics.goal.worktree.effectiveParallelism).toBe(2);
+    expect(
+      metrics.goal.tasks.every((task: any) => task.status === "done"),
+    ).toBe(true);
+    for (const [name, content] of [
+      ["p2-one.txt", "one"],
+      ["p2-two.txt", "two"],
+      ["p2-three.txt", "three"],
+    ]) {
+      expect(fs.readFileSync(path.join(project, name), "utf8").trim()).toBe(
+        content,
+      );
+    }
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+  }, 35000);
+
+  it("M5 auto parallelism runs three barrier jobs concurrently, reuses state on restart, and merges all into main", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    const argsLog = path.join(root, "m5-parallel-auto-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-auto");
+    env.MOCK_PI_SLOW_MS = "650";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-auto-three",
+        title: "M5 auto three",
+        objective: "Three tasks run concurrently and merge serially",
+        worktree: { enabled: true, parallelism: "auto", sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:auto-one.txt::one\nMOCK_BARRIER:all::3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["auto-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:auto-two.txt::two\nMOCK_BARRIER:all::3",
+            role: "coder-backend",
+            tier: "T2",
+            allowedPaths: ["auto-two.txt"],
+            acceptance: "two",
+          },
+          {
+            taskId: "t3",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:auto-three.txt::three\nMOCK_BARRIER:all::3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["auto-three.txt"],
+            acceptance: "three",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-auto-three",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const waitStart = Date.now();
+    let runningEntries: any[] = [];
+    while (Date.now() - waitStart < 10000) {
+      runningEntries = readQueueEntries(root, project).filter(
+        (entry: any) => entry.worktreeId && entry.status === "running",
+      );
+      if (runningEntries.length >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(runningEntries.length).toBeGreaterThanOrEqual(3);
+    const refsBeforeRepeat = git([
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads/aiswitch",
+    ])
+      .split(/\r?\n/)
+      .filter(Boolean);
+    const worktreesBeforeRepeat = git(["worktree", "list", "--porcelain"]);
+    const repeatStart = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m5-auto-three",
+      ],
+      env,
+    );
+    expect(repeatStart.result.status).toBe(0);
+    expect(
+      git(["for-each-ref", "--format=%(refname:short)", "refs/heads/aiswitch"])
+        .split(/\r?\n/)
+        .filter(Boolean),
+    ).toEqual(refsBeforeRepeat);
+    expect(git(["worktree", "list", "--porcelain"])).toBe(
+      worktreesBeforeRepeat,
+    );
+
+    const metrics = await waitForGoalWithMetrics(
+      root,
+      project,
+      "goal-m5-auto-three",
+      (item) => item.status === "completed",
+      35000,
+    );
+    expect(metrics.maxActiveTasks).toBe(3);
+    expect(metrics.maxRunningWorktreeEntries).toBe(3);
+    const goal = metrics.goal;
+    expect(goal.worktree).toMatchObject({
+      enabled: true,
+      parallelism: "auto",
+      requestedParallelism: "auto",
+      effectiveParallelism: 3,
+      status: "merged",
+      mergeStatus: "merged",
+      mainMerged: true,
+      cleaned: true,
+    });
+    expect(goal.tasks.every((task: any) => task.status === "done")).toBe(true);
+    expect(
+      new Set(goal.tasks.map((task: any) => task.worktree.path)).size,
+    ).toBe(3);
+    for (const task of goal.tasks) {
+      expect(task.worktree).toMatchObject({
+        status: "merged",
+        mergeStatus: "merged",
+        cleaned: true,
+      });
+      expect(task.worktree.mergeCommit).toBeTruthy();
+      expect(fs.existsSync(task.worktree.path)).toBe(false);
+    }
+    for (const [name, content] of [
+      ["auto-one.txt", "one"],
+      ["auto-two.txt", "two"],
+      ["auto-three.txt", "three"],
+    ]) {
+      expect(fs.readFileSync(path.join(project, name), "utf8").trim()).toBe(
+        content,
+      );
+    }
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(git(["worktree", "list", "--porcelain"])).not.toContain("worktrees");
+    expect(
+      git(["branch", "--list", "aiswitch/goal-m5-auto-three/integration"]),
+    ).toBe("");
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    const t2Entries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.goalTaskId === "t2",
+    );
+    expect(t2Entries.map((entry: any) => entry.goalPhase)).toEqual([
+      "implementation",
+      "verifier",
+      "reviewer",
+    ]);
+    const callLines = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const t2Calls = callLines.filter((line: any) =>
+      String(line.args.at(-1) || "").includes("Goal task: t2"),
+    );
+    expect(t2Calls).toHaveLength(3);
+    for (const call of t2Calls) {
+      expect(path.resolve(call.cwd)).toBe(path.resolve(t2.worktree.path));
+    }
+    const t2Jobs = t2Entries.map((entry: any) => readJob(root, entry.jobId));
+    const t2SessionIds = t2Jobs.map((job: any) => job.sessionId);
+    for (const job of t2Jobs) {
+      expect(job.sessionId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+      expect(job.sessionIsolated).toBe(true);
+      expect(job.worktreeScoped).toBe(true);
+    }
+    expect(new Set(t2SessionIds).size).toBe(3);
+    expect(t2Jobs[0].isolated).toBe(false);
+    expect(t2Jobs[1].isolated).toBe(false);
+    expect(t2Jobs[2].isolated).toBe(true);
+    expect(new Set(t2Calls.map((call: any) => call.sessionId))).toEqual(
+      new Set(t2SessionIds),
+    );
+    const allWorktreeEntries = readQueueEntries(root, project).filter(
+      (entry: any) => entry.worktreeId,
+    );
+    const allWorktreeJobs = allWorktreeEntries.map((entry: any) =>
+      readJob(root, entry.jobId),
+    );
+    expect(allWorktreeJobs).toHaveLength(5);
+    expect(new Set(allWorktreeJobs.map((job: any) => job.sessionId)).size).toBe(
+      5,
+    );
+    expect(
+      allWorktreeJobs.every((job: any) => job.sessionIsolated === true),
+    ).toBe(true);
+    expect(fs.existsSync(stateFile(root, project, "coder-backend"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(stateFile(root, project, "verifier"))).toBe(false);
+    expect(fs.existsSync(stateFile(root, project, "reviewer"))).toBe(false);
+    const report = runBridge(
+      root,
+      [
+        "goal",
+        "report",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m5-auto-three",
+      ],
+      env,
+    );
+    expect(report.result.status).toBe(0);
+    expect(report.json.report.worktree.effectiveParallelism).toBe(3);
+    expect(report.json.report.worktree.parallelismOverride).toBeNull();
+  }, 45000);
+
+  it("M5 allowedPaths conflicts wait without blocking non-conflicting tasks and clear after merge", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-conflict");
+    env.MOCK_PI_SLOW_MS = "700";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-path-conflict",
+        title: "M5 path conflict",
+        objective:
+          "Conflicting allowedPaths serialized, non-conflicting parallel",
+        worktree: { enabled: true, parallelism: "auto", sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "MOCK_WRITE_FILE:src/a.txt::a1\nMOCK_BARRIER:pathpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src/a.txt"],
+            acceptance: "a",
+          },
+          {
+            taskId: "t2",
+            description:
+              "MOCK_WRITE_FILE:src/b.txt::b1\nMOCK_BARRIER:pathpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src/b.txt"],
+            acceptance: "b",
+          },
+          {
+            taskId: "t3",
+            description: "MOCK_WRITE_FILE:src/a.txt::a3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src/a.txt"],
+            acceptance: "a3",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-path-conflict",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const waitStart = Date.now();
+    let midGoal: any = null;
+    let conflictWait: any = null;
+    while (Date.now() - waitStart < 10000) {
+      midGoal = readGoalStateFile(root, project).goals.find(
+        (item: any) => item.goalId === "goal-m5-path-conflict",
+      );
+      const t1 = midGoal?.tasks.find((task: any) => task.taskId === "t1");
+      const t2 = midGoal?.tasks.find((task: any) => task.taskId === "t2");
+      if (
+        t1?.worktree?.status === "active" &&
+        t2?.worktree?.status === "active"
+      ) {
+        conflictWait = (midGoal.worktree.conflictWaits || []).find(
+          (wait: any) => wait.taskId === "t3",
+        );
+        if (conflictWait) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(
+      midGoal.tasks.find((task: any) => task.taskId === "t3").worktree,
+    ).toBeNull();
+    expect(conflictWait).toMatchObject({
+      taskId: "t3",
+      waitingForTaskId: "t1",
+    });
+    expect(conflictWait.reason).toContain("allowedPaths overlap");
+    const metrics = await waitForGoalWithMetrics(
+      root,
+      project,
+      "goal-m5-path-conflict",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(metrics.maxActiveTasks).toBe(2);
+    expect(
+      metrics.goal.tasks.every((task: any) => task.status === "done"),
+    ).toBe(true);
+    expect(metrics.goal.worktree.conflictWaits).toEqual([]);
+    expect(
+      fs.readFileSync(path.join(project, "src/a.txt"), "utf8").trim(),
+    ).toBe("a3");
+    expect(
+      fs.readFileSync(path.join(project, "src/b.txt"), "utf8").trim(),
+    ).toBe("b1");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+  }, 35000);
+
+  it("M5 parallel task merge conflict preserves the conflicting worktree while the other merged", async () => {
+    const workspace = createGitRepoWorkspace({
+      "a.txt": "base-a\n",
+      "b.txt": "base-b\n",
+    });
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-merge-conflict");
+    env.MOCK_PI_SLOW_MS = "1800";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-par-merge-conflict",
+        title: "M5 parallel merge conflict",
+        objective:
+          "Two parallel tasks with disjoint allowedPaths; one conflicts with integration",
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:a.txt::one\nMOCK_BARRIER:mergepair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["a.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:b.txt::two\nMOCK_BARRIER:mergepair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["b.txt"],
+            acceptance: "two",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const started = runBridge(
+      root,
+      [
+        "goal",
+        "start",
+        "--project",
+        project,
+        "--goal-id",
+        "goal-m5-par-merge-conflict",
+      ],
+      env,
+    );
+    expect(started.result.status).toBe(0);
+    const integrationPath = started.json.goal.worktree.integrationPath;
+    const waitStart = Date.now();
+    while (Date.now() - waitStart < 10000) {
+      const goalState = readGoalStateFile(root, project).goals.find(
+        (item: any) => item.goalId === "goal-m5-par-merge-conflict",
+      );
+      const t1 = goalState?.tasks.find((task: any) => task.taskId === "t1");
+      const t2 = goalState?.tasks.find((task: any) => task.taskId === "t2");
+      if (
+        t1?.worktree?.path &&
+        t2?.worktree?.path &&
+        fs.existsSync(path.join(t1.worktree.path, "a.txt")) &&
+        fs.existsSync(path.join(t2.worktree.path, "b.txt"))
+      ) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    // Create an integration-side commit on t1's allowed file while both tasks are
+    // still sleeping at the barrier, so only t1's merge conflicts.
+    fs.writeFileSync(
+      path.join(integrationPath, "a.txt"),
+      "integration-a\n",
+      "utf8",
+    );
+    git(["add", "a.txt"], integrationPath);
+    git(
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "integration side",
+      ],
+      integrationPath,
+    );
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-par-merge-conflict",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const statuses = goal.tasks.map((task: any) => task.status).sort();
+    expect(statuses).toEqual(["done", "needs_decision"]);
+    const doneTask = goal.tasks.find((task: any) => task.status === "done");
+    const conflictTask = goal.tasks.find(
+      (task: any) => task.status === "needs_decision",
+    );
+    expect(doneTask.worktree).toMatchObject({
+      status: "merged",
+      mergeStatus: "merged",
+      cleaned: true,
+    });
+    expect(conflictTask.worktree).toMatchObject({
+      status: "needs_decision",
+      conflict: true,
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(conflictTask.worktree.path)).toBe(true);
+    expect(git(["branch", "--list", conflictTask.worktree.branch])).not.toBe(
+      "",
+    );
+    expect(goal.worktree).toMatchObject({
+      status: "needs_decision",
+      mergeStatus: "needs_decision",
+      mainMerged: false,
+    });
+    expect(fs.existsSync(goal.worktree.integrationPath)).toBe(true);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(fs.readFileSync(path.join(project, "a.txt"), "utf8")).toBe(
+      "base-a\n",
+    );
+    expect(fs.readFileSync(path.join(project, "b.txt"), "utf8")).toBe(
+      "base-b\n",
+    );
+    expect(git(["log", "--oneline"])).not.toContain(
+      "aiswitch/goal-m5-par-merge-conflict/integration",
+    );
+  }, 35000);
+
+  it("M5 parallel cancel stops only the targeted worktree task and leaves the peer running to completion", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_SLOW_MS = "2200";
+    const baselineSend = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_OK fixed coder-backend baseline before parallel worktrees",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(baselineSend.result.status).toBe(0);
+    expect(baselineSend.json.dispatched).toBe(true);
+    const baselineTerminal = await waitForTerminal(
+      root,
+      project,
+      baselineSend.json.jobId,
+    );
+    // Shared dispatch activates the project and may add AGENTS/CLAUDE files;
+    // commit that baseline so worktree preflight starts from a clean tree.
+    if (git(["status", "--porcelain=v1", "--untracked-files=all"])) {
+      git(["add", "-A"]);
+      git([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "shared activation baseline",
+      ]);
+    }
+    const fixedStatePath = stateFile(root, project, "coder-backend");
+    const fixedStateBefore = fs.readFileSync(fixedStatePath, "utf8");
+    const fixedSessionId = baselineTerminal.state.sessionId;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-par-cancel",
+        title: "M5 parallel cancel",
+        objective: "Cancel one of two parallel worktree tasks",
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:cancel-one.txt::one",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["cancel-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description: "TASK_SLOW MOCK_WRITE_FILE:cancel-two.txt::two",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["cancel-two.txt"],
+            acceptance: "two",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-par-cancel",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const waitStart = Date.now();
+    let entries: any[] = [];
+    while (Date.now() - waitStart < 10000) {
+      entries = readQueueEntries(root, project).filter(
+        (entry: any) => entry.worktreeId && entry.status === "running",
+      );
+      if (entries.length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(entries).toHaveLength(2);
+    const t1Entry = entries.find((entry: any) => entry.goalTaskId === "t1");
+    const t2Entry = entries.find((entry: any) => entry.goalTaskId === "t2");
+    const cancelResult = runBridge(
+      root,
+      ["queue", "cancel", "--project", project, "--id", t1Entry.id],
+      env,
+    );
+    expect(cancelResult.result.status).toBe(0);
+    expect(cancelResult.json.killed).toBe(true);
+    expect(cancelResult.json.cancelled).toBe(true);
+    const t2Job = await waitForJobRecord(root, t2Entry.jobId, 20000);
+    expect(t2Job.status).toBe("done");
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-par-cancel",
+      (item) => item.status === "completed_with_issues",
+      25000,
+    );
+    const t1 = goal.tasks.find((task: any) => task.taskId === "t1");
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(t1.status).toBe("cancelled");
+    expect(t1.worktree).toMatchObject({
+      status: "cancelled",
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(t1.worktree.path)).toBe(true);
+    expect(t2.status).toBe("done");
+    expect(t2.worktree).toMatchObject({
+      status: "merged",
+      mergeStatus: "merged",
+      cleaned: true,
+    });
+    expect(fs.existsSync(t2.worktree.path)).toBe(false);
+    expect(fs.existsSync(path.join(project, "cancel-two.txt"))).toBe(false);
+    expect(
+      fs
+        .readFileSync(
+          path.join(goal.worktree.integrationPath, "cancel-two.txt"),
+          "utf8",
+        )
+        .trim(),
+    ).toBe("two");
+    expect(goal.worktree.mergeStatus).toBe("needs_decision");
+    expect(goal.worktree.mainMerged).toBe(false);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    const leftoverLocks = fs.existsSync(path.join(root, "locks"))
+      ? fs
+          .readdirSync(path.join(root, "locks"))
+          .filter((name) => name.endsWith(".lock"))
+      : [];
+    expect(leftoverLocks).toEqual([]);
+    const t1Job = readJob(root, t1Entry.jobId);
+    const t2FinalJob = readJob(root, t2Entry.jobId);
+    expect(t1Job.sessionId).not.toBe(fixedSessionId);
+    expect(t2FinalJob.sessionId).not.toBe(fixedSessionId);
+    expect(t1Job.sessionId).not.toBe(t2FinalJob.sessionId);
+    expect(t1Job.sessionIsolated).toBe(true);
+    expect(t2FinalJob.sessionIsolated).toBe(true);
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+  }, 35000);
+
+  it("M5 parallel deadline lets running tasks finish, skips pending tasks, and honors cancel/keep pending policies", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-deadline");
+    env.MOCK_PI_SLOW_MS = "2200";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-par-deadline",
+        title: "M5 parallel deadline",
+        objective:
+          "Running parallel tasks finish after deadline; pending skipped",
+        deadline: new Date(Date.now() + 1600).toISOString(),
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "MOCK_WRITE_FILE:deadline-one.txt::one\nMOCK_BARRIER:dlpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["deadline-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "MOCK_WRITE_FILE:deadline-two.txt::two\nMOCK_BARRIER:dlpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["deadline-two.txt"],
+            acceptance: "two",
+          },
+          {
+            taskId: "t3",
+            description: "MOCK_WRITE_FILE:deadline-three.txt::three",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["deadline-three.txt"],
+            acceptance: "pending",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-par-deadline",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-par-deadline",
+      (item) => item.status === "deadline_reached",
+      30000,
+    );
+    expect(goal.tasks.find((task: any) => task.taskId === "t1").status).toBe(
+      "done",
+    );
+    expect(goal.tasks.find((task: any) => task.taskId === "t2").status).toBe(
+      "done",
+    );
+    const t3 = goal.tasks.find((task: any) => task.taskId === "t3");
+    expect(t3.status).toBe("skipped");
+    expect(t3.worktree).toBeNull();
+    expect(
+      goal.tasks.find((task: any) => task.taskId === "t1").worktree.cleaned,
+    ).toBe(true);
+    expect(
+      goal.tasks.find((task: any) => task.taskId === "t2").worktree.cleaned,
+    ).toBe(true);
+    expect(goal.worktree.mergeStatus).toBe("needs_decision");
+    expect(goal.worktree.mainMerged).toBe(false);
+    expect(fs.existsSync(goal.worktree.integrationPath)).toBe(true);
+    expect(fs.existsSync(path.join(project, "deadline-one.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(project, "deadline-two.txt"))).toBe(false);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+
+    for (const policy of ["cancel", "keep"]) {
+      const pending = createGitRepoWorkspace();
+      const argsLog = path.join(pending.root, `m5-dl-${policy}-args.log`);
+      pending.env.MOCK_PI_ARGS_LOG = argsLog;
+      expect(
+        createGoal(pending.root, pending.project, pending.env, {
+          goalId: `goal-m5-pending-${policy}`,
+          title: `M5 pending ${policy}`,
+          objective: "Deadline pending worktree policy",
+          deadline: new Date(Date.now() - 60000).toISOString(),
+          stopPolicy: {
+            pendingAtDeadline: policy,
+            waitForRunning: true,
+            shutdown: false,
+          },
+          worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+          tasks: [
+            {
+              taskId: "t1",
+              role: "coder-backend",
+              tier: "T1",
+              allowedPaths: ["one.txt"],
+              acceptance: "one",
+            },
+            {
+              taskId: "t2",
+              role: "coder-backend",
+              tier: "T1",
+              allowedPaths: ["two.txt"],
+              acceptance: "two",
+            },
+          ],
+        }).result.status,
+      ).toBe(0);
+      expect(
+        runBridge(
+          pending.root,
+          [
+            "goal",
+            "start",
+            "--project",
+            pending.project,
+            "--goal-id",
+            `goal-m5-pending-${policy}`,
+          ],
+          pending.env,
+        ).result.status,
+      ).toBe(0);
+      const pendingGoal = await waitForGoal(
+        pending.root,
+        pending.project,
+        `goal-m5-pending-${policy}`,
+        (item) => item.status === "deadline_reached",
+      );
+      for (const task of pendingGoal.tasks) {
+        if (policy === "cancel") {
+          expect(task.status).toBe("cancelled");
+        } else {
+          expect(task.status).toBe("pending");
+          expect(task.blockedReason).toContain("stopPolicy");
+        }
+        expect(task.worktree).toBeNull();
+      }
+      expect(pendingGoal.worktree.status).toBe("no_changes");
+      expect(pendingGoal.worktree.cleaned).toBe(true);
+      expect(fs.existsSync(argsLog)).toBe(false);
+      expect(
+        pending.git(["status", "--porcelain=v1", "--untracked-files=all"]),
+      ).toBe("");
+    }
+  }, 45000);
+
+  it("M5 parallel resume reconciles two persisted pending worktree entries without duplicate branches or dispatch", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    const argsLog = path.join(root, "m5-par-resume-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    const goalId = "goal-m5-par-resume";
+    expect(
+      createGoal(root, project, env, {
+        goalId,
+        title: "M5 parallel resume",
+        objective: "Resume two pending worktree tasks",
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:resumed-one.txt::one",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["resumed-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description: "MOCK_WRITE_FILE:resumed-two.txt::two",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["resumed-two.txt"],
+            acceptance: "two",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    const integrationBranch = `aiswitch/${goalId}/integration`;
+    const goalRoot = path.join(root, "worktrees", projectKey(project), goalId);
+    const integrationPath = path.join(goalRoot, "integration");
+    fs.mkdirSync(path.dirname(integrationPath), { recursive: true });
+    git(["branch", integrationBranch, "main"]);
+    git(["worktree", "add", integrationPath, integrationBranch]);
+    const now = new Date().toISOString();
+    const taskWorktrees = ["t1", "t2"].map((taskId) => {
+      const branch = `aiswitch/${goalId}/task-${taskId}`;
+      const wtPath = path.join(goalRoot, "tasks", taskId);
+      fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+      git(["worktree", "add", "-b", branch, wtPath, integrationBranch]);
+      return { taskId, branch, wtPath };
+    });
+    const state = readGoalStateFile(root, project);
+    const goal = state.goals.find((item: any) => item.goalId === goalId);
+    goal.status = "running";
+    goal.startedAt = now;
+    goal.worktree.status = "active";
+    goal.worktree.integrationBranch = integrationBranch;
+    goal.worktree.integrationPath = integrationPath;
+    goal.worktree.integrationWorktreeId = `${goalId}__integration`;
+    goal.worktree.baseCommit = git(["rev-parse", "main"]);
+    goal.worktree.requestedParallelism = 2;
+    goal.worktree.effectiveParallelism = 2;
+    for (const taskInfo of taskWorktrees) {
+      const task = goal.tasks.find(
+        (item: any) => item.taskId === taskInfo.taskId,
+      );
+      task.status = "pending";
+      task.phase = "implementation";
+      task.queueId = `q-resume-${taskInfo.taskId}`;
+      task.worktree = {
+        id: taskInfo.taskId,
+        path: taskInfo.wtPath,
+        branch: taskInfo.branch,
+        baseCommit: goal.worktree.baseCommit,
+        status: "active",
+        mergeStatus: "",
+        conflict: false,
+        mergedAt: null,
+        mergeCommit: "",
+        cleaned: false,
+        cleanedAt: null,
+        preserved: false,
+        error: "",
+        warnings: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+    fs.writeFileSync(
+      goalStateFile(root, project),
+      `${JSON.stringify(state, null, 2)}\n`,
+      "utf8",
+    );
+    const roleDefinition = {
+      name: "coder-backend",
+      description: "Backend",
+      prompt: "Implement backend changes.",
+      access: "exclusive",
+    };
+    const queueEntries = taskWorktrees.map((taskInfo, index) => ({
+      id: `q-resume-${taskInfo.taskId}`,
+      project,
+      role: "coder-backend",
+      brief:
+        `[aiswitch-collab Goal task]\nGoal: ${goalId}\nGoal task: ${taskInfo.taskId}\n` +
+        `Worktree path: ${taskInfo.wtPath}\n` +
+        `MOCK_WRITE_FILE:resumed-${index === 0 ? "one" : "two"}.txt::${index === 0 ? "one" : "two"}`,
+      briefFile: "",
+      priority: 0,
+      dependsOn: [],
+      attempts: 0,
+      blocked: false,
+      blockedReason: "",
+      accessMode: "exclusive",
+      status: "pending",
+      jobId: "",
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      finishedAt: null,
+      cancelledAt: null,
+      cancelRequested: false,
+      summary: "",
+      error: "",
+      logPath: "",
+      roleSource: "builtin",
+      roleDefinition,
+      rolePrompt: roleDefinition.prompt,
+      roleDescription: roleDefinition.description,
+      notifyOnDone: false,
+      noWake: true,
+      mainAgent: "",
+      mainSessionId: "",
+      wakeStatus: "skipped",
+      wakeAgent: "",
+      wakeError: "",
+      wakeFinishedAt: null,
+      goalId,
+      goalTaskId: taskInfo.taskId,
+      goalPhase: "implementation",
+      goalRound: 0,
+      isolated: false,
+      worktreeId: taskInfo.taskId,
+      worktreePath: taskInfo.wtPath,
+      branch: taskInfo.branch,
+    }));
+    const queueFile = path.join(
+      root,
+      "projects",
+      `${projectKey(project)}.queue.json`,
+    );
+    fs.writeFileSync(
+      queueFile,
+      `${JSON.stringify(queueEntries, null, 2)}\n`,
+      "utf8",
+    );
+    const advance = runBridge(
+      root,
+      ["goal", "advance", "--project", project, "--goal-id", goalId],
+      env,
+    );
+    expect(advance.result.status).toBe(0);
+    const finished = await waitForGoal(
+      root,
+      project,
+      goalId,
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(finished.tasks.every((task: any) => task.status === "done")).toBe(
+      true,
+    );
+    expect(finished.worktree.status).toBe("merged");
+    expect(
+      fs.readFileSync(path.join(project, "resumed-one.txt"), "utf8").trim(),
+    ).toBe("one");
+    expect(
+      fs.readFileSync(path.join(project, "resumed-two.txt"), "utf8").trim(),
+    ).toBe("two");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(git(["branch", "--list", `aiswitch/${goalId}/*`])).toBe("");
+    const entries = readQueueEntries(root, project);
+    expect(entries).toHaveLength(2);
+    expect(entries.every((entry: any) => entry.status === "done")).toBe(true);
+    for (const task of finished.tasks) {
+      expect(task.worktree.cleaned).toBe(true);
+      expect(fs.existsSync(task.worktree.path)).toBe(false);
+    }
+    const calls = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(2);
+    for (const task of finished.tasks) {
+      const call = calls.find((item: any) =>
+        String(item.args.at(-1) || "").includes(`Goal task: ${task.taskId}`),
+      );
+      expect(call).toBeTruthy();
+      expect(path.resolve(call.cwd)).toBe(path.resolve(task.worktree.path));
+    }
+  }, 30000);
+
+  it("M5 parallel same-role worktree jobs use distinct one-shot sessions and leave fixed role state untouched", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    const argsLog = path.join(root, "m5-session-isolation-args.log");
+    env.MOCK_PI_ARGS_LOG = argsLog;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-session-isolation");
+    env.MOCK_PI_SLOW_MS = "600";
+    const baselineSend = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_OK fixed coder-backend baseline",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(baselineSend.result.status).toBe(0);
+    const baselineTerminal = await waitForTerminal(
+      root,
+      project,
+      baselineSend.json.jobId,
+    );
+    if (git(["status", "--porcelain=v1", "--untracked-files=all"])) {
+      git(["add", "-A"]);
+      git([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "shared activation baseline",
+      ]);
+    }
+    const fixedStatePath = stateFile(root, project, "coder-backend");
+    const fixedStateBefore = fs.readFileSync(fixedStatePath, "utf8");
+    const fixedState = JSON.parse(fixedStateBefore);
+    const fixedSessionId = baselineTerminal.state.sessionId;
+    expect(baselineTerminal.job.sessionId).toBe(fixedSessionId);
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-session-isolation",
+        title: "M5 same-role session isolation",
+        objective:
+          "Three same-role parallel worktree jobs use isolated sessions and state",
+        worktree: { enabled: true, parallelism: "auto", sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "MOCK_WRITE_FILE:iso-one.txt::one\nMOCK_BARRIER:isoall::3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["iso-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "MOCK_WRITE_FILE:iso-two.txt::two\nMOCK_BARRIER:isoall::3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["iso-two.txt"],
+            acceptance: "two",
+          },
+          {
+            taskId: "t3",
+            description:
+              "MOCK_WRITE_FILE:iso-three.txt::three\nMOCK_BARRIER:isoall::3",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["iso-three.txt"],
+            acceptance: "three",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-session-isolation",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const waitStart = Date.now();
+    let runningEntries: any[] = [];
+    while (Date.now() - waitStart < 10000) {
+      runningEntries = readQueueEntries(root, project).filter(
+        (entry: any) => entry.worktreeId && entry.status === "running",
+      );
+      if (runningEntries.length >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(runningEntries).toHaveLength(3);
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+    const runningJobs = runningEntries.map((entry: any) => ({
+      entry,
+      job: readJob(root, entry.jobId),
+    }));
+    const sessionIds = runningJobs.map(({ job }: any) => job.sessionId);
+    for (const { entry, job } of runningJobs) {
+      expect(job.role).toBe("coder-backend");
+      expect(job.worktreeId).toBe(entry.goalTaskId);
+      expect(job.isolated).toBe(false);
+      expect(job.sessionIsolated).toBe(true);
+      expect(job.worktreeScoped).toBe(true);
+      expect(job.sessionId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+      expect(job.sessionId).not.toBe(fixedSessionId);
+    }
+    expect(new Set(sessionIds).size).toBe(3);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-session-isolation",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.tasks.every((task: any) => task.status === "done")).toBe(true);
+    for (const [name, content] of [
+      ["iso-one.txt", "one"],
+      ["iso-two.txt", "two"],
+      ["iso-three.txt", "three"],
+    ]) {
+      expect(fs.readFileSync(path.join(project, name), "utf8").trim()).toBe(
+        content,
+      );
+    }
+    expect(fs.readFileSync(fixedStatePath, "utf8")).toBe(fixedStateBefore);
+    const fixedAfter = readState(root, project, "coder-backend");
+    expect(fixedAfter.sessionId).toBe(fixedSessionId);
+    expect(fixedAfter.lastJobId).toBe(fixedState.lastJobId);
+    expect(fixedAfter.runs).toBe(fixedState.runs);
+    const callLines = fs
+      .readFileSync(argsLog, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const worktreeCalls = callLines.filter(
+      (line: any) =>
+        String(line.args.at(-1) || "").includes("Goal task:") &&
+        String(line.args.at(-1) || "").includes("MOCK_BARRIER:isoall"),
+    );
+    expect(worktreeCalls).toHaveLength(3);
+    expect(new Set(worktreeCalls.map((call: any) => call.sessionId))).toEqual(
+      new Set(sessionIds),
+    );
+    expect(
+      worktreeCalls.every((call: any) => call.sessionId !== fixedSessionId),
+    ).toBe(true);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+
+    // Shared non-worktree jobs keep using and updating the fixed role session state.
+    const sharedAfter = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_OK shared job after worktree tasks",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(sharedAfter.result.status).toBe(0);
+    const sharedTerminal = await waitForTerminal(
+      root,
+      project,
+      sharedAfter.json.jobId,
+    );
+    expect(sharedTerminal.job.sessionId).toBe(fixedSessionId);
+    expect(sharedTerminal.state.sessionId).toBe(fixedSessionId);
+    expect(sharedTerminal.state.lastJobId).toBe(sharedAfter.json.jobId);
+    expect(sharedTerminal.state.runs).toBe(fixedState.runs + 1);
+    expect(sharedTerminal.state.lastStatus).toBe("done");
+  }, 40000);
+
+  it("M5 shared directory links write temporary git excludes and clean them up without touching main", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
+    fs.mkdirSync(path.join(project, "custom-shared"), { recursive: true });
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-shared-clean",
+        title: "M5 shared cleanup",
+        objective:
+          "Link empty non-ignored shared dirs and clean links/excludes",
+        worktree: {
+          enabled: true,
+          sharedDirectories: ["node_modules", "custom-shared"],
+        },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:out.txt::shared-clean",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["out.txt"],
+            acceptance: "cleanup safe",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-shared-clean",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const runningEntries = await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) => entry.goalTaskId === "t1" && entry.status === "running",
+        ),
+      15000,
+    );
+    const entry = runningEntries.find(
+      (item) => item.goalTaskId === "t1" && item.status === "running",
+    );
+    const runningGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-shared-clean",
+    );
+    const integrationPath = runningGoal.worktree.integrationPath;
+    for (const wtPath of [integrationPath, entry.worktreePath]) {
+      expect(
+        fs.lstatSync(path.join(wtPath, "node_modules")).isSymbolicLink(),
+      ).toBe(true);
+      expect(
+        fs.lstatSync(path.join(wtPath, "custom-shared")).isSymbolicLink(),
+      ).toBe(true);
+    }
+    const excludePath = path.resolve(
+      project,
+      git(["rev-parse", "--git-path", "info/exclude"]),
+    );
+    const excludeWhileRunning = fs.readFileSync(excludePath, "utf8");
+    expect(excludeWhileRunning).toContain("/node_modules");
+    expect(excludeWhileRunning).toContain("/custom-shared");
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-shared-clean",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.tasks[0].status).toBe("done");
+    expect(fs.existsSync(path.join(project, "node_modules"))).toBe(true);
+    expect(fs.existsSync(path.join(project, "custom-shared"))).toBe(true);
+    expect(fs.existsSync(integrationPath)).toBe(false);
+    expect(fs.existsSync(entry.worktreePath)).toBe(false);
+    const excludeAfter = fs.existsSync(excludePath)
+      ? fs.readFileSync(excludePath, "utf8")
+      : "";
+    expect(excludeAfter).not.toContain("/node_modules");
+    expect(excludeAfter).not.toContain("/custom-shared");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    expect(fs.readFileSync(path.join(project, "out.txt"), "utf8").trim()).toBe(
+      "shared-clean",
+    );
+  }, 35000);
+
+  it("M5 worktree staging only commits allowedPaths and rejects out-of-scope or forbidden files", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-out-of-scope",
+        title: "M5 out of scope",
+        objective: "Out-of-scope changes must not be committed or merged",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "MOCK_WRITE_FILE:allowed.txt::ok\nMOCK_WRITE_FILE:outside.txt::bad",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["allowed.txt"],
+            acceptance: "scope",
+          },
+          {
+            taskId: "t2",
+            description: "MOCK_WRITE_FILE:b.txt::b",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["b.txt"],
+            dependsOn: ["t1"],
+            acceptance: "blocked by t1",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-out-of-scope",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-out-of-scope",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const t1 = goal.tasks.find((task: any) => task.taskId === "t1");
+    const t2 = goal.tasks.find((task: any) => task.taskId === "t2");
+    expect(t1.status).toBe("needs_decision");
+    expect(t1.decision?.reason).toContain("outside.txt");
+    expect(t1.decision?.reason).toContain("outside allowedPaths");
+    expect(t1.worktree).toMatchObject({
+      status: "needs_decision",
+      preserved: true,
+      cleaned: false,
+    });
+    expect(fs.existsSync(t1.worktree.path)).toBe(true);
+    expect(git(["branch", "--list", t1.worktree.branch])).not.toBe("");
+    expect(
+      fs
+        .readFileSync(path.join(t1.worktree.path, "outside.txt"), "utf8")
+        .trim(),
+    ).toBe("bad");
+    expect(fs.existsSync(path.join(project, "outside.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(project, "allowed.txt"))).toBe(false);
+    expect(git(["log", "--oneline", t1.worktree.branch])).not.toContain(
+      "aiswitch goal",
+    );
+    expect(t2.status).toBe("blocked");
+    expect(t2.blockedReason).toContain("t1");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-forbidden",
+        title: "M5 forbidden",
+        objective: "Forbidden path changes must not be committed or merged",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:src/secret/key.txt::secret",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["src/**"],
+            forbiddenPaths: ["src/secret/**"],
+            acceptance: "forbidden",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-forbidden",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    const forbiddenGoal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-forbidden",
+      (item) => item.status === "completed_with_issues",
+      30000,
+    );
+    const forbiddenTask = forbiddenGoal.tasks[0];
+    expect(forbiddenTask.status).toBe("needs_decision");
+    expect(forbiddenTask.decision?.reason).toContain("src/secret/key.txt");
+    expect(forbiddenTask.decision?.reason).toContain("forbiddenPaths");
+    expect(fs.existsSync(forbiddenTask.worktree.path)).toBe(true);
+    expect(fs.existsSync(path.join(project, "src/secret/key.txt"))).toBe(false);
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+  }, 40000);
+
+  it("M5 project exclusive gate serializes direct shared jobs with worktree tasks", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    const baseline = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_OK baseline before exclusive gate",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(baseline.result.status).toBe(0);
+    const baselineTerminal = await waitForTerminal(
+      root,
+      project,
+      baseline.json.jobId,
+    );
+    expect(baselineTerminal.job.status).toBe("done");
+    if (git(["status", "--porcelain=v1", "--untracked-files=all"])) {
+      git(["add", "-A"]);
+      git([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "baseline",
+      ]);
+    }
+    env.MOCK_PI_SLOW_MS = "1800";
+    const shared = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_SLOW shared exclusive holds project gate",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(shared.result.status).toBe(0);
+    expect(shared.json.dispatched).toBe(true);
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-gate-shared-first",
+        title: "M5 gate shared first",
+        objective: "Worktree task waits for direct shared exclusive job",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "MOCK_WRITE_FILE:gate.txt::gate-ok",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["gate.txt"],
+            acceptance: "gate",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-gate-shared-first",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const midGoal = readGoalStateFile(root, project).goals.find(
+      (item: any) => item.goalId === "goal-m5-gate-shared-first",
+    );
+    expect(midGoal.tasks[0].status).toBe("pending");
+    const midQueue = readQueueEntries(root, project);
+    expect(
+      midQueue.find(
+        (entry: any) => entry.goalId === "goal-m5-gate-shared-first",
+      )?.status,
+    ).toBe("pending");
+    await waitForTerminal(root, project, shared.json.jobId);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-gate-shared-first",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.tasks[0].status).toBe("done");
+    expect(fs.readFileSync(path.join(project, "gate.txt"), "utf8").trim()).toBe(
+      "gate-ok",
+    );
+
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-gate-worktree-first",
+        title: "M5 gate worktree first",
+        objective: "Direct shared job waits for running worktree task",
+        worktree: { enabled: true, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description: "TASK_SLOW MOCK_WRITE_FILE:wt-gate.txt::wt-gate",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["wt-gate.txt"],
+            acceptance: "gate",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-gate-worktree-first",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.goalId === "goal-m5-gate-worktree-first" &&
+            entry.status === "running",
+        ),
+      15000,
+    );
+    const sharedWaiting = send(
+      root,
+      project,
+      [
+        "--role",
+        "coder-backend",
+        "--prompt",
+        "TASK_OK shared waits for worktree exclusive",
+        "--no-wake",
+      ],
+      env,
+    );
+    expect(sharedWaiting.result.status).toBe(0);
+    expect(sharedWaiting.json.enqueued).toBe(true);
+    expect(sharedWaiting.json.busyScope).toBe("worktree");
+    const wtGoal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-gate-worktree-first",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(wtGoal.tasks[0].status).toBe("done");
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.some(
+          (entry) =>
+            entry.id === sharedWaiting.json.queueId && entry.status === "done",
+        ),
+      20000,
+    );
+    const registryPath = path.join(
+      root,
+      "locks",
+      `${projectKey(project)}.exclusive.registry.json`,
+    );
+    const gateLockPath = path.join(
+      root,
+      "locks",
+      `${projectKey(project)}.exclusive.gate.lock`,
+    );
+    const waitRelease = Date.now();
+    while (
+      Date.now() - waitRelease < 3000 &&
+      (fs.existsSync(registryPath) || fs.existsSync(gateLockPath))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    expect(fs.existsSync(registryPath)).toBe(false);
+    expect(fs.existsSync(gateLockPath)).toBe(false);
+  }, 45000);
+
+  it("M5 goal lock contention waits and eventually advances concurrent worktree completions", async () => {
+    const workspace = createGitRepoWorkspace();
+    const { root, project, env, git } = workspace;
+    env.MOCK_PI_BARRIER_DIR = path.join(root, "barriers-lock-contention");
+    env.MOCK_PI_SLOW_MS = "1400";
+    expect(
+      createGoal(root, project, env, {
+        goalId: "goal-m5-lock-contention",
+        title: "M5 goal lock contention",
+        objective: "Concurrent completions must not drop Goal advances",
+        worktree: { enabled: true, parallelism: 2, sharedDirectories: [] },
+        tasks: [
+          {
+            taskId: "t1",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:lock-one.txt::one\nMOCK_BARRIER:lockpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["lock-one.txt"],
+            acceptance: "one",
+          },
+          {
+            taskId: "t2",
+            description:
+              "TASK_SLOW MOCK_WRITE_FILE:lock-two.txt::two\nMOCK_BARRIER:lockpair::2",
+            role: "coder-backend",
+            tier: "T1",
+            allowedPaths: ["lock-two.txt"],
+            acceptance: "two",
+          },
+        ],
+      }).result.status,
+    ).toBe(0);
+    expect(
+      runBridge(
+        root,
+        [
+          "goal",
+          "start",
+          "--project",
+          project,
+          "--goal-id",
+          "goal-m5-lock-contention",
+        ],
+        env,
+      ).result.status,
+    ).toBe(0);
+    await waitForQueue(
+      root,
+      project,
+      (items) =>
+        items.filter(
+          (entry) =>
+            entry.goalId === "goal-m5-lock-contention" &&
+            entry.status === "running",
+        ).length === 2,
+      15000,
+    );
+    const lockFile = path.join(
+      root,
+      "locks",
+      "goals",
+      `${projectKey(project)}.lock`,
+    );
+    const lockerScript = `
+const fs = require('fs');
+const path = require('path');
+const [file, project, holdMs] = process.argv.slice(1);
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file, JSON.stringify({ pid: process.pid, project, acquiredAt: new Date().toISOString() }));
+setTimeout(() => { try { fs.rmSync(file, { force: true }); } catch {} process.exit(0); }, Number(holdMs));
+`;
+    const locker = spawn(
+      process.execPath,
+      ["-e", lockerScript, lockFile, project, "5000"],
+      { env, stdio: "ignore", windowsHide: true },
+    );
+    locker.unref();
+    const lockStart = Date.now();
+    while (Date.now() - lockStart < 3000 && !fs.existsSync(lockFile)) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(fs.existsSync(lockFile)).toBe(true);
+    const goal = await waitForGoal(
+      root,
+      project,
+      "goal-m5-lock-contention",
+      (item) => item.status === "completed",
+      30000,
+    );
+    expect(goal.tasks.every((task: any) => task.status === "done")).toBe(true);
+    expect(
+      fs.readFileSync(path.join(project, "lock-one.txt"), "utf8").trim(),
+    ).toBe("one");
+    expect(
+      fs.readFileSync(path.join(project, "lock-two.txt"), "utf8").trim(),
+    ).toBe("two");
+    expect(git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("");
+    const locksGoalsDir = path.join(root, "locks", "goals");
+    const leftover = fs.existsSync(locksGoalsDir)
+      ? fs
+          .readdirSync(locksGoalsDir)
+          .filter(
+            (name) => name.includes(".pending.") || name.endsWith(".lock"),
+          )
+      : [];
+    expect(leftover).toEqual([]);
+  }, 40000);
 });

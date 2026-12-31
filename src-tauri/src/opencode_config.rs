@@ -465,8 +465,8 @@ fn native_cost(value: &Value) -> bool {
 const LEGACY_ONLY_KEYS: [&str; 3] = ["npm", "options", "api"];
 const NATIVE_ONLY_KEYS: [&str; 5] = ["package", "settings", "headers", "body", "canonical"];
 
-/// Infer the format of a declaration whose source is unknown. Unlike validation,
-/// V1-only keys decide here: a native declaration would not normally carry them.
+// Infer the format of a declaration whose source is unknown. Unlike validation,
+// V1-only keys decide here: a native declaration would not normally carry them.
 
 /// V2 `settings` 不认识 V1 的 `setCacheKey`：它会被当作上游请求参数原样
 /// 发送并被以 400 拒绝。V2 的等价写法是 provider 级

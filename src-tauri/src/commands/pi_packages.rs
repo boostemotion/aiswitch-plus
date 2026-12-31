@@ -504,6 +504,7 @@ fn restore_pi_package_backup(
 }
 
 fn hidden_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = tokio::process::Command::new(program);
     #[cfg(windows)]
     {
@@ -1058,7 +1059,7 @@ if (agentDir) {
     async fn update_runs_single_extension_command_and_backs_up_before_success() {
         let (agent_dir, backup_root) = setup_agent_dir("success", json!(["npm:mock-pkg"]));
         install_fake_package(&agent_dir, "mock-pkg", "1.0.0");
-        let cli = write_mock_pi_cli(&agent_dir.parent().unwrap().to_path_buf());
+        let cli = write_mock_pi_cli(agent_dir.parent().unwrap());
         let log_path = agent_dir.join("mock-pi-log.json");
         let latest = NpmLatestInfo {
             version: "1.0.1".to_string(),
@@ -1108,7 +1109,7 @@ if (agentDir) {
         let (agent_dir, backup_root) = setup_agent_dir("failure", json!(["npm:mock-pkg"]));
         install_fake_package(&agent_dir, "mock-pkg", "1.0.0");
         write_file(&agent_dir.join("fail.flag"), "1");
-        let cli = write_mock_pi_cli(&agent_dir.parent().unwrap().to_path_buf());
+        let cli = write_mock_pi_cli(agent_dir.parent().unwrap());
         let original_manifest = fs::read_to_string(agent_dir.join("npm/package.json")).unwrap();
         let original_lock = fs::read_to_string(agent_dir.join("npm/package-lock.json")).unwrap();
         let original_package =
@@ -1153,7 +1154,7 @@ if (agentDir) {
         let guard = PI_PACKAGE_UPDATE_LOCK.lock().await;
         let (agent_dir, backup_root) = setup_agent_dir("lock", json!(["npm:mock-pkg"]));
         install_fake_package(&agent_dir, "mock-pkg", "1.0.0");
-        let cli = write_mock_pi_cli(&agent_dir.parent().unwrap().to_path_buf());
+        let cli = write_mock_pi_cli(agent_dir.parent().unwrap());
         let handle = tokio::spawn(async move {
             let _guard = PI_PACKAGE_UPDATE_LOCK.lock().await;
             update_pi_package_with_latest("npm:mock-pkg", &agent_dir, &cli, &backup_root, None)

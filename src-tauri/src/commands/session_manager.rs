@@ -216,16 +216,6 @@ pub async fn find_session(
 }
 
 #[tauri::command]
-pub async fn list_session_title_overrides(
-    state: tauri::State<'_, crate::store::AppState>,
-) -> Result<Vec<SessionTitleOverride>, String> {
-    let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || list_session_title_overrides_inner(&db))
-        .await
-        .map_err(|e| format!("Failed to list session title overrides: {e}"))?
-}
-
-#[tauri::command]
 pub async fn set_session_custom_title(
     state: tauri::State<'_, crate::store::AppState>,
     providerId: String,

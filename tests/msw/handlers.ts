@@ -109,15 +109,6 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_unreadable_providers`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_unreadable_mcp_servers`, () => success([])),
 
-  http.post(`${TAURI_ENDPOINT}/get_mcp_update_status`, async ({ request }) => {
-    const { serverId } = await withJson<{ serverId?: string }>(request);
-    return success({
-      serverId: serverId ?? "",
-      supported: false,
-      updateAvailable: false,
-      status: "unsupported",
-    });
-  }),
   http.post(`${TAURI_ENDPOINT}/get_all_mcp_update_statuses`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/update_mcp_package`, async ({ request }) => {
     const { serverId } = await withJson<{ serverId?: string }>(request);

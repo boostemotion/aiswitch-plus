@@ -18,7 +18,7 @@ const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 const DEFAULT_THINKING: &str = "high";
 const PI_THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const ROLE_LIBRARY_VERSION: u64 = 2;
-pub(crate) const BRIDGE_VERSION: &str = "1.17.0";
+pub(crate) const BRIDGE_VERSION: &str = "1.18.0";
 pub(crate) const SKILL_VERSION: &str = "1.13.0";
 const MAX_ROLE_DESCRIPTION_CHARS: usize = 200;
 const MAX_ROLE_PROMPT_CHARS: usize = 10000;
@@ -1069,19 +1069,17 @@ fn save_collab_config_inner(
     }
     let fallback_provider = fallback_provider.trim();
     let fallback_model = fallback_model.trim();
-    let (fallback_provider, fallback_model) =
-        if fallback_provider.is_empty() || fallback_model.is_empty() {
-            ("", "")
-        } else if fallback_provider == provider && fallback_model == model {
-            ("", "")
-        } else {
-            (fallback_provider, fallback_model)
-        };
+    let (fallback_provider, fallback_model) = if fallback_provider.is_empty()
+        || fallback_model.is_empty()
+        || (fallback_provider == provider && fallback_model == model)
+    {
+        ("", "")
+    } else {
+        (fallback_provider, fallback_model)
+    };
     // 备用思考档位独立校验；空串表示沿用主模型档位（旧配置兼容）。
     let fallback_thinking = fallback_thinking.trim();
-    let fallback_thinking = if fallback_provider.is_empty() {
-        ""
-    } else if fallback_thinking.is_empty() {
+    let fallback_thinking = if fallback_provider.is_empty() || fallback_thinking.is_empty() {
         ""
     } else {
         validate_thinking(fallback_thinking)?
@@ -2393,16 +2391,6 @@ pub async fn get_collab_goal(project: String, goal_id: String) -> Result<Value, 
 }
 
 #[tauri::command]
-pub async fn set_collab_project_mode(
-    project: String,
-    mode: String,
-) -> Result<CollabProjectModeStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || set_collab_project_mode_inner(project, mode))
-        .await
-        .map_err(|error| format!("设置协作项目模式失败: {error}"))?
-}
-
-#[tauri::command]
 pub async fn cancel_collab_queue_task(
     project: String,
     id: String,
@@ -2410,16 +2398,6 @@ pub async fn cancel_collab_queue_task(
     tauri::async_runtime::spawn_blocking(move || cancel_collab_queue_task_inner(project, id))
         .await
         .map_err(|error| format!("取消协作队列任务失败: {error}"))?
-}
-
-#[tauri::command]
-pub async fn retry_collab_queue_task(
-    project: String,
-    id: String,
-) -> Result<CollabQueueStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || retry_collab_queue_task_inner(project, id))
-        .await
-        .map_err(|error| format!("重试协作队列任务失败: {error}"))?
 }
 
 #[tauri::command]
@@ -2511,8 +2489,8 @@ mod tests {
         let bridge = bridge_path();
         std::fs::create_dir_all(bridge.parent().expect("bridge parent"))
             .expect("create collab root");
-        let newer_bridge = format!("const BRIDGE_VERSION = \"99.0.0\";\n// newer local bridge\n");
-        std::fs::write(&bridge, &newer_bridge).expect("write newer bridge");
+        let newer_bridge = "const BRIDGE_VERSION = \"99.0.0\";\n// newer local bridge\n";
+        std::fs::write(&bridge, newer_bridge).expect("write newer bridge");
 
         let status = install_collab_bridge_inner().expect("bridge install no-op");
         assert_eq!(

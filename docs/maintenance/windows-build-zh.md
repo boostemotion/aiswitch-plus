@@ -1,10 +1,11 @@
 # AIswitch+ v4 Windows 构建与目录说明
 
-更新日期：2027-01-01。当前源码基于官方 `4.0.65` 主线，主分支 `main`。AIswitch+ 在已发布的上游同号版本之后使用 build metadata 补丁位（`x.y.z+N`，当前内部版本 `4.0.65+5`），显示版本、Git 标签与安装包资产使用对应四段写法（当前 `4.0.65.5` / `v4.0.65.5` / `AIswitch+_4.0.65.5_x64-setup.exe`）；fork 补丁位独立单调递增。旧 `4.0.58+N` 与四段显示版本（如 `4.0.58.10`）仍保留升级兼容。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
+更新日期：2027-01-01。当前源码基于官方 `4.0.65` 主线，主分支 `main`。AIswitch+ 在已发布的上游同号版本之后使用 build metadata 补丁位（`x.y.z+N`，当前内部版本 `4.0.65+6`），显示版本、Git 标签与安装包资产使用对应四段写法（当前 `4.0.65.6` / `v4.0.65.6` / `AIswitch+_4.0.65.6_x64-setup.exe`）；fork 补丁位独立单调递增。旧 `4.0.58+N` 与四段显示版本（如 `4.0.58.10`）仍保留升级兼容。以下旧版本安装包路径仅记录历史构建，实际产物以 `src-tauri/target/release/bundle` 当前输出为准。
 
-- 当前 `4.0.65.5`（内部 `4.0.65+5`）构建包含：用量统计按项目/会话细分（数据库 schema v35、会话/项目维度表与未定价展示）、Pi/OpenCode 模型元数据按精确 ID 自动刷新、固定会话运行中/排队项目默认展开修复、Linux 独立适配首轮（Debian 12 NAS 编译/AppImage+deb+rpm/headless，桌面 GUI/Fedora 未验证、Linux 版尚未发布）、Goal 模式 M1–M4（Goal Spec/CLI/自动派发、T0–T4 分层/自动 verifier + isolated blind reviewer/回修上限/严格 `GOAL_VERDICT`、Goal 只读页签/最终报告/只读 API、可选关机钩子默认关闭双重门控/dry-run、结构化脱敏；真实关机/桌面 GUI/Tauri invoke 未验证，M5 Worktree 规划中）；上游基线保持 `4.0.65`，桥接器 `1.17.0` / Skill `1.13.0`（Skill 文案未更新 Goal 说明）。
+- 当前 `4.0.65.6`（内部 `4.0.65+6`）待构建发布，在 4.0.65.5 基础上包含：Goal Worktree 并行模式（M5：可选 worktree、默认 shared、`auto`/1–3 并行、managed worktree/任务分支、任务级会话隔离、allowedPaths 越界阻断、保守本地合入 main 不 push、失败/冲突保留、共享目录/清理安全；真实大仓库/Pi 并发/GUI/关机未验证）、定价统计修复（`group/auto-*` 网关别名 canonical 匹配与启动回填，缺价模型仍保持未定价）、CI 修复（Clippy 13 项、dead Tauri commands 清理、`ci.yml` 对齐、前端测试/格式化/语言包修复；三平台 Backend Checks 仍需推送确认）；以及 4.0.65.5 已有的 Linux 独立适配首轮、用量项目/会话统计、模型元数据刷新、Goal M1–M4 等；上游基线保持 `4.0.65`，桥接器 `1.18.0` / Skill `1.13.0`（Skill 文案未更新 Goal/M5 说明）。
 - 本轮 Windows 安装包尚未构建；实际安装包大小/SHA-256 等待构建完成后记录，本文件不预填安装包 hash。
-- 上一轮 `4.0.65.4`（内部 `4.0.65+4`）构建包含协作代理角色细分与确定性路由（桥接器/Skill 1.13.0、角色库 v2 自动迁移）、固定会话交互与模型搜索、设置 → Pi 扩展管理、MCP 批量版本检测与更新、Windows Codex npm 修复和配置复制修复。
+- 上一轮 `4.0.65.5`（内部 `4.0.65+5`）已发布（commit `4f281c97a`），包含用量统计按项目/会话细分（schema v35）、Pi/OpenCode 模型元数据按精确 ID 自动刷新、固定会话默认展开修复、Linux 独立适配首轮、Goal M1–M4、桥接器 1.17.0 / Skill 1.13.0。
+- 更早的 `4.0.65.4`（内部 `4.0.65+4`）包含协作代理角色细分与确定性路由（桥接器/Skill 1.13.0、角色库 v2 自动迁移）、固定会话交互与模型搜索、设置 → Pi 扩展管理、MCP 批量版本检测与更新、Windows Codex npm 修复和配置复制修复。
 
 ## 2026-12-12 多核安装包构建
 

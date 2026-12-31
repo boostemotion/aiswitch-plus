@@ -151,18 +151,9 @@ describe("locale parity", () => {
 });
 
 // A key the code passes to t() but English lacks renders as the raw key in
-// every language. Parity cannot see it, because all locales lack it together.
+// every language. Parity cannot see it, because all locales lack them together.
 describe("translation keys used in code", () => {
   const src = path.resolve(__dirname, "../../src");
-  const KEY = `["'\`]([\\w-]+(?:\\.[\\w-]+)+)["'\`]`;
-  const keyPatterns = [
-    // t("a.b"), i18n.t("a.b")
-    new RegExp(`(?<![\\w.])(?:i18n\\.)?t\\(\\s*${KEY}`, "g"),
-    // t(cond ? "a.b" : "a.c")
-    new RegExp(`(?<![\\w.])t\\([^()]*?\\?\\s*${KEY}\\s*:\\s*${KEY}`, "g"),
-    // <Trans i18nKey="a.b" />
-    new RegExp(`i18nKey=${KEY}`, "g"),
-  ];
   // The session reader passes its scoped translator (keys under
   // sessionManager.reader) to helpers as `t`.
   const readerDir = path.join("components", "sessions", "reader");
@@ -171,16 +162,94 @@ describe("translation keys used in code", () => {
     reference.has(`${key}_one`) ||
     reference.has(`${key}_other`);
 
+  const literalKeys = (expression: ts.Expression | undefined): string[] => {
+    if (!expression) return [];
+    if (ts.isParenthesizedExpression(expression)) {
+      return literalKeys(expression.expression);
+    }
+    if (
+      ts.isStringLiteral(expression) ||
+      ts.isNoSubstitutionTemplateLiteral(expression)
+    ) {
+      return [expression.text];
+    }
+    if (ts.isConditionalExpression(expression)) {
+      return [
+        ...literalKeys(expression.whenTrue),
+        ...literalKeys(expression.whenFalse),
+      ];
+    }
+    return [];
+  };
+
+  const hasNonEmptyDefaultValue = (argument: ts.Expression | undefined) => {
+    if (!argument || !ts.isObjectLiteralExpression(argument)) return false;
+    for (const property of argument.properties) {
+      if (!ts.isPropertyAssignment(property)) continue;
+      const name =
+        ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)
+          ? property.name.text
+          : undefined;
+      if (name !== "defaultValue") continue;
+      const value = property.initializer;
+      if (
+        ts.isStringLiteral(value) ||
+        ts.isNoSubstitutionTemplateLiteral(value)
+      ) {
+        return value.text.trim().length > 0;
+      }
+      if (ts.isTemplateExpression(value)) {
+        return [
+          value.head.text,
+          ...value.templateSpans.map((span) => span.literal.text),
+        ].some((part) => part.trim().length > 0);
+      }
+      return false;
+    }
+    return false;
+  };
+
+  const isTranslateCall = (expression: ts.Expression) => {
+    if (ts.isIdentifier(expression)) return expression.text === "t";
+    return (
+      ts.isPropertyAccessExpression(expression) &&
+      expression.name.text === "t" &&
+      ts.isIdentifier(expression.expression) &&
+      expression.expression.text === "i18n"
+    );
+  };
+
+  const hasJsxDefaultValue = (attributes: ts.JsxAttributes) =>
+    attributes.properties.some((property) => {
+      if (!ts.isJsxAttribute(property)) return false;
+      if (
+        !ts.isIdentifier(property.name) ||
+        property.name.text !== "defaultValue"
+      )
+        return false;
+      const initializer = property.initializer;
+      return (
+        initializer != null &&
+        ts.isStringLiteral(initializer) &&
+        initializer.text.trim().length > 0
+      );
+    });
+
   it("defines every literal key passed to t() or i18nKey in English", () => {
     const missing: string[] = [];
     let checked = 0;
     const files = readdirSync(src, { recursive: true, encoding: "utf8" });
     for (const file of files.filter((f) => /\.tsx?$/.test(f))) {
       const text = readFileSync(path.join(src, file), "utf8");
-      const keys = keyPatterns.flatMap((pattern) =>
-        [...text.matchAll(pattern)].flatMap((match) => match.slice(1)),
+      const source = ts.createSourceFile(
+        file,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
       );
-      for (const key of keys.filter(Boolean)) {
+      const checkKey = (key: string) => {
+        if (!key) return;
         checked += 1;
         const scoped = file.startsWith(readerDir)
           ? `sessionManager.reader.${key}`
@@ -188,7 +257,27 @@ describe("translation keys used in code", () => {
         if (!exists(key) && !(scoped && exists(scoped))) {
           missing.push(`${file}: ${key}`);
         }
-      }
+      };
+      const visit = (node: ts.Node) => {
+        if (ts.isCallExpression(node) && isTranslateCall(node.expression)) {
+          const keys = literalKeys(node.arguments[0]);
+          if (keys.length > 0 && !hasNonEmptyDefaultValue(node.arguments[1])) {
+            for (const key of keys) checkKey(key);
+          }
+        }
+        if (
+          ts.isJsxAttribute(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "i18nKey" &&
+          node.initializer &&
+          ts.isStringLiteral(node.initializer) &&
+          !hasJsxDefaultValue(node.parent)
+        ) {
+          checkKey(node.initializer.text);
+        }
+        node.forEachChild(visit);
+      };
+      visit(source);
     }
     expect(checked).toBeGreaterThan(1000);
     expect(missing).toEqual([]);

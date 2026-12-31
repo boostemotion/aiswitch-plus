@@ -156,11 +156,6 @@ export const sessionsApi = {
     return await invoke("export_session_markdown", { defaultName, content });
   },
 
-  /** 读取全部会话自定义标题覆盖 */
-  async listTitleOverrides(): Promise<SessionTitleOverride[]> {
-    return await invoke("list_session_title_overrides");
-  },
-
   /** 设置/更新某个会话在 AIswitch+ 中的自定义标题（不改原始会话文件） */
   async setCustomTitle(
     providerId: string,

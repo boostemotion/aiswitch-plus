@@ -1,0 +1,40 @@
+{
+  "version": "4.0.65.6",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Goal 新增可选 Worktree 并行，自动/手动并行并本地合入 main",
+      "zh-TW": "Goal 新增可選 Worktree 並行，自動／手動並行並本地合入 main",
+      "en": "Goal mode adds optional Worktree parallel runs, auto/manual parallelism, local main merge",
+      "ja": "Goal に任意の Worktree 並列を追加、自動・手動並列とローカル main 合流に対応"
+    },
+    {
+      "type": "new",
+      "zh": "Worktree 任务会话隔离、越界阻断；冲突保留分支，不自动合入 main",
+      "zh-TW": "Worktree 任務工作階段隔離、越界阻斷；衝突保留分支，不自動合入 main",
+      "en": "Worktree tasks isolate sessions and block out-of-scope edits; conflicts keep branches for review",
+      "ja": "Worktree タスクはセッション分離と範囲外編集を遮断、競合時はブランチを保留"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 group/auto 网关模型别名未定价，按 canonical 价格显示",
+      "zh-TW": "修復 group/auto 閘道模型別名未定價，按 canonical 價格顯示",
+      "en": "Fix unpriced group/auto gateway model aliases by matching canonical pricing",
+      "ja": "group/auto ゲートウェイ別名の未価格を修正し、正規モデル価格に一致"
+    },
+    {
+      "type": "improve",
+      "zh": "启动时回填最近明细中零成本 group/auto 行；缺价模型仍保持未定价",
+      "zh-TW": "啟動時回填最近明細中零成本 group/auto 列；缺價模型仍保持未定價",
+      "en": "Startup backfills recent zero-cost group/auto rows; unknown models stay unpriced",
+      "ja": "起動時に最近のゼロコスト group/auto 行を補正、未価格モデルは未定価のまま"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 CI Clippy、无用命令、语言包与测试竞态，前端全量 6478 项通过",
+      "zh-TW": "修復 CI Clippy、無用指令、語系包與測試競態，前端全量 6478 項通過",
+      "en": "Fix CI clippy, dead commands, locale and test races; frontend suite passes 6478 tests",
+      "ja": "CI の Clippy・不要コマンド・ロケール・テスト競合を修正、フロント全 6478 件通過"
+    }
+  ]
+}

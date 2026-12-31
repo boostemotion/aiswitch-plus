@@ -1531,9 +1531,7 @@ pub fn run() {
             commands::get_collab_queue,
             commands::get_collab_goals,
             commands::get_collab_goal,
-            commands::set_collab_project_mode,
             commands::cancel_collab_queue_task,
-            commands::retry_collab_queue_task,
             commands::open_collab_folder,
             commands::install_rtk,
             commands::set_rtk_agent,
@@ -1667,7 +1665,6 @@ pub fn run() {
             commands::toggle_mcp_app,
             commands::import_mcp_from_apps,
             commands::resync_mcp_to_apps,
-            commands::get_mcp_update_status,
             commands::get_all_mcp_update_statuses,
             commands::update_mcp_package,
             // Prompt management
@@ -1871,7 +1868,6 @@ pub fn run() {
             // Session manager
             commands::list_sessions,
             commands::find_session,
-            commands::list_session_title_overrides,
             commands::set_session_custom_title,
             commands::clear_session_custom_title,
             commands::sync_session_index,

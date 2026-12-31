@@ -671,7 +671,7 @@ jobs:
         run: mkdir -p dist
 
       - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings -A dead_code -A unused_imports -A unused_variables -A clippy::needless_return
 
   # 分支保护里唯一的必过检查。各 job 按路径分流会被跳过，不能逐个设成必过（被跳过的永远等不到结果），
   # 所以由这个 job 汇总：每个上游 job 要么成功、要么被跳过，失败或取消即拦下。

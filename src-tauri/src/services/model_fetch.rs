@@ -351,7 +351,7 @@ fn sort_efforts(values: Vec<String>) -> Vec<String> {
             .position(|known| *known == value)
             .unwrap_or(EFFORT_CANONICAL_ORDER.len())
     };
-    deduped.sort_by(|left, right| rank(left).cmp(&rank(right)));
+    deduped.sort_by_key(|left| rank(left));
     deduped
 }
 

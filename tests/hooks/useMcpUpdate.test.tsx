@@ -84,17 +84,9 @@ describe("MCP npm update hooks", () => {
     );
   });
 
-  it("calls the update status, bulk status and update package Tauri commands", async () => {
+  it("calls the bulk status and update package Tauri commands", async () => {
     const calls: string[] = [];
     server.use(
-      http.post(
-        "http://tauri.local/get_mcp_update_status",
-        async ({ request }) => {
-          const body = (await request.json()) as { serverId?: string };
-          calls.push(`status:${body.serverId}`);
-          return HttpResponse.json(availableStatus);
-        },
-      ),
       http.post("http://tauri.local/get_all_mcp_update_statuses", () => {
         calls.push("status:all");
         return HttpResponse.json([availableStatus, unsupportedStatus]);
@@ -108,14 +100,11 @@ describe("MCP npm update hooks", () => {
         },
       ),
     );
-    await expect(mcpApi.getUpdateStatus("rea")).resolves.toEqual(
-      availableStatus,
-    );
     await expect(mcpApi.getAllUpdateStatuses()).resolves.toEqual([
       availableStatus,
       unsupportedStatus,
     ]);
     await expect(mcpApi.updatePackage("rea")).resolves.toEqual(updatedStatus);
-    expect(calls).toEqual(["status:rea", "status:all", "update:rea"]);
+    expect(calls).toEqual(["status:all", "update:rea"]);
   });
 });

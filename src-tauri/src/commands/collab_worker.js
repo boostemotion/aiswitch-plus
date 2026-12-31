@@ -44,7 +44,7 @@ const NEW_BUILTIN_ROLE_NAMES = [
   "coder-backend",
   "coder-docs",
 ];
-const BRIDGE_VERSION = "1.17.0";
+const BRIDGE_VERSION = "1.18.0";
 const COLLAB_INSTRUCTION_BEGIN = "<!-- AISWITCH_COLLAB:BEGIN -->";
 const COLLAB_INSTRUCTION_END = "<!-- AISWITCH_COLLAB:END -->";
 const COLLAB_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -188,6 +188,26 @@ function pickArg(args, name, fallback = "") {
 
 function hasFlag(args, name) {
   return args.includes(name);
+}
+
+function hasOptionArg(args, name) {
+  return (
+    args.includes(name) ||
+    args.some((arg) => typeof arg === "string" && arg.startsWith(`${name}=`))
+  );
+}
+
+function readOptionArg(args, name) {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === name) {
+      return args[index + 1] !== undefined ? args[index + 1] : "";
+    }
+    if (typeof arg === "string" && arg.startsWith(`${name}=`)) {
+      return arg.slice(name.length + 1);
+    }
+  }
+  return null;
 }
 
 function normalizeProject(value) {
@@ -520,8 +540,31 @@ function projectRoleBase(project, role) {
   return role === DEFAULT_ROLE ? key : `${key}.${role}`;
 }
 
-function jobLockRole(role, jobId, isolated) {
-  return isolated ? `${role}__isolated__${jobId}` : role;
+function safeWorktreeLockSegment(worktreeId) {
+  return String(worktreeId || "")
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .slice(0, 80);
+}
+
+function jobHasWorktreeScope(job) {
+  if (!job || typeof job !== "object") return false;
+  if (job.worktreeScoped === true) return true;
+  return Boolean(
+    (typeof job.worktreeId === "string" && job.worktreeId.trim()) ||
+      (typeof job.worktreePath === "string" && job.worktreePath.trim()) ||
+      (typeof job.branch === "string" && job.branch.trim()),
+  );
+}
+
+function jobHasIsolatedSession(job) {
+  return Boolean(job && (job.isolated === true || jobHasWorktreeScope(job)));
+}
+
+function jobLockRole(role, jobId, isolated, worktreeId = "") {
+  const worktreeSegment = safeWorktreeLockSegment(worktreeId);
+  const base = worktreeSegment ? `${role}__wt__${worktreeSegment}` : role;
+  return isolated ? `${base}__isolated__${jobId}` : base;
 }
 
 function statePath(project, role = DEFAULT_ROLE) {
@@ -536,7 +579,14 @@ function lockPath(project, role = DEFAULT_ROLE) {
   return path.join(locksDir, projectRoleBase(project, role) + ".lock");
 }
 
-function workspaceLockPath(project) {
+function workspaceLockPath(project, worktreeId = "") {
+  const worktreeSegment = safeWorktreeLockSegment(worktreeId);
+  if (worktreeSegment) {
+    return path.join(
+      locksDir,
+      `${projectKey(project)}.wt.${worktreeSegment}.workspace.lock`,
+    );
+  }
   return path.join(locksDir, projectKey(project) + ".workspace.lock");
 }
 
@@ -693,7 +743,10 @@ function writeJobReport(job, stdout) {
   if (roleOrDefault(job.role) !== "explore") return null;
   const content = extractReportContent(stdout);
   if (!content) return null;
-  const reportsDir = path.join(job.project, "docs", "research");
+  const reportBase = job.worktreePath
+    ? path.resolve(job.worktreePath)
+    : path.resolve(job.project);
+  const reportsDir = path.join(reportBase, "docs", "research");
   const safeJobId = String(job.id || "job").replace(/[^A-Za-z0-9._-]/g, "_");
   const filePath = path.join(reportsDir, `${safeJobId}.md`);
   const resolvedDir = path.resolve(reportsDir);
@@ -702,7 +755,7 @@ function writeJobReport(job, stdout) {
   if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
   fs.mkdirSync(resolvedDir, { recursive: true });
   writeTextFileAtomic(resolvedFile, content + "\n");
-  return path.relative(job.project, resolvedFile).replace(/\\/g, "/");
+  return path.relative(reportBase, resolvedFile).replace(/\\/g, "/");
 }
 
 function printJson(value) {
@@ -819,7 +872,13 @@ function resolveRunnerTarget(project, entry, job) {
     return { ok: false, reason: "job-not-running" };
   }
   const role = roleOrDefault(entry.role);
-  const lockRole = jobLockRole(role, job.id, Boolean(job.isolated));
+  const worktreeId = job.worktreeId || entry.worktreeId || "";
+  const lockRole = jobLockRole(
+    role,
+    job.id,
+    Boolean(job.isolated),
+    worktreeId,
+  );
   const lock = readLock(project, lockRole);
   if (
     !lock ||
@@ -855,6 +914,7 @@ function resolveRunnerTarget(project, entry, job) {
     pid,
     role,
     lockRole,
+    worktreeId,
     job,
     identityWeak: Boolean(identity.weak),
   };
@@ -1048,7 +1108,7 @@ function acquireLock(project, role, jobId, options = {}) {
 
 function acquireWorkspaceLock(project, role, jobId, options = {}) {
   return acquireLockAt(
-    workspaceLockPath(project),
+    workspaceLockPath(project, options.worktreeId || ""),
     project,
     role,
     jobId,
@@ -1067,15 +1127,175 @@ function releaseLock(project, role, jobId) {
   return releaseLockFile(lockPath(project, role), jobId);
 }
 
-function releaseWorkspaceLock(project, jobId) {
-  return releaseLockFile(workspaceLockPath(project), jobId);
+function releaseWorkspaceLock(project, jobId, options = {}) {
+  return releaseLockFile(
+    workspaceLockPath(project, options.worktreeId || ""),
+    jobId,
+  );
 }
 
-function releaseJobLocks(project, role, jobId, accessMode = "exclusive") {
+function releaseJobLocks(
+  project,
+  role,
+  jobId,
+  accessMode = "exclusive",
+  options = {},
+) {
+  if (jobId) unregisterExclusiveOwner(project, jobId);
   releaseLock(project, role, jobId);
   if (accessMode === "exclusive") {
-    releaseWorkspaceLock(project, jobId);
+    releaseWorkspaceLock(project, jobId, options);
   }
+}
+
+function exclusiveGateLockPath(project) {
+  return path.join(locksDir, `${projectKey(project)}.exclusive.gate.lock`);
+}
+
+function exclusiveRegistryPath(project) {
+  return path.join(locksDir, `${projectKey(project)}.exclusive.registry.json`);
+}
+
+function readExclusiveRegistry(project) {
+  const parsed = readJsonFile(exclusiveRegistryPath(project));
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.owners)) {
+    return { version: 1, owners: [] };
+  }
+  return {
+    version: 1,
+    owners: parsed.owners.filter(
+      (owner) => owner && typeof owner === "object" && typeof owner.jobId === "string",
+    ),
+  };
+}
+
+function writeExclusiveRegistry(project, owners) {
+  const file = exclusiveRegistryPath(project);
+  if (!Array.isArray(owners) || owners.length === 0) {
+    fs.rmSync(file, { force: true });
+    return;
+  }
+  writeJsonFile(file, { version: 1, owners });
+}
+
+function withExclusiveGate(project, callback) {
+  const file = exclusiveGateLockPath(project);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; attempt < 250; attempt += 1) {
+    try {
+      const fd = fs.openSync(file, "wx");
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({
+          pid: process.pid,
+          project,
+          acquiredAt: new Date().toISOString(),
+        }) + "\n",
+        "utf8",
+      );
+      fs.closeSync(fd);
+      try {
+        return callback();
+      } finally {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch {}
+      }
+    } catch (error) {
+      if (!error || error.code !== "EEXIST") throw error;
+      const existing = readJsonFile(file);
+      if (!existing || !isProcessAlive(existing.pid)) {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      sleepSync(20);
+    }
+  }
+  return { ok: false, gateBusy: true, error: "exclusive gate lock busy" };
+}
+
+function exclusiveOwnerIsAlive(project, owner) {
+  const nowMs = Date.now();
+  const acquiredMs = Date.parse(owner.acquiredAt || "") || 0;
+  const age = nowMs - acquiredMs;
+  const job = owner.jobId ? readJob(owner.jobId) : null;
+  if (!job) return age < QUEUED_LOCK_GRACE_MS;
+  if (job.status === "done" || job.status === "failed") return false;
+  if (job.status !== "queued" && job.status !== "running") return false;
+  const lockFile = workspaceLockPath(
+    project,
+    owner.scope === "worktree" ? owner.worktreeId || "" : "",
+  );
+  const lock = readJsonFile(lockFile);
+  if (lock && lock.jobId === owner.jobId) {
+    if (!isLockStale(lock, project)) return true;
+    return age < QUEUED_LOCK_GRACE_MS;
+  }
+  return job.status === "queued" && age < QUEUED_LOCK_GRACE_MS;
+}
+
+function pruneStaleExclusiveOwners(project, owners) {
+  return (Array.isArray(owners) ? owners : []).filter((owner) =>
+    exclusiveOwnerIsAlive(project, owner),
+  );
+}
+
+function registerExclusiveOwner(project, owner) {
+  const result = withExclusiveGate(project, () => {
+    const registry = readExclusiveRegistry(project);
+    const owners = pruneStaleExclusiveOwners(project, registry.owners);
+    const existing = owners.find((item) => item.jobId === owner.jobId);
+    if (existing) {
+      writeExclusiveRegistry(project, owners);
+      return { ok: true, owner: existing };
+    }
+    const conflict = owners.find(
+      (item) =>
+        item.jobId !== owner.jobId &&
+        (owner.scope === "shared" ||
+          item.scope === "shared" ||
+          (owner.scope === "worktree" &&
+            item.scope === "worktree" &&
+            owner.worktreeId &&
+            item.worktreeId === owner.worktreeId)),
+    );
+    if (conflict) {
+      writeExclusiveRegistry(project, owners);
+      return { ok: false, conflict };
+    }
+    const next = {
+      ...owner,
+      acquiredAt: owner.acquiredAt || new Date().toISOString(),
+    };
+    owners.push(next);
+    writeExclusiveRegistry(project, owners);
+    return { ok: true, owner: next };
+  });
+  return result && typeof result === "object" ? result : { ok: false };
+}
+
+function ensureExclusiveOwnerRegistered(project, owner) {
+  const registry = readExclusiveRegistry(project);
+  const existing = registry.owners.find((item) => item.jobId === owner.jobId);
+  if (existing) return { ok: true, owner: existing };
+  return registerExclusiveOwner(project, owner);
+}
+
+function unregisterExclusiveOwner(project, jobId) {
+  if (!jobId) return false;
+  const registry = readExclusiveRegistry(project);
+  if (!registry.owners.some((owner) => owner.jobId === jobId)) return false;
+  try {
+    withExclusiveGate(project, () => {
+      const current = readExclusiveRegistry(project);
+      const owners = pruneStaleExclusiveOwners(project, current.owners).filter(
+        (owner) => owner.jobId !== jobId,
+      );
+      writeExclusiveRegistry(project, owners);
+      return { ok: true };
+    });
+  } catch {}
+  return true;
 }
 
 function projectStatePath(project) {
@@ -1614,6 +1834,7 @@ function reconcileQueue(project) {
       roleOrDefault(entry.role),
       entry.jobId,
       Boolean(job.isolated ?? entry.isolated),
+      job.worktreeId || entry.worktreeId || "",
     );
     const lock = readLock(project, lockRole);
     if (
@@ -1997,6 +2218,7 @@ async function dispatchQueue(project, options = {}) {
   const maxReadOnly = queueSettings().maxReadOnlyParallel;
   const dispatched = [];
   let goalDispatchFailed = false;
+  const goalRuntimeCache = new Map();
   const candidates = entries
     .map((entry, index) => ({ entry, index }))
     .filter(
@@ -2036,9 +2258,48 @@ async function dispatchQueue(project, options = {}) {
     const runningReadOnly = running.filter(
       (item) => item.accessMode !== "exclusive",
     ).length;
-    if (entry.accessMode === "exclusive" && runningExclusive >= 1) continue;
-    if (entry.accessMode !== "exclusive" && runningReadOnly >= maxReadOnly) {
-      continue;
+    if (entry.worktreeId) {
+      if (running.some((item) => item.worktreeId === entry.worktreeId)) {
+        continue;
+      }
+      const sharedExclusiveRunning = running.filter(
+        (item) => !item.worktreeId && item.accessMode === "exclusive",
+      ).length;
+      if (entry.accessMode === "exclusive" && sharedExclusiveRunning > 0) {
+        continue;
+      }
+      if (!goalRuntimeCache.has(entry.goalId || "")) {
+        let info = null;
+        const stateResult = readGoalState(project);
+        if (stateResult.ok) {
+          const goal = stateResult.state.goals.find(
+            (item) => item.goalId === entry.goalId,
+          );
+          if (goal && goal.status === "running" && goalWorktreeEnabled(goal)) {
+            info = {
+              ok: true,
+              effectiveParallelism: goalWorktreeEffectiveParallelism(goal),
+            };
+          }
+        }
+        goalRuntimeCache.set(entry.goalId || "", info);
+      }
+      const goalInfo = goalRuntimeCache.get(entry.goalId || "");
+      if (!goalInfo || !goalInfo.ok || goalInfo.effectiveParallelism < 1) {
+        continue;
+      }
+      if (entry.accessMode !== "exclusive" && runningReadOnly >= maxReadOnly) {
+        continue;
+      }
+      const runningWorktreeForGoal = running.filter(
+        (item) => item.worktreeId && item.goalId === entry.goalId,
+      ).length;
+      if (runningWorktreeForGoal >= goalInfo.effectiveParallelism) continue;
+    } else {
+      if (entry.accessMode === "exclusive" && runningExclusive >= 1) continue;
+      if (entry.accessMode !== "exclusive" && runningReadOnly >= maxReadOnly) {
+        continue;
+      }
     }
     const nextAttempts = (entry.attempts || 0) + 1;
     const result = await launchDispatchedJob(project, {
@@ -2059,6 +2320,9 @@ async function dispatchQueue(project, options = {}) {
       goalPhase: entry.goalPhase || "",
       goalRound: Number.isInteger(entry.goalRound) ? entry.goalRound : 0,
       isolated: Boolean(entry.isolated),
+      worktreeId: entry.worktreeId || "",
+      worktreePath: entry.worktreePath || "",
+      branch: entry.branch || "",
     });
     if (result.ok) {
       entry.status = "running";
@@ -2118,6 +2382,7 @@ async function dispatchQueue(project, options = {}) {
 async function handleQueueJobFinished(project, finishedJob) {
   reconcileQueue(project);
   await advanceRunningGoals(project);
+  await drainPendingGoalAdvances(project);
   await dispatchQueue(project);
   flushImmediateNotifications(project);
   await evaluateBatchWake(project, finishedJob);
@@ -2607,7 +2872,7 @@ async function executePiJobOnce(job, logStream) {
     };
     try {
       child = spawn(process.execPath, buildPiArgs(job), {
-        cwd: job.project,
+        cwd: job.worktreePath || job.project,
         env: {
           ...process.env,
           PI_CODING_AGENT_DIR:
@@ -2795,7 +3060,7 @@ async function finalizeJob(job, result, logStream) {
   // wake command must never hide or roll back a completed worker task.
   const role = roleOrDefault(job.role);
   writeJob(completedJob);
-  if (!job.isolated) {
+  if (!jobHasIsolatedSession(job)) {
     updateState(job.project, role, {
       lastJobId: job.id,
       lastStatus: status,
@@ -2852,7 +3117,7 @@ async function finalizeJob(job, result, logStream) {
     updatedAt: wakeFinishedAt,
   };
   writeJob(finishedJob);
-  if (!job.isolated) {
+  if (!jobHasIsolatedSession(job)) {
     updateState(job.project, role, {
       wakeStatus,
       wakeAgent,
@@ -2875,7 +3140,10 @@ async function runJob(project, jobId) {
     (EXCLUSIVE_ROLES.has(role) ? "exclusive" : "read-only");
   const job = { ...storedJob, role, accessMode };
   const isolated = Boolean(job.isolated);
-  const lockRole = jobLockRole(role, job.id, isolated);
+  const sessionIsolated = jobHasIsolatedSession(job);
+  const worktreeId = job.worktreeId || "";
+  const lockOptions = worktreeId ? { worktreeId } : {};
+  const lockRole = jobLockRole(role, job.id, isolated, worktreeId);
   const sessionLock = acquireLock(project, lockRole, job.id, {
     takeover: true,
   });
@@ -2894,6 +3162,7 @@ async function runJob(project, jobId) {
       wakeError: job.noWake ? "" : message,
     };
     writeJob(failed);
+    releaseJobLocks(project, lockRole, job.id, accessMode, lockOptions);
     if (failed.queueId) {
       syncQueueEntryFromJob(project, failed);
       await handleQueueJobFinished(project, failed);
@@ -2903,6 +3172,7 @@ async function runJob(project, jobId) {
   if (accessMode === "exclusive") {
     const workspaceLock = acquireWorkspaceLock(project, role, job.id, {
       takeover: true,
+      ...lockOptions,
     });
     if (!workspaceLock.ok) {
       const ownerRole = workspaceLock.owner?.role || "another role";
@@ -2920,7 +3190,39 @@ async function runJob(project, jobId) {
         wakeError: job.noWake ? "" : message,
       };
       writeJob(failed);
-      releaseJobLocks(project, lockRole, job.id, accessMode);
+      releaseJobLocks(project, lockRole, job.id, accessMode, lockOptions);
+      if (failed.queueId) {
+        syncQueueEntryFromJob(project, failed);
+        await handleQueueJobFinished(project, failed);
+      }
+      return 1;
+    }
+    const gate = ensureExclusiveOwnerRegistered(project, {
+      jobId: job.id,
+      scope: jobHasWorktreeScope(job) || worktreeId ? "worktree" : "shared",
+      worktreeId: worktreeId || "",
+      role,
+      acquiredAt: new Date().toISOString(),
+    });
+    if (!gate.ok) {
+      const conflict = gate.conflict || {};
+      const message = `Project exclusive coordination busy${
+        conflict.jobId ? ` with job ${conflict.jobId}` : ""
+      }${gate.error ? `: ${gate.error}` : ""}.`;
+      const failedAt = new Date().toISOString();
+      const failed = {
+        ...job,
+        status: "failed",
+        error: message,
+        summary: message,
+        finishedAt: failedAt,
+        updatedAt: failedAt,
+        wakeStatus: job.noWake ? "skipped" : "unavailable",
+        wakeAgent: job.mainAgent || "",
+        wakeError: job.noWake ? "" : message,
+      };
+      writeJob(failed);
+      releaseJobLocks(project, lockRole, job.id, accessMode, lockOptions);
       if (failed.queueId) {
         syncQueueEntryFromJob(project, failed);
         await handleQueueJobFinished(project, failed);
@@ -2939,7 +3241,7 @@ async function runJob(project, jobId) {
       updatedAt: startedAt,
       runnerPid: process.pid,
     });
-    if (!isolated) {
+    if (!sessionIsolated) {
       updateState(project, role, { lastJobId: job.id, lastStatus: "running" });
     }
     fs.mkdirSync(path.dirname(job.logPath), { recursive: true });
@@ -3059,7 +3361,7 @@ async function runJob(project, jobId) {
       wakeError: job.noWake ? "" : message,
     };
     writeJob(finishedJob);
-    if (!isolated) {
+    if (!sessionIsolated) {
       updateState(project, role, {
         lastJobId: job.id,
         lastStatus: "failed",
@@ -3077,7 +3379,7 @@ async function runJob(project, jobId) {
     if (logStream) {
       await new Promise((resolve) => logStream.end(resolve));
     }
-    releaseJobLocks(project, lockRole, job.id, accessMode);
+    releaseJobLocks(project, lockRole, job.id, accessMode, lockOptions);
   }
   if (finishedJob?.queueId) {
     try {
@@ -3246,7 +3548,21 @@ async function launchDispatchedJob(project, params) {
   const roleSource = params.roleSource || resolvedRole.source;
   const jobId = makeJobId();
   const isolated = Boolean(params.isolated);
-  const lockRole = jobLockRole(role, jobId, isolated);
+  const worktreeScope = validateGoalWorktreeJobScope(project, params);
+  if (!worktreeScope.ok) {
+    return {
+      ok: false,
+      code: "WORKTREE_SCOPE_INVALID",
+      error: worktreeScope.error,
+    };
+  }
+  const worktreeId = worktreeScope.worktreeId || "";
+  const branch = worktreeScope.branch || "";
+  const worktreePath = worktreeScope.worktreePath || "";
+  const worktreeScoped = worktreeScope.worktreeScoped === true;
+  const sessionIsolated = isolated || worktreeScoped;
+  const lockOptions = worktreeId ? { worktreeId } : {};
+  const lockRole = jobLockRole(role, jobId, isolated, worktreeId);
   const lock = acquireLock(project, lockRole, jobId);
   if (!lock.ok) {
     return {
@@ -3259,9 +3575,9 @@ async function launchDispatchedJob(project, params) {
     };
   }
   if (accessMode === "exclusive") {
-    const workspaceLock = acquireWorkspaceLock(project, role, jobId);
+    const workspaceLock = acquireWorkspaceLock(project, role, jobId, lockOptions);
     if (!workspaceLock.ok) {
-      releaseJobLocks(project, lockRole, jobId, accessMode);
+      releaseJobLocks(project, lockRole, jobId, accessMode, lockOptions);
       return {
         ok: false,
         code: "PROJECT_BUSY",
@@ -3273,6 +3589,31 @@ async function launchDispatchedJob(project, params) {
     }
   }
 
+  if (accessMode === "exclusive") {
+    const gate = registerExclusiveOwner(project, {
+      jobId,
+      scope: worktreeScoped ? "worktree" : "shared",
+      worktreeId: worktreeScoped ? worktreeId : "",
+      role,
+      acquiredAt: new Date().toISOString(),
+    });
+    if (!gate.ok) {
+      releaseJobLocks(project, lockRole, jobId, accessMode, lockOptions);
+      const conflict = gate.conflict || {};
+      return {
+        ok: false,
+        code: "PROJECT_BUSY",
+        error: `Project exclusive coordination busy${
+          conflict.jobId ? ` with job ${conflict.jobId}` : ""
+        }${gate.error ? `: ${gate.error}` : ""}.`,
+        busyJobId: conflict.jobId || "",
+        busyRole: conflict.role || "",
+        busyScope: conflict.scope || "",
+        busyWorktreeId: conflict.worktreeId || "",
+        workspaceBusy: true,
+      };
+    }
+  }
   let job = null;
   try {
     const piAgentDir = resolvePiAgentDir(config);
@@ -3281,9 +3622,9 @@ async function launchDispatchedJob(project, params) {
     const provider = configValue(config.provider, defaultConfig.provider);
     const model = configValue(config.model, defaultConfig.model);
     const thinking = configValue(config.thinking, defaultConfig.thinking);
-    // Isolated jobs (Goal blind reviewers) always get a fresh one-shot
-    // sessionId and never read or write the fixed role session state.
-    const state = isolated
+    // Isolated blind reviewers and all worktree-scoped jobs always get a
+    // fresh per-job sessionId and never read or write the fixed role state.
+    const state = sessionIsolated
       ? {
           sessionId: crypto.randomUUID(),
           role,
@@ -3331,6 +3672,8 @@ async function launchDispatchedJob(project, params) {
       roleDescription: roleDefinition.description,
       sessionId: state.sessionId,
       isolated,
+      sessionIsolated,
+      worktreeScoped,
       status: "queued",
       task: params.task,
       provider,
@@ -3370,9 +3713,16 @@ async function launchDispatchedJob(project, params) {
               : 0,
           }
         : {}),
+      ...(worktreeId || worktreePath || branch
+        ? {
+            worktreeId,
+            worktreePath,
+            branch,
+          }
+        : {}),
     };
     writeJob(job);
-    if (!isolated && state.sessionId) {
+    if (!sessionIsolated && state.sessionId) {
       const current = readState(project, role) || state;
       writeState(project, role, {
         ...normalizeState(project, role, current, config),
@@ -3434,7 +3784,7 @@ async function launchDispatchedJob(project, params) {
         wakeError: currentJob.noWake ? "" : message,
       };
       writeJob(failedJob);
-      if (!isolated) {
+      if (!sessionIsolated) {
         updateState(project, role, {
           lastJobId: jobId,
           lastStatus: "failed",
@@ -3447,7 +3797,7 @@ async function launchDispatchedJob(project, params) {
         });
       }
       if (failedJob.queueId) syncQueueEntryFromJob(project, failedJob);
-      releaseJobLocks(project, lockRole, jobId, accessMode);
+      releaseJobLocks(project, lockRole, jobId, accessMode, lockOptions);
       if (failedJob.queueId) {
         try {
           await handleQueueJobFinished(project, failedJob);
@@ -3456,7 +3806,9 @@ async function launchDispatchedJob(project, params) {
     });
     child.unref();
 
-    const projectState = ensureProjectActivated(project);
+    const projectState = worktreePath
+      ? readProjectState(project)
+      : ensureProjectActivated(project);
     return {
       ok: true,
       job,
@@ -3480,7 +3832,7 @@ async function launchDispatchedJob(project, params) {
         updatedAt: failedAt,
       };
       writeJob(failedJob);
-      if (!isolated) {
+      if (!sessionIsolated) {
         updateState(project, role, {
           lastJobId: jobId,
           lastStatus: "failed",
@@ -3491,7 +3843,7 @@ async function launchDispatchedJob(project, params) {
       }
       if (failedJob.queueId) syncQueueEntryFromJob(project, failedJob);
     }
-    releaseJobLocks(project, lockRole, jobId, accessMode);
+    releaseJobLocks(project, lockRole, jobId, accessMode, lockOptions);
     return { ok: false, code: "DISPATCH_FAILED", error: message };
   }
 }
@@ -3580,6 +3932,8 @@ async function send(project, options) {
         jobId: queuedEntry.jobId || "",
         busyJobId: launched.busyJobId,
         busyRole: launched.busyRole || "",
+        busyScope: launched.busyScope || "",
+        busyWorktreeId: launched.busyWorktreeId || "",
         entry: queuedEntry,
         message:
           "Worker slot is busy; task queued on disk and will be dispatched automatically when a slot frees. Do not leave it only as a conversational todo.",
@@ -3641,7 +3995,8 @@ function recordQueuedTask(project, params) {
         (params.goalPhase || "implementation") &&
       (Number.isInteger(entry.goalRound) ? entry.goalRound : 0) ===
         (Number.isInteger(params.goalRound) ? params.goalRound : 0) &&
-      Boolean(entry.isolated) === Boolean(params.isolated),
+      Boolean(entry.isolated) === Boolean(params.isolated) &&
+      (entry.worktreeId || "") === (params.worktreeId || ""),
   );
   if (existing) return { entry: existing, deduped: true };
   const main = detectMainAgent(process.env);
@@ -3694,6 +4049,13 @@ function recordQueuedTask(project, params) {
             ? params.goalRound
             : 0,
           isolated: Boolean(params.isolated),
+        }
+      : {}),
+    ...(params.worktreeId || params.worktreePath || params.branch
+      ? {
+          worktreeId: params.worktreeId || "",
+          worktreePath: params.worktreePath || "",
+          branch: params.branch || "",
         }
       : {}),
   };
@@ -4016,7 +4378,12 @@ async function queueCommand(project, action, options = {}) {
           } catch {}
         }
         writeJob(cancelledJob);
-        if (!job?.isolated) {
+        const cancelSessionIsolated = job
+          ? jobHasIsolatedSession(job)
+          : Boolean(
+              entry.worktreeId || entry.worktreePath || entry.branch,
+            );
+        if (!cancelSessionIsolated) {
           updateState(project, target.role, {
             lastJobId: entry.jobId,
             lastStatus: "failed",
@@ -4029,11 +4396,13 @@ async function queueCommand(project, action, options = {}) {
             wakeFinishedAt: finishedAt,
           });
         }
+        const cancelWorktreeId = job?.worktreeId || entry.worktreeId || "";
         releaseJobLocks(
           project,
           target.lockRole || target.role,
           entry.jobId,
           job?.accessMode || entry.accessMode,
+          cancelWorktreeId ? { worktreeId: cancelWorktreeId } : {},
         );
         syncQueueEntryFromJob(project, cancelledJob);
         try {
@@ -4065,15 +4434,19 @@ async function queueCommand(project, action, options = {}) {
               };
               writeJob(terminalJob);
             }
+            const fallbackWorktreeId =
+              currentJob.worktreeId || entry.worktreeId || "";
             releaseJobLocks(
               project,
               jobLockRole(
                 roleOrDefault(entry.role),
                 entry.jobId,
                 Boolean(currentJob.isolated ?? entry.isolated),
+                fallbackWorktreeId,
               ),
               entry.jobId,
               currentJob.accessMode || entry.accessMode,
+              fallbackWorktreeId ? { worktreeId: fallbackWorktreeId } : {},
             );
             try {
               await handleQueueJobFinished(project, terminalJob);
@@ -4362,6 +4735,15 @@ const DEFAULT_GOAL_STOP_POLICY = {
 const DEFAULT_GOAL_DECISION_POLICY = {
   onDecisionRequired: "skip-and-record",
 };
+const DEFAULT_GOAL_WORKTREE_SHARED_DIRECTORIES = ["node_modules"];
+const DEFAULT_GOAL_WORKTREE = {
+  enabled: false,
+  parallelism: "auto",
+  baseRef: "main",
+  mergeToMain: true,
+  sharedDirectories: [...DEFAULT_GOAL_WORKTREE_SHARED_DIRECTORIES],
+};
+const GOAL_WORKTREE_PARALLELISM_VALUES = ["auto", 1, 2, 3];
 const GOAL_TASK_STATUSES = [
   "pending",
   "running",
@@ -4471,6 +4853,205 @@ function validateGoalDeadline(value) {
     return goalFailure("INVALID_DEADLINE", `deadline is not a valid ISO-8601 datetime: ${raw}`);
   }
   return { ok: true, value: parsed.toISOString() };
+}
+
+function isValidGoalWorktreeBaseRef(value) {
+  if (typeof value !== "string") return false;
+  if (!value || value !== value.trim()) return false;
+  if (value.length > 200) return false;
+  if (
+    value === "@" ||
+    value.startsWith("-") ||
+    value.startsWith("/") ||
+    value.startsWith(".") ||
+    value.endsWith("/") ||
+    value.endsWith(".") ||
+    value.endsWith(".lock") ||
+    value.includes("..") ||
+    value.includes("//") ||
+    value.includes("@{") ||
+    /[\s~^:?*[\\\x00-\x1f\x7f]/.test(value)
+  ) {
+    return false;
+  }
+  return value
+    .split("/")
+    .every(
+      (segment) =>
+        segment.length > 0 &&
+        !segment.startsWith(".") &&
+        !segment.endsWith(".lock"),
+    );
+}
+
+function validateGoalSharedDirectoryEntry(entry) {
+  if (typeof entry !== "string") {
+    return { ok: false, error: "entries must be strings." };
+  }
+  if (/[\x00-\x1f\x7f]/.test(entry)) {
+    return { ok: false, error: "must not contain control characters." };
+  }
+  const trimmed = entry.trim();
+  if (!trimmed) {
+    return { ok: false, error: "entries must be non-empty relative paths." };
+  }
+  if (/[\*\?\[\]\{\}\!\#]/.test(trimmed)) {
+    return {
+      ok: false,
+      error: "must not contain gitignore/glob metacharacters (* ? [ ] { } ! #).",
+    };
+  }
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\") ||
+    /^[A-Za-z]:/.test(trimmed) ||
+    path.isAbsolute(trimmed)
+  ) {
+    return { ok: false, error: "must use relative paths only." };
+  }
+  const segments = trimmed.split(/[\\/]+/);
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) {
+    return {
+      ok: false,
+      error: "must not contain empty, '.' or '..' segments.",
+    };
+  }
+  const lowerSegments = segments.map((segment) => segment.toLowerCase());
+  if (lowerSegments.includes(".git")) {
+    return { ok: false, error: "must not reference .git directories." };
+  }
+  if (lowerSegments.includes("target")) {
+    return {
+      ok: false,
+      error: "must not link target build directories.",
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function validateGoalWorktreeConfig(value) {
+  if (value === undefined || value === null) {
+    return {
+      ok: true,
+      present: false,
+      value: {
+        ...DEFAULT_GOAL_WORKTREE,
+        sharedDirectories: [...DEFAULT_GOAL_WORKTREE_SHARED_DIRECTORIES],
+      },
+    };
+  }
+  if (!isPlainObject(value)) {
+    return goalFailure("INVALID_GOAL_SPEC", "worktree must be an object.");
+  }
+  const enabled = value.enabled === undefined ? false : value.enabled;
+  if (typeof enabled !== "boolean") {
+    return goalFailure("INVALID_GOAL_SPEC", "worktree.enabled must be a boolean.");
+  }
+  const parallelism =
+    value.parallelism === undefined ? "auto" : value.parallelism;
+  if (
+    parallelism !== "auto" &&
+    !(Number.isInteger(parallelism) && parallelism >= 1 && parallelism <= 3)
+  ) {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      'worktree.parallelism must be "auto" or an integer from 1 to 3.',
+    );
+  }
+  const baseRef = value.baseRef === undefined ? "main" : value.baseRef;
+  if (!isValidGoalWorktreeBaseRef(baseRef)) {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      "worktree.baseRef must be a safe local git branch name.",
+    );
+  }
+  const mergeToMain =
+    value.mergeToMain === undefined ? true : value.mergeToMain;
+  if (typeof mergeToMain !== "boolean") {
+    return goalFailure(
+      "INVALID_GOAL_SPEC",
+      "worktree.mergeToMain must be a boolean.",
+    );
+  }
+  let sharedDirectories = [...DEFAULT_GOAL_WORKTREE_SHARED_DIRECTORIES];
+  if (value.sharedDirectories !== undefined && value.sharedDirectories !== null) {
+    if (!Array.isArray(value.sharedDirectories)) {
+      return goalFailure(
+        "INVALID_GOAL_SPEC",
+        "worktree.sharedDirectories must be an array of relative paths.",
+      );
+    }
+    sharedDirectories = [];
+    for (const entry of value.sharedDirectories) {
+      const validatedEntry = validateGoalSharedDirectoryEntry(entry);
+      if (!validatedEntry.ok) {
+        return goalFailure(
+          "INVALID_GOAL_SPEC",
+          `worktree.sharedDirectories ${validatedEntry.error} (${String(entry)})`,
+        );
+      }
+      sharedDirectories.push(validatedEntry.value);
+    }
+  }
+  return {
+    ok: true,
+    present: true,
+    value: {
+      enabled,
+      parallelism,
+      baseRef,
+      mergeToMain,
+      sharedDirectories,
+    },
+  };
+}
+
+function normalizedGoalWorktreeConfig(value) {
+  const validated = validateGoalWorktreeConfig(value);
+  if (validated.ok) return validated.value;
+  return {
+    ...DEFAULT_GOAL_WORKTREE,
+    sharedDirectories: [...DEFAULT_GOAL_WORKTREE_SHARED_DIRECTORIES],
+  };
+}
+
+function buildGoalWorktreeRecord(config, now = new Date().toISOString()) {
+  const normalized = normalizedGoalWorktreeConfig(config);
+  const requestedParallelism = normalized.parallelism;
+  return {
+    ...normalized,
+    parallelismOverride: null,
+    requestedParallelism,
+    effectiveParallelism: normalized.enabled
+      ? requestedParallelism === "auto"
+        ? 3
+        : requestedParallelism
+      : 0,
+    conflictWaits: [],
+    activeTaskCount: 0,
+    activeTaskIds: [],
+    excludeEntries: [],
+    status: normalized.enabled ? "pending" : "disabled",
+    integrationBranch: "",
+    integrationPath: "",
+    integrationWorktreeId: "",
+    baseCommit: "",
+    mergeStatus: "",
+    mergedAt: null,
+    mergeCommit: "",
+    mainMerged: false,
+    mainMergeCommit: "",
+    mainMergedAt: null,
+    mainBranchAtStart: "",
+    cleaned: false,
+    cleanedAt: null,
+    finalizedAt: null,
+    finalGoalStatus: "",
+    error: "",
+    warnings: [],
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 function validateGoalStopPolicy(value) {
@@ -4745,6 +5326,8 @@ function validateGoalSpec(raw) {
   if (!stopPolicy.ok) return stopPolicy;
   const decisionPolicy = validateGoalDecisionPolicy(raw.decisionPolicy);
   if (!decisionPolicy.ok) return decisionPolicy;
+  const worktree = validateGoalWorktreeConfig(raw.worktree);
+  if (!worktree.ok) return worktree;
 
   if (!Array.isArray(raw.tasks) || raw.tasks.length === 0) {
     return goalFailure("INVALID_GOAL_SPEC", "tasks must be a non-empty array.");
@@ -4810,6 +5393,7 @@ function validateGoalSpec(raw) {
       deadline: deadline.value,
       stopPolicy: stopPolicy.value,
       decisionPolicy: decisionPolicy.value,
+      ...(worktree.present ? { worktree: worktree.value } : {}),
       tasks,
     },
   };
@@ -4909,6 +5493,7 @@ function buildGoalRecord(spec, specHash, now) {
     deadline: spec.deadline,
     stopPolicy: spec.stopPolicy,
     decisionPolicy: spec.decisionPolicy,
+    worktree: buildGoalWorktreeRecord(spec.worktree, now),
     specHash,
     status: "active",
     createdAt: now,
@@ -4950,6 +5535,7 @@ function buildGoalRecord(spec, specHash, now) {
       reworkHistory: [],
       verificationHistory: [],
       reviewHistory: [],
+      worktree: null,
     })),
   };
 }
@@ -4992,6 +5578,7 @@ function goalSummary(goal) {
     taskCounts: goalTaskCounts(tasks),
     createdAt: goal.createdAt,
     updatedAt: goal.updatedAt,
+    worktree: goalReportWorktree(goal),
   };
 }
 
@@ -5271,10 +5858,75 @@ function goalLockPath(project) {
   return path.join(locksDir, "goals", `${projectKey(project)}.lock`);
 }
 
-function acquireGoalLock(project) {
+function pendingGoalAdvancePrefix(project) {
+  return `${projectKey(project)}.pending.`;
+}
+
+function pendingGoalAdvanceFile(project, goalId) {
+  return path.join(
+    locksDir,
+    "goals",
+    `${pendingGoalAdvancePrefix(project)}${encodeURIComponent(goalId)}.json`,
+  );
+}
+
+function markPendingGoalAdvance(project, goalId) {
+  if (!goalId) return;
+  try {
+    const file = pendingGoalAdvanceFile(project, goalId);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeJsonFile(file, {
+      goalId,
+      requestedAtMs: Date.now(),
+      requestedAt: new Date().toISOString(),
+    });
+  } catch {}
+}
+
+function readPendingGoalAdvances(project) {
+  const dir = path.join(locksDir, "goals");
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const prefix = pendingGoalAdvancePrefix(project);
+  const entries = [];
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".json")) continue;
+    const parsed = readJsonFile(path.join(dir, name));
+    if (parsed && typeof parsed.goalId === "string" && parsed.goalId) {
+      entries.push({
+        goalId: parsed.goalId,
+        requestedAtMs: Number(parsed.requestedAtMs) || 0,
+        file: path.join(dir, name),
+      });
+    }
+  }
+  return entries;
+}
+
+function clearPendingGoalAdvance(project, goalId, upToMs = Number.MAX_SAFE_INTEGER) {
+  const file = pendingGoalAdvanceFile(project, goalId);
+  const existing = readJsonFile(file);
+  if (!existing) return;
+  const requestedAtMs = Number(existing.requestedAtMs) || 0;
+  if (requestedAtMs <= upToMs) {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+function acquireGoalLock(project, options = {}) {
   const file = goalLockPath(project);
+  const maxAttempts = Math.max(
+    1,
+    Number.isFinite(Number(options.maxAttempts))
+      ? Math.floor(Number(options.maxAttempts))
+      : 150,
+  );
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  for (let attempt = 0; attempt < 150; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       const fd = fs.openSync(file, "wx");
       fs.writeFileSync(
@@ -5522,6 +6174,21 @@ function syncGoalTaskFromQueue(project, goal, task, queueEntries, now) {
     task.startedAt = entry.startedAt;
     changed = true;
   }
+  if (
+    goalWorktreeEnabled(goal) &&
+    !task.worktree &&
+    (entry.worktreeId || entry.worktreePath || entry.branch)
+  ) {
+    task.worktree = buildGoalTaskWorktreeRecord(
+      entry.worktreeId || task.taskId,
+      entry.worktreePath || goalTaskWorktreePath(project, goal.goalId, task.taskId),
+      entry.branch || goalTaskBranch(goal.goalId, task.taskId),
+      "",
+      now,
+    );
+    task.updatedAt = now;
+    changed = true;
+  }
 
   if (autoManaged) {
     const round = goalTaskExpectedRound(task);
@@ -5600,6 +6267,19 @@ function syncGoalTaskFromQueue(project, goal, task, queueEntries, now) {
   if (!autoManaged) {
     if (["done", "failed", "cancelled"].includes(entry.status)) {
       const status = entry.status;
+      if (status === "done" && goalWorktreeEnabled(goal)) {
+        const worktreeCompletion = finalizeGoalTaskWorktreeCompletion(
+          project,
+          goal,
+          task,
+          now,
+        );
+        changed = changed || worktreeCompletion.changed;
+        if (!worktreeCompletion.ok) {
+          task.phase = "needs_decision";
+          return changed || true;
+        }
+      }
       const error =
         status === "failed"
           ? entry.error || entry.summary || "Goal task failed."
@@ -5796,6 +6476,19 @@ function syncGoalTaskFromQueue(project, goal, task, queueEntries, now) {
       if (!Array.isArray(task.reviewHistory)) task.reviewHistory = [];
       task.reviewHistory.push(review);
       if (review.verdict === "PASS") {
+        if (goalWorktreeEnabled(goal)) {
+          const worktreeCompletion = finalizeGoalTaskWorktreeCompletion(
+            project,
+            goal,
+            task,
+            now,
+          );
+          changed = changed || worktreeCompletion.changed;
+          if (!worktreeCompletion.ok) {
+            task.phase = "needs_decision";
+            return changed || true;
+          }
+        }
         const finalSummary =
           task.implementation?.summary ||
           stage.summary ||
@@ -6033,6 +6726,25 @@ function applyGoalDeadlinePolicy(project, goal, queueEntries, nowMs, now) {
   return { expired: true, stillRunning, queueChanged, taskChanged };
 }
 
+function goalTaskWorktreeContextLines(project, goal, task) {
+  const worktree = task?.worktree;
+  if (
+    !worktree ||
+    typeof worktree !== "object" ||
+    !worktree.path ||
+    worktree.status !== "active"
+  ) {
+    return [];
+  }
+  return [
+    `Main workspace: ${project}`,
+    `Worktree path: ${worktree.path}`,
+    `Worktree branch: ${worktree.branch || ""}`,
+    `Integration branch: ${goal?.worktree?.integrationBranch || ""}`,
+    "Work only inside the isolated task worktree path above; do not modify the main workspace or other worktrees.",
+  ];
+}
+
 function buildGoalTaskBrief(project, goal, task) {
   const lines = [
     "[aiswitch-collab Goal task]",
@@ -6060,6 +6772,7 @@ function buildGoalTaskBrief(project, goal, task) {
       : "Depends on Goal tasks: none",
   );
   lines.push(`Goal deadline: ${goal.deadline || "none (complete when all tasks reach terminal state)"}`);
+  lines.push(...goalTaskWorktreeContextLines(project, goal, task));
   lines.push(
     "Follow the injected role prompt, stay within the allowed paths and domain boundaries, run the acceptance checks, and finish with a concise summary of what changed and what you verified.",
   );
@@ -6102,6 +6815,8 @@ function enqueueGoalTask(project, goal, task, queueEntries, now) {
   }
   const access = accessModeFor(role, {}, resolution.definition.access);
   const accessMode = access.ok ? access.mode : "exclusive";
+  const taskWorktree =
+    task.worktree && task.worktree.status === "active" ? task.worktree : null;
   const recorded = recordQueuedTask(project, {
     role,
     task: buildGoalTaskBrief(project, goal, task),
@@ -6118,6 +6833,13 @@ function enqueueGoalTask(project, goal, task, queueEntries, now) {
     goalPhase: "implementation",
     goalRound: 0,
     isolated: false,
+    ...(taskWorktree
+      ? {
+          worktreeId: taskWorktree.id || task.taskId,
+          worktreePath: taskWorktree.path,
+          branch: taskWorktree.branch,
+        }
+      : {}),
   });
   const entry = recorded.entry;
   task.queueId = entry.id;
@@ -6129,7 +6851,7 @@ function enqueueGoalTask(project, goal, task, queueEntries, now) {
   return { created: !recorded.deduped, entry, changed: true };
 }
 
-function goalTaskReviewContextLines(goal, task) {
+function goalTaskReviewContextLines(project, goal, task) {
   const lines = [
     `Goal: ${goal.goalId} — ${goal.title}`,
     `Objective: ${goal.objective}`,
@@ -6147,13 +6869,14 @@ function goalTaskReviewContextLines(goal, task) {
   lines.push(
     `Acceptance:\n${task.acceptance.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
   );
+  lines.push(...goalTaskWorktreeContextLines(project, goal, task));
   return lines;
 }
 
 function buildGoalVerifierBrief(project, goal, task, round) {
   const lines = [
     "[aiswitch-collab Goal verifier phase]",
-    ...goalTaskReviewContextLines(goal, task),
+    ...goalTaskReviewContextLines(project, goal, task),
     `Verification round: ${round}`,
   ];
   if (
@@ -6184,7 +6907,7 @@ function buildGoalVerifierBrief(project, goal, task, round) {
 function buildGoalReviewerBrief(project, goal, task, round) {
   const lines = [
     "[aiswitch-collab Goal reviewer phase — blind independent review]",
-    ...goalTaskReviewContextLines(goal, task),
+    ...goalTaskReviewContextLines(project, goal, task),
     `Review round: ${round}`,
     "Blind review boundary: you only receive the Goal objective, original task description/acceptance, allowed/forbidden paths, and prior failure summaries. Do not assume or request the implementer's summary, self-claims, or implementation session context.",
     "Review scope: inspect the workspace and git diff/status/log for changes relevant to this task and allowed paths; check acceptance criteria, correctness, regressions, security/risk, and missing tests. Do not modify project files.",
@@ -6217,7 +6940,7 @@ function buildGoalReviewerBrief(project, goal, task, round) {
 function buildGoalReworkBrief(project, goal, task, round, failure) {
   const lines = [
     "[aiswitch-collab Goal rework phase]",
-    ...goalTaskReviewContextLines(goal, task),
+    ...goalTaskReviewContextLines(project, goal, task),
     `Rework round: ${round} of ${goalTaskReworkLimit(task)}`,
   ];
   const info = failure || task.lastFailure || {};
@@ -6308,6 +7031,8 @@ function enqueueGoalGeneratedTask(project, goal, task, queueEntries, now) {
   }
   const access = accessModeFor(role, {}, resolution.definition.access);
   const accessMode = access.ok ? access.mode : "exclusive";
+  const taskWorktree =
+    task.worktree && task.worktree.status === "active" ? task.worktree : null;
   const recorded = recordQueuedTask(project, {
     role,
     task: brief,
@@ -6324,6 +7049,13 @@ function enqueueGoalGeneratedTask(project, goal, task, queueEntries, now) {
     goalPhase: entryPhase,
     goalRound: round,
     isolated,
+    ...(taskWorktree
+      ? {
+          worktreeId: taskWorktree.id || task.taskId,
+          worktreePath: taskWorktree.path,
+          branch: taskWorktree.branch,
+        }
+      : {}),
   });
   const entry = recorded.entry;
   task.queueId = entry.id;
@@ -6575,6 +7307,7 @@ function goalReportTask(task) {
     logPath: redactGoalText(source.logPath || "", 500),
     reportPath: redactGoalText(source.reportPath || "", 500),
     evidence: goalReportEvidenceList(source.evidence),
+    worktree: goalReportTaskWorktree(source.worktree),
     startedAt: source.startedAt ?? null,
     finishedAt: source.finishedAt ?? null,
   };
@@ -6620,6 +7353,109 @@ function goalReportShutdown(goal, platform = process.platform) {
       : [],
     dryRun: Boolean(stored?.dryRun),
     recoveredFromPending: Boolean(stored?.recoveredFromPending),
+  };
+}
+
+function goalReportTaskWorktree(worktree) {
+  if (!worktree || typeof worktree !== "object") return null;
+  return {
+    id: typeof worktree.id === "string" ? worktree.id : "",
+    path: redactGoalText(worktree.path || "", 500),
+    branch: redactGoalText(worktree.branch || "", 300),
+    baseCommit: redactGoalText(worktree.baseCommit || "", 120),
+    status: redactGoalText(worktree.status || "", 80),
+    mergeStatus: redactGoalText(worktree.mergeStatus || "", 80),
+    conflict: Boolean(worktree.conflict),
+    mergedAt: worktree.mergedAt ?? null,
+    mergeCommit: redactGoalText(worktree.mergeCommit || "", 120),
+    cleaned: Boolean(worktree.cleaned),
+    cleanedAt: worktree.cleanedAt ?? null,
+    cleanupFailed:
+      Boolean(worktree.cleanedAt) && worktree.cleaned === false,
+    preserved: Boolean(worktree.preserved),
+    error: redactGoalText(worktree.error || "", 800),
+    warnings: goalReportEvidenceList(worktree.warnings),
+    createdAt: worktree.createdAt ?? null,
+    updatedAt: worktree.updatedAt ?? null,
+  };
+}
+
+function goalReportWorktree(goal) {
+  const stored =
+    goal?.worktree && typeof goal.worktree === "object"
+      ? goal.worktree
+      : null;
+  const config = normalizedGoalWorktreeConfig(stored || undefined);
+  const enabled = stored ? stored.enabled === true : config.enabled === true;
+  const parallelismOverride =
+    stored && isValidGoalParallelismValue(stored.parallelismOverride)
+      ? stored.parallelismOverride
+      : null;
+  const requestedParallelism = enabled
+    ? goalWorktreeRequestedParallelism(goal)
+    : config.parallelism;
+  const effectiveParallelism = enabled
+    ? requestedParallelism === "auto"
+      ? 3
+      : requestedParallelism
+    : 0;
+  const activeTaskIds = enabled
+    ? (Array.isArray(goal?.tasks) ? goal.tasks : [])
+        .filter(goalTaskHasActiveWorktree)
+        .map((task) => task.taskId)
+    : [];
+  const conflictWaits = (
+    Array.isArray(stored?.conflictWaits) ? stored.conflictWaits : []
+  ).map((wait) => ({
+    taskId: redactGoalText(wait?.taskId || "", 64),
+    waitingForTaskId: redactGoalText(wait?.waitingForTaskId || "", 64),
+    reason: redactGoalText(wait?.reason || "", 500),
+    pathA: redactGoalText(wait?.pathA || "", 300),
+    pathB: redactGoalText(wait?.pathB || "", 300),
+    recordedAt: wait?.recordedAt ?? null,
+  }));
+  return {
+    enabled,
+    parallelism: config.parallelism,
+    parallelismOverride,
+    requestedParallelism,
+    effectiveParallelism,
+    activeTaskCount: activeTaskIds.length,
+    activeTaskIds,
+    conflictWaits,
+    baseRef: config.baseRef,
+    mergeToMain: config.mergeToMain,
+    sharedDirectories: config.sharedDirectories.map((item) =>
+      redactGoalText(item, 200),
+    ),
+    status: redactGoalText(
+      stored?.status || (enabled ? "pending" : "disabled"),
+      80,
+    ),
+    integrationBranch: redactGoalText(stored?.integrationBranch || "", 300),
+    integrationPath: redactGoalText(stored?.integrationPath || "", 500),
+    integrationWorktreeId: redactGoalText(
+      stored?.integrationWorktreeId || "",
+      120,
+    ),
+    baseCommit: redactGoalText(stored?.baseCommit || "", 120),
+    mergeStatus: redactGoalText(stored?.mergeStatus || "", 80),
+    mergedAt: stored?.mergedAt ?? null,
+    mergeCommit: redactGoalText(stored?.mergeCommit || "", 120),
+    mainMerged: Boolean(stored?.mainMerged),
+    mainMergeCommit: redactGoalText(stored?.mainMergeCommit || "", 120),
+    mainMergedAt: stored?.mainMergedAt ?? null,
+    mainBranchAtStart: redactGoalText(stored?.mainBranchAtStart || "", 200),
+    cleaned: Boolean(stored?.cleaned),
+    cleanedAt: stored?.cleanedAt ?? null,
+    cleanupFailed:
+      Boolean(stored?.cleanedAt) && stored?.cleaned === false,
+    finalizedAt: stored?.finalizedAt ?? null,
+    finalGoalStatus: redactGoalText(stored?.finalGoalStatus || "", 80),
+    error: redactGoalText(stored?.error || "", 1000),
+    warnings: goalReportEvidenceList(stored?.warnings),
+    createdAt: stored?.createdAt ?? null,
+    updatedAt: stored?.updatedAt ?? null,
   };
 }
 
@@ -6830,6 +7666,64 @@ function buildGoalReport(goal, options = {}) {
         );
       }
     }
+    if (task.worktree?.cleanupFailed) {
+      nextSteps.push(
+        redactGoalText(
+          `Task ${task.taskId} worktree cleanup failed: ${
+            task.worktree.error || "inspect retained worktree/branch"
+          } (branch ${task.worktree.branch || "-"} at ${
+            task.worktree.path || "-"
+          })`,
+          500,
+        ),
+      );
+    }
+  }
+  const worktree = goalReportWorktree(source);
+  for (const wait of worktree.conflictWaits || []) {
+    nextSteps.push(
+      redactGoalText(
+        `Wait for allowedPaths conflict: task ${wait.taskId} waiting for ${wait.waitingForTaskId}: ${wait.reason}`,
+        500,
+      ),
+    );
+  }
+  if (worktree.mergeStatus === "needs_decision") {
+    nextSteps.push(
+      redactGoalText(
+        `Resolve Goal worktree merge/cleanup: ${
+          worktree.error || "integration branch requires manual decision"
+        } (integration branch ${worktree.integrationBranch || "-"} at ${
+          worktree.integrationPath || "-"
+        })`,
+        500,
+      ),
+    );
+  } else if (worktree.mergeStatus === "awaiting_merge") {
+    nextSteps.push(
+      redactGoalText(
+        `Manually merge integration branch ${
+          worktree.integrationBranch || "aiswitch/<goalId>"
+        } into ${worktree.baseRef} when ready (worktree retained at ${
+          worktree.integrationPath || "-"
+        })`,
+        500,
+      ),
+    );
+  }
+  if (worktree.cleanupFailed) {
+    nextSteps.push(
+      redactGoalText(
+        `Worktree cleanup failed: ${
+          worktree.error || "inspect retained worktree/branch"
+        } (main merge status preserved: ${
+          worktree.mergeStatus || "-"
+        }; integration branch ${worktree.integrationBranch || "-"} at ${
+          worktree.integrationPath || "-"
+        })`,
+        500,
+      ),
+    );
   }
   return {
     reportVersion: GOAL_REPORT_VERSION,
@@ -6853,6 +7747,7 @@ function buildGoalReport(goal, options = {}) {
     nextSteps,
     artifacts,
     unverified,
+    worktree,
     wake: goalReportWake(source),
     shutdown: goalReportShutdown(source),
   };
@@ -6970,6 +7865,35 @@ function formatGoalReportMarkdown(report) {
     add(`- ${item.taskId}（${item.title}）[${item.status}/${item.phase}]：${item.reason}`);
   }
   add();
+  add("## Worktree/合并");
+  if (!r.worktree?.enabled) {
+    add("- 未启用（shared 模式）");
+  } else {
+    add(
+      `- 状态：${r.worktree.status || "-"}；并行度：配置=${r.worktree.parallelism}；覆盖=${r.worktree.parallelismOverride ?? "-"}；请求=${r.worktree.requestedParallelism}；有效=${r.worktree.effectiveParallelism}；活跃=${r.worktree.activeTaskCount}`,
+    );
+    if ((r.worktree.conflictWaits || []).length > 0) {
+      add(
+        `- 冲突等待：${r.worktree.conflictWaits
+          .map((wait) => `${wait.taskId}->${wait.waitingForTaskId} (${wait.reason})`)
+          .join("; ")}`,
+      );
+    }
+    add(
+      `- 基础分支：${r.worktree.baseRef || "-"}；集成分支：${r.worktree.integrationBranch || "-"}；集成工作树：${r.worktree.integrationPath || "-"}`,
+    );
+    add(
+      `- 合并状态：${r.worktree.mergeStatus || "-"}；mainMerged=${Boolean(r.worktree.mainMerged)}；mergeCommit=${r.worktree.mergeCommit || "-"}；mergedAt=${r.worktree.mergedAt || "-"}`,
+    );
+    if (r.worktree.error) add(`- 错误：${r.worktree.error}`);
+    for (const task of r.tasks || []) {
+      if (!task.worktree) continue;
+      add(
+        `- 任务 ${task.taskId} worktree：${task.worktree.status || "-"} / branch=${task.worktree.branch || "-"} / mergeStatus=${task.worktree.mergeStatus || "-"} / cleaned=${Boolean(task.worktree.cleaned)} / mergeCommit=${task.worktree.mergeCommit || "-"}`,
+      );
+    }
+  }
+  add();
   add("## 唤醒/关机状态");
   add(
     `- 唤醒：status=${r.wake?.status || "-"} agent=${r.wake?.agent || "-"} finishedAt=${r.wake?.finishedAt || "-"}${r.wake?.error ? ` error=${r.wake.error}` : ""}`,
@@ -7043,6 +7967,34 @@ function renderGoalReportText(report) {
   if ((r.unverified || []).length === 0) add("无");
   for (const item of r.unverified || []) {
     add(`- ${item.taskId}（${item.title}）[${item.status}/${item.phase}]：${item.reason}`);
+  }
+  add("== Worktree/合并 ==");
+  if (!r.worktree?.enabled) {
+    add("未启用（shared 模式）");
+  } else {
+    add(
+      `状态：${r.worktree.status || "-"}；并行度：配置=${r.worktree.parallelism}；覆盖=${r.worktree.parallelismOverride ?? "-"}；请求=${r.worktree.requestedParallelism}；有效=${r.worktree.effectiveParallelism}；活跃=${r.worktree.activeTaskCount}`,
+    );
+    if ((r.worktree.conflictWaits || []).length > 0) {
+      add(
+        `冲突等待：${r.worktree.conflictWaits
+          .map((wait) => `${wait.taskId}->${wait.waitingForTaskId} (${wait.reason})`)
+          .join("; ")}`,
+      );
+    }
+    add(
+      `基础分支：${r.worktree.baseRef || "-"}；集成分支：${r.worktree.integrationBranch || "-"}；集成工作树：${r.worktree.integrationPath || "-"}`,
+    );
+    add(
+      `合并状态：${r.worktree.mergeStatus || "-"}；mainMerged=${Boolean(r.worktree.mainMerged)}；mergeCommit=${r.worktree.mergeCommit || "-"}；mergedAt=${r.worktree.mergedAt || "-"}`,
+    );
+    if (r.worktree.error) add(`错误：${r.worktree.error}`);
+    for (const task of r.tasks || []) {
+      if (!task.worktree) continue;
+      add(
+        `任务 ${task.taskId} worktree：${task.worktree.status || "-"} / branch=${task.worktree.branch || "-"} / mergeStatus=${task.worktree.mergeStatus || "-"} / cleaned=${Boolean(task.worktree.cleaned)} / mergeCommit=${task.worktree.mergeCommit || "-"}`,
+      );
+    }
   }
   add("== 唤醒/关机状态 ==");
   add(
@@ -7397,6 +8349,1892 @@ function maybeRunGoalShutdown(project, state, goal, options = {}) {
   );
 }
 
+function runGitCommand(cwd, args, options = {}) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: options.timeoutMs || 60000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  if (result.error) {
+    return {
+      ok: false,
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: result.error.message || String(result.error),
+      code: result.error.code || "",
+    };
+  }
+  const stdout = typeof result.stdout === "string" ? result.stdout : "";
+  const stderr = typeof result.stderr === "string" ? result.stderr : "";
+  return {
+    ok: result.status === 0,
+    status: result.status,
+    stdout,
+    stderr,
+    error:
+      result.status === 0
+        ? ""
+        : stderr.trim() ||
+          stdout.trim() ||
+          `git exited with code ${result.status ?? "null"}`,
+    code: "",
+  };
+}
+
+function runGitWithIdentity(cwd, args, options = {}) {
+  return runGitCommand(
+    cwd,
+    [
+      "-c",
+      "user.name=AIswitch Goal",
+      "-c",
+      "user.email=aiswitch-goal@local",
+      ...args,
+    ],
+    options,
+  );
+}
+
+function gitResultErrorText(result, maxChars = 800) {
+  return redactGoalText(
+    result?.error || result?.stderr || result?.stdout || "git command failed",
+    maxChars,
+  );
+}
+
+function normalizeComparePath(value) {
+  const resolved = path.resolve(String(value || ""));
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function pathsEqualForCompare(left, right) {
+  return normalizeComparePath(left) === normalizeComparePath(right);
+}
+
+function isPathInsideDirectory(parent, child) {
+  const parentNorm = normalizeComparePath(parent);
+  const childNorm = normalizeComparePath(child);
+  const relative = path.relative(parentNorm, childNorm);
+  return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+function goalManagedWorktreeRoot(project, goalId) {
+  return path.join(root, "worktrees", projectKey(project), goalId);
+}
+
+function goalIntegrationWorktreePath(project, goalId) {
+  return path.join(goalManagedWorktreeRoot(project, goalId), "integration");
+}
+
+function goalTaskWorktreePath(project, goalId, taskId) {
+  return path.join(goalManagedWorktreeRoot(project, goalId), "tasks", taskId);
+}
+
+function goalIntegrationBranch(goalId) {
+  return `aiswitch/${goalId}/integration`;
+}
+
+function goalTaskBranch(goalId, taskId) {
+  return `aiswitch/${goalId}/task-${taskId}`;
+}
+
+function validateGoalWorktreeJobScope(project, params) {
+  const hasScope = Boolean(
+    (typeof params?.worktreeId === "string" && params.worktreeId.trim()) ||
+      (typeof params?.worktreePath === "string" && params.worktreePath.trim()) ||
+      (typeof params?.branch === "string" && params.branch.trim()),
+  );
+  if (!hasScope) {
+    return { ok: true, worktreeScoped: false, worktreeId: "", worktreePath: "", branch: "" };
+  }
+  const goalId = typeof params.goalId === "string" ? params.goalId.trim() : "";
+  const taskId =
+    typeof params.goalTaskId === "string" ? params.goalTaskId.trim() : "";
+  const worktreeId =
+    typeof params.worktreeId === "string" ? params.worktreeId.trim() : "";
+  const branch = typeof params.branch === "string" ? params.branch.trim() : "";
+  const rawPath =
+    typeof params.worktreePath === "string" ? params.worktreePath.trim() : "";
+  if (!goalId || !taskId || !worktreeId || !rawPath || !branch) {
+    return {
+      ok: false,
+      error: "worktree job is missing goalId/goalTaskId/worktreeId/worktreePath/branch.",
+    };
+  }
+  if (worktreeId !== taskId) {
+    return {
+      ok: false,
+      error: `worktreeId '${worktreeId}' does not match goalTaskId '${taskId}'.`,
+    };
+  }
+  const expectedPath = path.resolve(goalTaskWorktreePath(project, goalId, taskId));
+  const actualPath = path.resolve(rawPath);
+  if (!pathsEqualForCompare(expectedPath, actualPath)) {
+    return {
+      ok: false,
+      error: `worktreePath does not match the managed task worktree for ${goalId}/${taskId}.`,
+    };
+  }
+  const expectedBranch = goalTaskBranch(goalId, taskId);
+  if (branch !== expectedBranch) {
+    return {
+      ok: false,
+      error: `worktree branch does not match expected branch ${expectedBranch}.`,
+    };
+  }
+  if (!isManagedGoalWorktreePath(project, actualPath)) {
+    return { ok: false, error: "worktree path is outside the managed worktree root." };
+  }
+  let stat;
+  try {
+    stat = fs.lstatSync(actualPath);
+  } catch {
+    return { ok: false, error: `worktree path is missing: ${actualPath}` };
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    return { ok: false, error: "worktree path is not a real managed directory." };
+  }
+  const managedRoot = path.join(root, "worktrees", projectKey(project));
+  let managedReal = "";
+  try {
+    managedReal = fs.realpathSync(managedRoot);
+  } catch {
+    managedReal = path.resolve(managedRoot);
+  }
+  let actualReal = "";
+  try {
+    actualReal = fs.realpathSync(actualPath);
+  } catch {
+    return { ok: false, error: "worktree realpath is unavailable." };
+  }
+  if (!isPathInsideDirectory(managedReal, actualReal)) {
+    return { ok: false, error: "worktree realpath escapes the managed root." };
+  }
+  return {
+    ok: true,
+    worktreeScoped: true,
+    goalId,
+    taskId,
+    worktreeId,
+    worktreePath: actualPath,
+    branch,
+  };
+}
+
+function isManagedGoalWorktreePath(project, worktreePath) {
+  if (!worktreePath || typeof worktreePath !== "string") return false;
+  const managedRoot = path.join(root, "worktrees", projectKey(project));
+  return isPathInsideDirectory(managedRoot, worktreePath);
+}
+
+function goalWorktreeEnabled(goal) {
+  return Boolean(goal && goal.worktree && goal.worktree.enabled === true);
+}
+
+function isValidGoalParallelismValue(value) {
+  return (
+    value === "auto" ||
+    (Number.isInteger(value) && value >= 1 && value <= 3)
+  );
+}
+
+function goalWorktreeRequestedParallelism(goal) {
+  const wt = goal?.worktree;
+  if (!wt) return "auto";
+  if (isValidGoalParallelismValue(wt.parallelismOverride)) {
+    return wt.parallelismOverride;
+  }
+  if (isValidGoalParallelismValue(wt.parallelism)) return wt.parallelism;
+  if (isValidGoalParallelismValue(wt.requestedParallelism)) {
+    return wt.requestedParallelism;
+  }
+  return "auto";
+}
+
+function goalWorktreeEffectiveParallelism(goal) {
+  if (!goalWorktreeEnabled(goal)) return 0;
+  const requested = goalWorktreeRequestedParallelism(goal);
+  return requested === "auto" ? 3 : requested;
+}
+
+function goalTaskHasActiveWorktree(task) {
+  return Boolean(
+    task &&
+      !GOAL_TASK_TERMINAL_STATUSES.has(task.status) &&
+      task.worktree &&
+      typeof task.worktree === "object" &&
+      task.worktree.status === "active",
+  );
+}
+
+function syncGoalWorktreeActiveFields(goal, now = new Date().toISOString()) {
+  if (!goal || !goal.worktree || typeof goal.worktree !== "object") return false;
+  const activeIds = (Array.isArray(goal.tasks) ? goal.tasks : [])
+    .filter(goalTaskHasActiveWorktree)
+    .map((task) => task.taskId);
+  let changed = false;
+  if (goal.worktree.activeTaskCount !== activeIds.length) {
+    goal.worktree.activeTaskCount = activeIds.length;
+    changed = true;
+  }
+  const previousIds = Array.isArray(goal.worktree.activeTaskIds)
+    ? goal.worktree.activeTaskIds
+    : [];
+  if (
+    previousIds.length !== activeIds.length ||
+    previousIds.some((id, index) => id !== activeIds[index])
+  ) {
+    goal.worktree.activeTaskIds = activeIds;
+    changed = true;
+  }
+  if (changed) goal.worktree.updatedAt = now;
+  return changed;
+}
+
+function updateGoalWorktreeParallelismFields(goal, now = new Date().toISOString()) {
+  if (!goal || !goal.worktree || typeof goal.worktree !== "object") return false;
+  const wt = goal.worktree;
+  let changed = false;
+  if (!Object.prototype.hasOwnProperty.call(wt, "parallelismOverride")) {
+    wt.parallelismOverride = null;
+    changed = true;
+  } else if (
+    wt.parallelismOverride !== null &&
+    !isValidGoalParallelismValue(wt.parallelismOverride)
+  ) {
+    wt.parallelismOverride = null;
+    changed = true;
+  }
+  const requested = goalWorktreeRequestedParallelism(goal);
+  if (wt.requestedParallelism !== requested) {
+    wt.requestedParallelism = requested;
+    changed = true;
+  }
+  const effective = goalWorktreeEffectiveParallelism(goal);
+  if (wt.effectiveParallelism !== effective) {
+    wt.effectiveParallelism = effective;
+    changed = true;
+  }
+  if (!Array.isArray(wt.conflictWaits)) {
+    wt.conflictWaits = [];
+    changed = true;
+  }
+  if (changed) wt.updatedAt = now;
+  return changed;
+}
+
+function normalizeGoalAllowedPathPattern(value) {
+  let pattern = String(value || "").trim().replace(/\\/g, "/");
+  while (pattern.startsWith("./")) pattern = pattern.slice(2);
+  pattern = pattern.replace(/\/{2,}/g, "/");
+  return pattern.toLowerCase();
+}
+
+function goalAllowedPathStaticPrefix(value) {
+  const pattern = normalizeGoalAllowedPathPattern(value);
+  if (!pattern) return "";
+  const segments = pattern.split("/").filter((segment) => segment.length > 0);
+  const prefix = [];
+  for (const segment of segments) {
+    if (/[*?[\]{}]/.test(segment)) break;
+    prefix.push(segment);
+  }
+  return prefix.join("/");
+}
+
+function goalAllowedPathPrefixesOverlap(prefixA, prefixB) {
+  if (!prefixA || !prefixB) return true;
+  if (prefixA === prefixB) return true;
+  const segmentsA = prefixA.split("/");
+  const segmentsB = prefixB.split("/");
+  const length = Math.min(segmentsA.length, segmentsB.length);
+  for (let index = 0; index < length; index += 1) {
+    if (segmentsA[index] !== segmentsB[index]) return false;
+  }
+  return true;
+}
+
+function goalAllowedPathsConflictDetail(pathsA, pathsB) {
+  const listA = Array.isArray(pathsA) ? pathsA : [];
+  const listB = Array.isArray(pathsB) ? pathsB : [];
+  if (listA.length === 0 || listB.length === 0) {
+    return {
+      conflict: true,
+      pathA: "",
+      pathB: "",
+      reason: "empty allowedPaths is treated as a conflict",
+    };
+  }
+  for (const rawA of listA) {
+    const normalizedA = normalizeGoalAllowedPathPattern(rawA);
+    const prefixA = goalAllowedPathStaticPrefix(rawA);
+    for (const rawB of listB) {
+      const normalizedB = normalizeGoalAllowedPathPattern(rawB);
+      const prefixB = goalAllowedPathStaticPrefix(rawB);
+      if (goalAllowedPathPrefixesOverlap(prefixA, prefixB)) {
+        return {
+          conflict: true,
+          pathA: normalizedA,
+          pathB: normalizedB,
+          reason: `allowedPaths overlap: ${normalizedA} vs ${normalizedB}`,
+        };
+      }
+    }
+  }
+  return { conflict: false, pathA: "", pathB: "", reason: "" };
+}
+
+function goalAllowedPathsConflict(pathsA, pathsB) {
+  return goalAllowedPathsConflictDetail(pathsA, pathsB).conflict;
+}
+
+function expandGoalGlobBraces(pattern) {
+  const start = pattern.indexOf("{");
+  if (start < 0) return [pattern];
+  const end = pattern.indexOf("}", start + 1);
+  if (end < 0) return [pattern];
+  const prefix = pattern.slice(0, start);
+  const suffix = pattern.slice(end + 1);
+  const parts = pattern.slice(start + 1, end).split(",");
+  const results = [];
+  for (const part of parts) {
+    for (const tail of expandGoalGlobBraces(suffix)) {
+      results.push(prefix + part + tail);
+    }
+  }
+  return results;
+}
+
+function goalGlobPatternToRegExp(pattern) {
+  const normalized = normalizeGoalAllowedPathPattern(pattern);
+  const hasGlob = /[*?[\]{}]/.test(normalized);
+  let source = "";
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === "*") {
+      if (normalized[index + 1] === "*") {
+        index += 1;
+        if (normalized[index + 1] === "/") {
+          index += 1;
+          source += "(?:.*/)?";
+        } else {
+          source += ".*";
+        }
+      } else {
+        source += "[^/]*";
+      }
+    } else if (char === "?") {
+      source += "[^/]";
+    } else if (char === "[") {
+      const end = normalized.indexOf("]", index + 1);
+      if (end < 0) {
+        source += "\\[";
+      } else {
+        let cls = normalized.slice(index + 1, end);
+        if (cls.startsWith("!")) cls = "^" + cls.slice(1);
+        source += `[${cls}]`;
+        index = end;
+      }
+    } else {
+      source += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  if (!hasGlob) source = `${source}(?:/.*)?`;
+  return new RegExp(`^${source}$`);
+}
+
+function goalPathMatchesAllowedPatterns(relativePath, patterns) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return false;
+  const normalized = String(relativePath || "")
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .toLowerCase();
+  if (!normalized) return false;
+  for (const rawPattern of patterns) {
+    if (typeof rawPattern !== "string") continue;
+    for (const expanded of expandGoalGlobBraces(rawPattern)) {
+      try {
+        if (goalGlobPatternToRegExp(expanded).test(normalized)) return true;
+      } catch {}
+    }
+  }
+  return false;
+}
+
+function gitChangedFilesInWorktree(worktreePath) {
+  const result = runGitCommand(worktreePath, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+    "-z",
+  ]);
+  if (!result.ok) {
+    return { ok: false, error: gitResultErrorText(result) };
+  }
+  const parts = result.stdout.split("\0").filter((part) => part.length > 0);
+  const files = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const record = parts[index];
+    if (record.length < 4) continue;
+    const status = record.slice(0, 2);
+    const filePath = record.slice(3).replace(/\\/g, "/");
+    if (filePath) files.push(filePath);
+    if (status.includes("R") || status.includes("C")) {
+      const oldPath = String(parts[index + 1] || "").replace(/\\/g, "/");
+      if (oldPath) files.push(oldPath);
+      index += 1;
+    }
+  }
+  return { ok: true, files: [...new Set(files)] };
+}
+
+function gitStagedFilesInWorktree(worktreePath) {
+  const result = runGitCommand(worktreePath, [
+    "diff",
+    "--cached",
+    "--name-only",
+    "--no-renames",
+    "-z",
+  ]);
+  if (!result.ok) {
+    return { ok: false, error: gitResultErrorText(result) };
+  }
+  const files = result.stdout
+    .split("\0")
+    .filter((part) => part.length > 0)
+    .map((file) => file.replace(/\\/g, "/"));
+  return { ok: true, files: [...new Set(files)] };
+}
+
+function classifyTaskWorktreeChanges(task, files) {
+  const allowedPaths = Array.isArray(task?.allowedPaths) ? task.allowedPaths : [];
+  const forbiddenPaths = Array.isArray(task?.forbiddenPaths)
+    ? task.forbiddenPaths
+    : [];
+  const allowedFiles = [];
+  const violations = [];
+  for (const file of files) {
+    if (goalPathMatchesAllowedPatterns(file, forbiddenPaths)) {
+      violations.push({ path: file, reason: "forbiddenPaths" });
+    } else if (!goalPathMatchesAllowedPatterns(file, allowedPaths)) {
+      violations.push({ path: file, reason: "outside allowedPaths" });
+    } else {
+      allowedFiles.push(file);
+    }
+  }
+  return { allowedFiles, violations };
+}
+
+function ensureGoalWorktreeRuntime(goal, now = new Date().toISOString()) {
+  if (!goal || typeof goal !== "object") return false;
+  if (!goal.worktree || typeof goal.worktree !== "object") {
+    goal.worktree = buildGoalWorktreeRecord(null, now);
+    return true;
+  }
+  const defaults = buildGoalWorktreeRecord(goal.worktree, now);
+  let changed = false;
+  for (const [key, value] of Object.entries(defaults)) {
+    if (goal.worktree[key] === undefined) {
+      goal.worktree[key] = value;
+      changed = true;
+    }
+  }
+  if (!Array.isArray(goal.worktree.warnings)) {
+    goal.worktree.warnings = [];
+    changed = true;
+  }
+  if (!Array.isArray(goal.worktree.excludeEntries)) {
+    goal.worktree.excludeEntries = [];
+    changed = true;
+  }
+  if (updateGoalWorktreeParallelismFields(goal, now)) changed = true;
+  return changed;
+}
+
+function appendUniqueGoalWorktreeWarnings(worktree, warnings) {
+  if (!worktree || !Array.isArray(warnings) || warnings.length === 0) {
+    return false;
+  }
+  const existing = Array.isArray(worktree.warnings) ? worktree.warnings : [];
+  let changed = false;
+  for (const warning of warnings) {
+    const text = redactGoalText(warning, 500);
+    if (text && !existing.includes(text)) {
+      existing.push(text);
+      changed = true;
+    }
+  }
+  if (changed) worktree.warnings = existing;
+  return changed;
+}
+
+function writeWorktreeExcludeEntries(worktreePath, sharedDirectories) {
+  const result = { excludePath: "", addedPatterns: [] };
+  if (!Array.isArray(sharedDirectories) || sharedDirectories.length === 0) {
+    return result;
+  }
+  const excludeQuery = runGitCommand(worktreePath, [
+    "rev-parse",
+    "--git-path",
+    "info/exclude",
+  ]);
+  if (!excludeQuery.ok || !excludeQuery.stdout.trim()) return result;
+  const raw = excludeQuery.stdout.trim();
+  const excludePath = path.isAbsolute(raw)
+    ? raw
+    : path.resolve(worktreePath, raw);
+  let existing = "";
+  try {
+    existing = fs.readFileSync(excludePath, "utf8");
+  } catch {}
+  const lines = new Set(existing.split(/\r?\n/));
+  const additions = [];
+  for (const directory of sharedDirectories) {
+    const validated = validateGoalSharedDirectoryEntry(directory);
+    if (!validated.ok) continue;
+    const normalized = validated.value.replace(/\\/g, "/");
+    const alreadyIgnored = runGitCommand(worktreePath, [
+      "check-ignore",
+      "-q",
+      "--",
+      normalized,
+    ]).ok;
+    if (alreadyIgnored) continue;
+    const patterns = [`/${normalized}`, `/${normalized}/`];
+    for (const pattern of patterns) {
+      if (!lines.has(pattern)) {
+        lines.add(pattern);
+        additions.push(pattern);
+      }
+    }
+  }
+  if (additions.length === 0) return result;
+  try {
+    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+    const prefix = existing && !existing.endsWith("\n") ? "\n" : "";
+    fs.appendFileSync(excludePath, `${prefix}${additions.join("\n")}\n`, "utf8");
+    result.excludePath = excludePath;
+    result.addedPatterns = additions;
+  } catch {}
+  return result;
+}
+
+function linkGoalWorktreeSharedDirectories(
+  project,
+  worktreePath,
+  sharedDirectories,
+  worktreeRecord = null,
+) {
+  const warnings = [];
+  if (!Array.isArray(sharedDirectories) || sharedDirectories.length === 0) {
+    return warnings;
+  }
+  let projectReal = "";
+  let worktreeReal = "";
+  try {
+    projectReal = fs.realpathSync(project);
+    worktreeReal = fs.realpathSync(worktreePath);
+  } catch {
+    return ["shared directory linking skipped: project or worktree realpath unavailable"];
+  }
+  const createdDirectories = [];
+  for (const relative of sharedDirectories) {
+    const validated = validateGoalSharedDirectoryEntry(relative);
+    if (!validated.ok) {
+      warnings.push(
+        `shared directory rejected for ${String(relative)}: ${validated.error}`,
+      );
+      continue;
+    }
+    const trimmed = validated.value;
+    const source = path.resolve(project, trimmed);
+    const destination = path.resolve(worktreePath, trimmed);
+    if (!isPathInsideDirectory(project, source)) {
+      warnings.push(`shared directory path escapes main workspace: ${trimmed}`);
+      continue;
+    }
+    if (!isPathInsideDirectory(worktreePath, destination)) {
+      warnings.push(`shared directory path escapes worktree: ${trimmed}`);
+      continue;
+    }
+    let sourceStat;
+    try {
+      sourceStat = fs.statSync(source);
+    } catch {
+      warnings.push(`shared directory not found in main workspace: ${trimmed}`);
+      continue;
+    }
+    if (!sourceStat.isDirectory()) {
+      warnings.push(`shared path is not a directory in main workspace: ${trimmed}`);
+      continue;
+    }
+    let sourceReal = "";
+    try {
+      sourceReal = fs.realpathSync(source);
+    } catch {
+      warnings.push(`shared directory realpath unavailable: ${trimmed}`);
+      continue;
+    }
+    if (!isPathInsideDirectory(projectReal, sourceReal)) {
+      warnings.push(`shared directory resolves outside main workspace: ${trimmed}`);
+      continue;
+    }
+    let destinationExists = false;
+    try {
+      destinationExists = Boolean(fs.lstatSync(destination));
+    } catch {}
+    if (destinationExists) continue;
+    let ancestor = path.dirname(destination);
+    while (!fs.existsSync(ancestor) && ancestor !== worktreePath) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    let ancestorReal = "";
+    try {
+      ancestorReal = fs.realpathSync(ancestor);
+    } catch {
+      warnings.push(`shared directory parent realpath unavailable: ${trimmed}`);
+      continue;
+    }
+    if (
+      ancestorReal !== worktreeReal &&
+      !isPathInsideDirectory(worktreeReal, ancestorReal)
+    ) {
+      warnings.push(`shared directory parent escapes worktree: ${trimmed}`);
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.symlinkSync(
+        source,
+        destination,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      createdDirectories.push(trimmed.replace(/\\/g, "/"));
+    } catch (error) {
+      warnings.push(
+        `shared directory link failed for ${trimmed}: ${redactGoalText(
+          error?.message || String(error),
+          300,
+        )}`,
+      );
+    }
+  }
+  if (createdDirectories.length > 0) {
+    const excludeResult = writeWorktreeExcludeEntries(
+      worktreePath,
+      createdDirectories,
+    );
+    if (
+      worktreeRecord &&
+      excludeResult.excludePath &&
+      excludeResult.addedPatterns.length > 0
+    ) {
+      const existing = Array.isArray(worktreeRecord.excludeEntries)
+        ? worktreeRecord.excludeEntries
+        : [];
+      existing.push({
+        file: excludeResult.excludePath,
+        patterns: excludeResult.addedPatterns,
+      });
+      worktreeRecord.excludeEntries = existing;
+    }
+  }
+  return warnings;
+}
+
+function rollbackWorktreeExcludeEntries(project, excludeEntries) {
+  if (!Array.isArray(excludeEntries) || excludeEntries.length === 0) return;
+  const managedRoot = path.join(root, "worktrees", projectKey(project));
+  try {
+    if (fs.readdirSync(managedRoot).length > 0) return;
+  } catch {}
+  for (const entry of excludeEntries) {
+    if (!entry || typeof entry.file !== "string" || !Array.isArray(entry.patterns)) {
+      continue;
+    }
+    const patterns = new Set(entry.patterns);
+    if (patterns.size === 0) continue;
+    let existing = "";
+    try {
+      existing = fs.readFileSync(entry.file, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = existing.split(/\r?\n/);
+    const filtered = lines.filter((line) => !patterns.has(line));
+    if (filtered.length === lines.length) continue;
+    try {
+      const next = filtered.join("\n").replace(/\n+$/, "");
+      if (next) fs.writeFileSync(entry.file, `${next}\n`, "utf8");
+      else fs.rmSync(entry.file, { force: true });
+    } catch {}
+  }
+}
+
+function safeRemoveSharedDirectoryLink(project, worktreePath, relative) {
+  const validated = validateGoalSharedDirectoryEntry(relative);
+  if (!validated.ok) {
+    return { ok: false, warning: `shared directory entry invalid: ${relative}` };
+  }
+  const trimmed = validated.value;
+  const destination = path.resolve(worktreePath, trimmed);
+  if (!isPathInsideDirectory(worktreePath, destination)) {
+    return { ok: false, warning: `shared directory path escapes worktree: ${trimmed}` };
+  }
+  let destinationStat;
+  try {
+    destinationStat = fs.lstatSync(destination);
+  } catch {
+    return { ok: true };
+  }
+  const source = path.resolve(project, trimmed);
+  let sourceReal = "";
+  let destinationReal = "";
+  try {
+    sourceReal = fs.realpathSync(source);
+    destinationReal = fs.realpathSync(destination);
+  } catch {
+    if (!destinationStat.isSymbolicLink()) {
+      // A real tracked directory/file is not one of our links; leave it to git.
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      warning: `shared directory link target cannot be verified: ${trimmed}`,
+    };
+  }
+  const linkLike = destinationStat.isSymbolicLink();
+  const junctionLike =
+    !linkLike &&
+    destinationStat.isDirectory() &&
+    pathsEqualForCompare(sourceReal, destinationReal) &&
+    !pathsEqualForCompare(destination, source);
+  if (!linkLike && !junctionLike) {
+    // A real tracked directory/file is not one of our links; leave it to git.
+    return { ok: true };
+  }
+  if (!pathsEqualForCompare(sourceReal, destinationReal)) {
+    return {
+      ok: false,
+      warning: `shared directory link target mismatch for ${trimmed}`,
+    };
+  }
+  try {
+    if (process.platform === "win32") {
+      try {
+        fs.rmdirSync(destination);
+      } catch {
+        fs.rmSync(destination, { force: true });
+      }
+    } else {
+      fs.unlinkSync(destination);
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      warning: `failed to unlink shared directory ${trimmed}: ${redactGoalText(
+        error?.message || String(error),
+        300,
+      )}`,
+    };
+  }
+  try {
+    fs.lstatSync(destination);
+    return {
+      ok: false,
+      warning: `shared directory link still exists after unlink: ${trimmed}`,
+    };
+  } catch {}
+  return { ok: true };
+}
+
+function isExpectedGoalWorktreeBranch(goalId, branch) {
+  if (!goalId || typeof branch !== "string" || !branch) return false;
+  if (branch === goalIntegrationBranch(goalId)) return true;
+  const prefix = `aiswitch/${goalId}/task-`;
+  if (!branch.startsWith(prefix)) return false;
+  const suffix = branch.slice(prefix.length);
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(suffix);
+}
+
+function isSafeManagedWorktreeForCleanup(project, worktreePath) {
+  if (!isManagedGoalWorktreePath(project, worktreePath)) return false;
+  let stat;
+  try {
+    stat = fs.lstatSync(worktreePath);
+  } catch {
+    return true;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  let worktreeReal = "";
+  try {
+    worktreeReal = fs.realpathSync(worktreePath);
+  } catch {
+    return false;
+  }
+  const managedRoot = path.join(root, "worktrees", projectKey(project));
+  let managedReal = "";
+  try {
+    managedReal = fs.realpathSync(managedRoot);
+  } catch {
+    managedReal = path.resolve(managedRoot);
+  }
+  return isPathInsideDirectory(managedReal, worktreeReal);
+}
+
+function validateGoalWorktreeCheckout(worktreePath, branch) {
+  if (!worktreePath || !branch) {
+    return { ok: false, reason: "worktree path or branch missing" };
+  }
+  let stat;
+  try {
+    stat = fs.statSync(worktreePath);
+  } catch {
+    return { ok: false, reason: `worktree directory is missing: ${worktreePath}` };
+  }
+  if (!stat.isDirectory()) {
+    return { ok: false, reason: `worktree path is not a directory: ${worktreePath}` };
+  }
+  const inside = runGitCommand(worktreePath, [
+    "rev-parse",
+    "--is-inside-work-tree",
+  ]);
+  if (!inside.ok || inside.stdout.trim() !== "true") {
+    return { ok: false, reason: `path is not a git worktree: ${worktreePath}` };
+  }
+  const top = runGitCommand(worktreePath, ["rev-parse", "--show-toplevel"]);
+  if (
+    !top.ok ||
+    !top.stdout.trim() ||
+    !pathsEqualForCompare(top.stdout.trim(), worktreePath)
+  ) {
+    return { ok: false, reason: `git worktree top-level mismatch for ${worktreePath}` };
+  }
+  const currentBranch = runGitCommand(worktreePath, [
+    "rev-parse",
+    "--abbrev-ref",
+    "HEAD",
+  ]);
+  if (!currentBranch.ok || currentBranch.stdout.trim() !== branch) {
+    return {
+      ok: false,
+      reason: `expected branch ${branch}, found ${
+        currentBranch.stdout.trim() || "unknown"
+      }`,
+    };
+  }
+  return { ok: true };
+}
+
+function cleanupManagedGoalWorktree(
+  project,
+  worktreePath,
+  branch,
+  options = {},
+) {
+  const warnings = [];
+  const sharedDirectories = Array.isArray(options.sharedDirectories)
+    ? options.sharedDirectories
+    : [];
+  const goalId = typeof options.goalId === "string" ? options.goalId : "";
+  const excludeEntries = Array.isArray(options.excludeEntries)
+    ? options.excludeEntries
+    : [];
+  if (
+    !isManagedGoalWorktreePath(project, worktreePath) ||
+    !isSafeManagedWorktreeForCleanup(project, worktreePath)
+  ) {
+    return {
+      ok: false,
+      warning: `refused to remove non-managed or symlinked worktree path: ${worktreePath}`,
+    };
+  }
+  if (fs.existsSync(worktreePath)) {
+    let linkFailure = "";
+    for (const relative of sharedDirectories) {
+      const linkResult = safeRemoveSharedDirectoryLink(
+        project,
+        worktreePath,
+        relative,
+      );
+      if (!linkResult.ok) {
+        linkFailure = linkResult.warning;
+        break;
+      }
+    }
+    if (linkFailure) {
+      return { ok: false, warning: linkFailure };
+    }
+    if (!isSafeManagedWorktreeForCleanup(project, worktreePath)) {
+      return {
+        ok: false,
+        warning: `worktree path became unsafe before removal: ${worktreePath}`,
+      };
+    }
+    runGitCommand(project, ["worktree", "remove", "--force", worktreePath]);
+    if (fs.existsSync(worktreePath)) {
+      if (!isSafeManagedWorktreeForCleanup(project, worktreePath)) {
+        return {
+          ok: false,
+          warning: `worktree path became unsafe before fallback removal: ${worktreePath}`,
+        };
+      }
+      for (const relative of sharedDirectories) {
+        const linkResult = safeRemoveSharedDirectoryLink(
+          project,
+          worktreePath,
+          relative,
+        );
+        if (!linkResult.ok) {
+          return { ok: false, warning: linkResult.warning };
+        }
+      }
+      try {
+        fs.rmSync(worktreePath, { recursive: true, force: true });
+        runGitCommand(project, ["worktree", "prune"]);
+      } catch (error) {
+        warnings.push(
+          `failed to remove managed worktree ${worktreePath}: ${redactGoalText(
+            error?.message || String(error),
+            300,
+          )}`,
+        );
+      }
+    }
+  }
+  if (branch && fs.existsSync(worktreePath)) {
+    warnings.push(
+      `worktree path still exists after cleanup; branch '${branch}' preserved for manual inspection`,
+    );
+  } else if (branch) {
+    if (!isExpectedGoalWorktreeBranch(goalId, branch)) {
+      warnings.push(
+        `refused to delete unexpected worktree branch '${branch}' for Goal '${goalId || "(missing)"}'`,
+      );
+    } else {
+      const deleted = runGitCommand(project, ["branch", "-D", branch]);
+      if (!deleted.ok && !/not found/i.test(deleted.stderr || "")) {
+        const check = runGitCommand(project, [
+          "show-ref",
+          "--verify",
+          "--quiet",
+          `refs/heads/${branch}`,
+        ]);
+        if (check.ok) {
+          warnings.push(
+            `failed to delete managed branch ${branch}: ${gitResultErrorText(deleted, 300)}`,
+          );
+        }
+      }
+    }
+  }
+  let current = path.dirname(path.resolve(worktreePath));
+  const managedRoot = normalizeComparePath(
+    path.join(root, "worktrees", projectKey(project)),
+  );
+  while (isPathInsideDirectory(managedRoot, current)) {
+    try {
+      fs.rmdirSync(current);
+    } catch {
+      break;
+    }
+    current = path.dirname(current);
+  }
+  if (!fs.existsSync(worktreePath)) {
+    rollbackWorktreeExcludeEntries(project, excludeEntries);
+  }
+  return { ok: warnings.length === 0, warning: warnings.join("; ") };
+}
+
+function ensureGoalWorktreePreflight(project, goal, now = new Date().toISOString()) {
+  if (!goalWorktreeEnabled(goal)) {
+    return { ok: true, changed: false };
+  }
+  let changed = ensureGoalWorktreeRuntime(goal, now);
+  const wt = goal.worktree;
+  const integrationBranch = wt.integrationBranch || goalIntegrationBranch(goal.goalId);
+  const integrationPath = wt.integrationPath || goalIntegrationWorktreePath(project, goal.goalId);
+  const integrationWorktreeId = wt.integrationWorktreeId || `${goal.goalId}__integration`;
+  const baseRef = wt.baseRef || "main";
+
+  if (
+    wt.integrationPath &&
+    ["active", "running", "merging", "ready"].includes(wt.status)
+  ) {
+    const validation = validateGoalWorktreeCheckout(
+      wt.integrationPath,
+      wt.integrationBranch || integrationBranch,
+    );
+    if (!validation.ok) {
+      wt.status = "needs_decision";
+      wt.mergeStatus = "needs_decision";
+      wt.error = redactGoalText(
+        `Integration worktree is missing or corrupt: ${validation.reason}`,
+        1000,
+      );
+      wt.updatedAt = now;
+      return {
+        ok: false,
+        code: "WORKTREE_INTEGRATION_MISSING",
+        error: wt.error,
+        changed: true,
+      };
+    }
+    if (wt.mergeStatus === "needs_decision") {
+      wt.status = "needs_decision";
+      wt.error = redactGoalText(
+        wt.error ||
+          "Integration worktree is marked needs_decision; resolve before resuming.",
+        1000,
+      );
+      wt.updatedAt = now;
+      return {
+        ok: false,
+        code: "WORKTREE_NEEDS_DECISION",
+        error: wt.error,
+        changed: true,
+      };
+    }
+    return { ok: true, changed };
+  }
+
+  const top = runGitCommand(project, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) {
+    return {
+      ok: false,
+      code: "WORKTREE_NOT_GIT_REPO",
+      error: "Goal worktree mode requires the project to be a git repository.",
+      changed,
+    };
+  }
+  if (!pathsEqualForCompare(top.stdout.trim(), project)) {
+    return {
+      ok: false,
+      code: "WORKTREE_PROJECT_NOT_GIT_ROOT",
+      error: `Goal worktree mode requires the project to be the git repository root (found ${redactGoalText(top.stdout.trim(), 300)}).`,
+      changed,
+    };
+  }
+  const status = runGitCommand(project, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+  ]);
+  if (!status.ok) {
+    return {
+      ok: false,
+      code: "WORKTREE_GIT_FAILED",
+      error: `git status failed: ${gitResultErrorText(status)}`,
+      changed,
+    };
+  }
+  if (status.stdout.trim()) {
+    return {
+      ok: false,
+      code: "WORKTREE_REQUIRES_CLEAN_TREE",
+      error:
+        "Main workspace must be clean before starting a worktree Goal (commit, stash, or remove local changes first); nothing was stashed or committed.",
+      changed,
+    };
+  }
+  const base = runGitCommand(project, [
+    "rev-parse",
+    "--verify",
+    `refs/heads/${baseRef}`,
+  ]);
+  if (!base.ok || !base.stdout.trim()) {
+    return {
+      ok: false,
+      code: "WORKTREE_BASE_REF_NOT_FOUND",
+      error: `Base branch '${baseRef}' was not found locally.`,
+      changed,
+    };
+  }
+  const baseCommit = base.stdout.trim();
+  const mainBranch = runGitCommand(project, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (mainBranch.ok && mainBranch.stdout.trim()) {
+    if (wt.mainBranchAtStart !== mainBranch.stdout.trim()) {
+      wt.mainBranchAtStart = mainBranch.stdout.trim();
+      changed = true;
+    }
+  }
+  const branchExists = runGitCommand(project, [
+    "show-ref",
+    "--verify",
+    "--quiet",
+    `refs/heads/${integrationBranch}`,
+  ]).ok;
+  const pathExists = fs.existsSync(integrationPath);
+  if (branchExists) {
+    if (!pathExists) {
+      wt.integrationBranch = integrationBranch;
+      wt.integrationPath = integrationPath;
+      wt.integrationWorktreeId = integrationWorktreeId;
+      wt.status = "needs_decision";
+      wt.mergeStatus = "needs_decision";
+      wt.error = redactGoalText(
+        `Integration branch ${integrationBranch} exists but its managed worktree is missing: ${integrationPath}`,
+        1000,
+      );
+      wt.updatedAt = now;
+      return {
+        ok: false,
+        code: "WORKTREE_INTEGRATION_MISSING",
+        error: wt.error,
+        changed: true,
+      };
+    }
+    const validation = validateGoalWorktreeCheckout(
+      integrationPath,
+      integrationBranch,
+    );
+    if (!validation.ok) {
+      wt.integrationBranch = integrationBranch;
+      wt.integrationPath = integrationPath;
+      wt.integrationWorktreeId = integrationWorktreeId;
+      wt.status = "needs_decision";
+      wt.mergeStatus = "needs_decision";
+      wt.error = redactGoalText(
+        `Integration worktree is invalid: ${validation.reason}`,
+        1000,
+      );
+      wt.updatedAt = now;
+      return {
+        ok: false,
+        code: "WORKTREE_INTEGRATION_MISSING",
+        error: wt.error,
+        changed: true,
+      };
+    }
+    wt.integrationBranch = integrationBranch;
+    wt.integrationPath = integrationPath;
+    wt.integrationWorktreeId = integrationWorktreeId;
+    wt.baseCommit = wt.baseCommit || baseCommit;
+    if (wt.status === "needs_decision" || wt.mergeStatus === "needs_decision") {
+      wt.status = "needs_decision";
+      wt.mergeStatus = "needs_decision";
+      wt.error = redactGoalText(
+        wt.error ||
+          "Integration worktree is marked needs_decision; resolve before resuming.",
+        1000,
+      );
+      wt.updatedAt = now;
+      return {
+        ok: false,
+        code: "WORKTREE_NEEDS_DECISION",
+        error: wt.error,
+        changed: true,
+      };
+    }
+    wt.status = "active";
+    wt.error = "";
+    wt.updatedAt = now;
+    const sharedWarnings = linkGoalWorktreeSharedDirectories(
+      project,
+      integrationPath,
+      wt.sharedDirectories || [],
+      wt,
+    );
+    if (appendUniqueGoalWorktreeWarnings(wt, sharedWarnings)) changed = true;
+    return { ok: true, changed: true };
+  }
+  if (pathExists) {
+    wt.status = "needs_decision";
+    wt.mergeStatus = "needs_decision";
+    wt.error = `Managed integration worktree path already exists without expected branch: ${integrationPath}`;
+    wt.updatedAt = now;
+    return {
+      ok: false,
+      code: "WORKTREE_INTEGRATION_CONFLICT",
+      error: wt.error,
+      changed: true,
+    };
+  }
+  fs.mkdirSync(path.dirname(integrationPath), { recursive: true });
+  const create = runGitCommand(project, [
+    "worktree",
+    "add",
+    "-b",
+    integrationBranch,
+    integrationPath,
+    baseRef,
+  ]);
+  if (!create.ok) {
+    wt.status = "failed";
+    wt.error = redactGoalText(
+      `Failed to create integration worktree: ${gitResultErrorText(create)}`,
+      1000,
+    );
+    wt.updatedAt = now;
+    return {
+      ok: false,
+      code: "WORKTREE_INTEGRATION_CREATE_FAILED",
+      error: wt.error,
+      changed: true,
+    };
+  }
+  wt.integrationBranch = integrationBranch;
+  wt.integrationPath = integrationPath;
+  wt.integrationWorktreeId = integrationWorktreeId;
+  wt.baseCommit = baseCommit;
+  wt.status = "active";
+  wt.mergeStatus = "";
+  wt.error = "";
+  wt.cleaned = false;
+  wt.updatedAt = now;
+  const sharedWarnings = linkGoalWorktreeSharedDirectories(
+    project,
+    integrationPath,
+    wt.sharedDirectories || [],
+    wt,
+  );
+  appendUniqueGoalWorktreeWarnings(wt, sharedWarnings);
+  return { ok: true, changed: true };
+}
+
+function buildGoalTaskWorktreeRecord(
+  worktreeId,
+  worktreePath,
+  branch,
+  baseCommit,
+  now,
+) {
+  return {
+    id: worktreeId,
+    path: worktreePath,
+    branch,
+    baseCommit: baseCommit || "",
+    status: "active",
+    mergeStatus: "",
+    conflict: false,
+    mergedAt: null,
+    mergeCommit: "",
+    cleaned: false,
+    cleanedAt: null,
+    preserved: false,
+    error: "",
+    warnings: [],
+    excludeEntries: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function markGoalTaskWorktreeDecision(task, reason, now, extra = {}) {
+  const text = redactGoalText(reason, 1000);
+  task.status = "needs_decision";
+  task.phase = "needs_decision";
+  task.error = text;
+  task.skipReason = text;
+  task.decision = {
+    required: true,
+    automatic: true,
+    reason: text,
+    round: Number.isInteger(task.round) ? task.round : 0,
+    maxRounds: goalTaskReworkLimit(task),
+    source: extra.source || "worktree",
+    verdict: "ERROR",
+    summary: text,
+    evidence: [],
+    recordedAt: now,
+  };
+  task.finishedAt = now;
+  task.updatedAt = now;
+  task.reworkPending = null;
+  if (task.worktree && typeof task.worktree === "object") {
+    task.worktree.status = "needs_decision";
+    task.worktree.preserved = true;
+    task.worktree.conflict = Boolean(extra.conflict);
+    task.worktree.error = text;
+    task.worktree.updatedAt = now;
+  }
+  return true;
+}
+
+function ensureGoalTaskWorktree(project, goal, task, now) {
+  if (!goalWorktreeEnabled(goal)) {
+    return { ok: true, changed: false, worktree: task.worktree || null };
+  }
+  const gw = goal.worktree;
+  const integrationValidation = validateGoalWorktreeCheckout(
+    gw.integrationPath,
+    gw.integrationBranch,
+  );
+  if (!integrationValidation.ok) {
+    const reason = `Integration worktree is missing or corrupt: ${integrationValidation.reason}`;
+    gw.status = "needs_decision";
+    gw.mergeStatus = "needs_decision";
+    gw.error = reason;
+    gw.updatedAt = now;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_INTEGRATION_MISSING", error: reason };
+  }
+  let changed = false;
+  const branch = goalTaskBranch(goal.goalId, task.taskId);
+  const taskPath = goalTaskWorktreePath(project, goal.goalId, task.taskId);
+  const worktreeId = task.taskId;
+  if (task.worktree && task.worktree.path) {
+    const validation = validateGoalWorktreeCheckout(
+      task.worktree.path,
+      task.worktree.branch || branch,
+    );
+    if (!validation.ok) {
+      const reason = `Task worktree is missing or corrupt for task '${task.taskId}': ${validation.reason}`;
+      markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+      return { ok: false, changed: true, code: "WORKTREE_TASK_MISSING", error: reason };
+    }
+    const sharedWarnings = linkGoalWorktreeSharedDirectories(
+      project,
+      task.worktree.path,
+      gw.sharedDirectories || [],
+      task.worktree,
+    );
+    if (appendUniqueGoalWorktreeWarnings(task.worktree, sharedWarnings)) {
+      changed = true;
+    }
+    return { ok: true, changed, worktree: task.worktree };
+  }
+  if (!task.worktree) {
+    const branchExists = runGitCommand(project, [
+      "show-ref",
+      "--verify",
+      "--quiet",
+      `refs/heads/${branch}`,
+    ]).ok;
+    const pathExists = fs.existsSync(taskPath);
+    if (branchExists || pathExists) {
+      if (branchExists && pathExists) {
+        const validation = validateGoalWorktreeCheckout(taskPath, branch);
+        if (validation.ok) {
+          const baseRes = runGitCommand(project, ["rev-parse", branch]);
+          task.worktree = buildGoalTaskWorktreeRecord(
+            worktreeId,
+            taskPath,
+            branch,
+            baseRes.ok ? baseRes.stdout.trim() : "",
+            now,
+          );
+          const sharedWarnings = linkGoalWorktreeSharedDirectories(
+            project,
+            taskPath,
+            gw.sharedDirectories || [],
+            task.worktree,
+          );
+          appendUniqueGoalWorktreeWarnings(task.worktree, sharedWarnings);
+          task.updatedAt = now;
+          return { ok: true, changed: true, worktree: task.worktree };
+        }
+      }
+      const reason = `Task worktree branch or path already exists for task '${task.taskId}' but is not reusable.`;
+      markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+      return { ok: false, changed: true, code: "WORKTREE_TASK_CONFLICT", error: reason };
+    }
+  }
+  const baseRes = runGitCommand(project, [
+    "rev-parse",
+    `refs/heads/${gw.integrationBranch}`,
+  ]);
+  if (!baseRes.ok || !baseRes.stdout.trim()) {
+    const reason = `Cannot resolve integration branch '${gw.integrationBranch}' tip for task '${task.taskId}'.`;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_GIT_FAILED", error: reason };
+  }
+  fs.mkdirSync(path.dirname(taskPath), { recursive: true });
+  const create = runGitCommand(project, [
+    "worktree",
+    "add",
+    "-b",
+    branch,
+    taskPath,
+    gw.integrationBranch,
+  ]);
+  if (!create.ok) {
+    if (isManagedGoalWorktreePath(project, taskPath) && fs.existsSync(taskPath)) {
+      try {
+        fs.rmSync(taskPath, { recursive: true, force: true });
+      } catch {}
+    }
+    const reason = `Failed to create task worktree for '${task.taskId}': ${gitResultErrorText(create)}`;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_TASK_CREATE_FAILED", error: reason };
+  }
+  task.worktree = buildGoalTaskWorktreeRecord(
+    worktreeId,
+    taskPath,
+    branch,
+    baseRes.stdout.trim(),
+    now,
+  );
+  const sharedWarnings = linkGoalWorktreeSharedDirectories(
+    project,
+    taskPath,
+    gw.sharedDirectories || [],
+    task.worktree,
+  );
+  appendUniqueGoalWorktreeWarnings(task.worktree, sharedWarnings);
+  task.updatedAt = now;
+  return { ok: true, changed: true, worktree: task.worktree };
+}
+
+function finalizeGoalTaskWorktreeCompletion(project, goal, task, now) {
+  if (!goalWorktreeEnabled(goal)) {
+    return { ok: true, changed: false, shared: true };
+  }
+  const gw = goal.worktree;
+  const wt = task.worktree;
+  if (!wt || typeof wt !== "object" || !wt.path || !wt.branch) {
+    const reason = `Task worktree metadata is missing for task '${task.taskId}'.`;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_TASK_MISSING", error: reason };
+  }
+  if (["merged", "no_changes"].includes(wt.status) && wt.cleaned) {
+    return { ok: true, changed: false, already: true, worktree: wt };
+  }
+  const validation = validateGoalWorktreeCheckout(wt.path, wt.branch);
+  if (!validation.ok) {
+    const reason = `Task worktree is missing or corrupt for task '${task.taskId}': ${validation.reason}`;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_TASK_MISSING", error: reason };
+  }
+  const integrationValidation = validateGoalWorktreeCheckout(
+    gw.integrationPath,
+    gw.integrationBranch,
+  );
+  if (!integrationValidation.ok) {
+    const reason = `Integration worktree is missing or corrupt before merging task '${task.taskId}': ${integrationValidation.reason}`;
+    gw.status = "needs_decision";
+    gw.mergeStatus = "needs_decision";
+    gw.error = reason;
+    gw.updatedAt = now;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_INTEGRATION_MISSING", error: reason };
+  }
+  let changed = false;
+  const markScopeDecision = (reason, code) => {
+    const text = redactGoalText(reason, 1000);
+    wt.status = "needs_decision";
+    wt.preserved = true;
+    wt.error = text;
+    wt.updatedAt = now;
+    markGoalTaskWorktreeDecision(task, text, now, {
+      source: "worktree-scope",
+    });
+    task.worktree.error = text;
+    task.worktree.updatedAt = now;
+    return { ok: false, changed: true, code, error: text };
+  };
+  const changedResult = gitChangedFilesInWorktree(wt.path);
+  if (!changedResult.ok) {
+    return markScopeDecision(
+      `git status failed in task worktree '${task.taskId}': ${changedResult.error}`,
+      "WORKTREE_GIT_FAILED",
+    );
+  }
+  if (changedResult.files.length > 0) {
+    const classified = classifyTaskWorktreeChanges(task, changedResult.files);
+    if (classified.violations.length > 0) {
+      const listed = classified.violations
+        .slice(0, 20)
+        .map((item) => `${item.path} (${item.reason})`)
+        .join(", ");
+      const extra =
+        classified.violations.length > 20
+          ? ` … +${classified.violations.length - 20} more`
+          : "";
+      return markScopeDecision(
+        `Worktree changes outside allowedPaths/forbiddenPaths for task '${task.taskId}': ${listed}${extra}`,
+        "WORKTREE_OUT_OF_SCOPE",
+      );
+    }
+    if (classified.allowedFiles.length > 0) {
+      const add = runGitCommand(wt.path, [
+        "add",
+        "--",
+        ...classified.allowedFiles,
+      ]);
+      if (!add.ok) {
+        return markScopeDecision(
+          `git add failed in task worktree '${task.taskId}': ${gitResultErrorText(add)}`,
+          "WORKTREE_COMMIT_FAILED",
+        );
+      }
+      const stagedResult = gitStagedFilesInWorktree(wt.path);
+      if (!stagedResult.ok) {
+        return markScopeDecision(
+          `git diff --cached failed in task worktree '${task.taskId}': ${stagedResult.error}`,
+          "WORKTREE_COMMIT_FAILED",
+        );
+      }
+      const stagedClassified = classifyTaskWorktreeChanges(
+        task,
+        stagedResult.files,
+      );
+      if (stagedClassified.violations.length > 0) {
+        runGitCommand(wt.path, ["reset"]);
+        const listed = stagedClassified.violations
+          .slice(0, 20)
+          .map((item) => `${item.path} (${item.reason})`)
+          .join(", ");
+        return markScopeDecision(
+          `Staged worktree changes outside allowedPaths/forbiddenPaths for task '${task.taskId}': ${listed}`,
+          "WORKTREE_OUT_OF_SCOPE",
+        );
+      }
+      if (stagedResult.files.length > 0) {
+        const commit = runGitWithIdentity(wt.path, [
+          "commit",
+          "-m",
+          `aiswitch goal ${goal.goalId} task ${task.taskId}`,
+        ]);
+        if (!commit.ok) {
+          return markScopeDecision(
+            `git commit failed in task worktree '${task.taskId}': ${gitResultErrorText(commit)}`,
+            "WORKTREE_COMMIT_FAILED",
+          );
+        }
+        wt.updatedAt = now;
+        changed = true;
+      }
+    }
+  }
+  const committedDiff = runGitCommand(wt.path, [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    `${gw.integrationBranch}...HEAD`,
+  ]);
+  if (!committedDiff.ok) {
+    return markScopeDecision(
+      `git diff against integration failed in task worktree '${task.taskId}': ${gitResultErrorText(committedDiff)}`,
+      "WORKTREE_GIT_FAILED",
+    );
+  }
+  const committedFiles = committedDiff.stdout
+    .split("\0")
+    .filter((part) => part.length > 0)
+    .map((file) => file.replace(/\\/g, "/"));
+  const committedClassified = classifyTaskWorktreeChanges(
+    task,
+    [...new Set(committedFiles)],
+  );
+  if (committedClassified.violations.length > 0) {
+    const listed = committedClassified.violations
+      .slice(0, 20)
+      .map((item) => `${item.path} (${item.reason})`)
+      .join(", ");
+    return markScopeDecision(
+      `Committed worktree changes outside allowedPaths/forbiddenPaths for task '${task.taskId}': ${listed}`,
+      "WORKTREE_OUT_OF_SCOPE",
+    );
+  }
+  const aheadRes = runGitCommand(project, [
+    "rev-list",
+    "--count",
+    `${gw.integrationBranch}..${wt.branch}`,
+  ]);
+  if (!aheadRes.ok) {
+    const reason = `Cannot inspect task commits ahead of integration for '${task.taskId}': ${gitResultErrorText(aheadRes)}`;
+    markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+    return { ok: false, changed: true, code: "WORKTREE_GIT_FAILED", error: reason };
+  }
+  const ahead = Number(aheadRes.stdout.trim()) || 0;
+  if (ahead > 0) {
+    const integrationStatus = runGitCommand(gw.integrationPath, [
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+    ]);
+    if (!integrationStatus.ok || integrationStatus.stdout.trim()) {
+      const reason = `Integration worktree is not clean before merging task '${task.taskId}': ${
+        integrationStatus.ok
+          ? redactGoalText(integrationStatus.stdout.trim(), 500)
+          : gitResultErrorText(integrationStatus)
+      }`;
+      markGoalTaskWorktreeDecision(task, reason, now, { source: "worktree" });
+      return { ok: false, changed: true, code: "WORKTREE_INTEGRATION_DIRTY", error: reason };
+    }
+    const merge = runGitWithIdentity(gw.integrationPath, [
+      "merge",
+      "--no-ff",
+      "--no-edit",
+      wt.branch,
+    ]);
+    if (!merge.ok) {
+      runGitCommand(gw.integrationPath, ["merge", "--abort"]);
+      const errorText = redactGoalText(
+        `Merge conflict merging task branch '${wt.branch}' into integration branch '${gw.integrationBranch}': ${gitResultErrorText(merge)}`,
+        1000,
+      );
+      wt.status = "needs_decision";
+      wt.mergeStatus = "needs_decision";
+      wt.conflict = true;
+      wt.preserved = true;
+      wt.error = errorText;
+      wt.updatedAt = now;
+      gw.status = "needs_decision";
+      gw.mergeStatus = "needs_decision";
+      gw.error = errorText;
+      gw.updatedAt = now;
+      markGoalTaskWorktreeDecision(
+        task,
+        `Merge conflict merging task '${task.taskId}' into integration branch '${gw.integrationBranch}'.`,
+        now,
+        { source: "worktree-merge", conflict: true },
+      );
+      task.worktree.error = errorText;
+      task.worktree.updatedAt = now;
+      return { ok: false, conflict: true, changed: true, code: "WORKTREE_MERGE_CONFLICT", error: errorText };
+    }
+    const head = runGitCommand(gw.integrationPath, ["rev-parse", "HEAD"]);
+    wt.mergedAt = now;
+    wt.mergeCommit = head.ok ? head.stdout.trim() : "";
+    wt.mergeStatus = "merged";
+    wt.conflict = false;
+    wt.error = "";
+    wt.updatedAt = now;
+    changed = true;
+  } else {
+    wt.mergedAt = now;
+    wt.mergeCommit = "";
+    wt.mergeStatus = "no_changes";
+    wt.conflict = false;
+    wt.error = "";
+    wt.updatedAt = now;
+    changed = true;
+  }
+  const cleanup = cleanupManagedGoalWorktree(project, wt.path, wt.branch, {
+    sharedDirectories: gw.sharedDirectories || [],
+    goalId: goal.goalId,
+    excludeEntries: wt.excludeEntries || [],
+  });
+  if (cleanup.ok) {
+    wt.cleaned = true;
+    wt.cleanedAt = now;
+    wt.status = ahead > 0 ? "merged" : "no_changes";
+    wt.preserved = false;
+  } else {
+    const warning = redactGoalText(
+      `Worktree cleanup failed for task '${task.taskId}': ${cleanup.warning || "unknown cleanup failure"}; worktree/branch preserved for manual inspection.`,
+      1000,
+    );
+    wt.cleaned = false;
+    wt.status = ahead > 0 ? "merged" : "no_changes";
+    wt.preserved = true;
+    appendUniqueGoalWorktreeWarnings(wt, [warning]);
+    wt.error = warning;
+  }
+  wt.updatedAt = now;
+  return { ok: true, merged: ahead > 0, changed: true, worktree: wt };
+}
+
+function updateGoalTaskWorktreeLifecycle(task, now) {
+  if (!task?.worktree || typeof task.worktree !== "object") return false;
+  if (task.worktree.status !== "active") return false;
+  if (!GOAL_TASK_TERMINAL_STATUSES.has(task.status)) return false;
+  if (task.status === "done") return false;
+  task.worktree.status = task.status;
+  task.worktree.preserved = true;
+  task.worktree.updatedAt = now;
+  task.worktree.error = redactGoalText(
+    task.worktree.error ||
+      task.error ||
+      task.blockedReason ||
+      task.skipReason ||
+      task.decision?.reason ||
+      "",
+    800,
+  );
+  return true;
+}
+
+function finalizeGoalWorktreeMain(project, goal, status, now) {
+  if (!goalWorktreeEnabled(goal)) {
+    return { status, changed: false };
+  }
+  ensureGoalWorktreeRuntime(goal, now);
+  const gw = goal.worktree;
+  if (gw.finalizedAt) {
+    return {
+      status: gw.finalGoalStatus || status,
+      changed: false,
+    };
+  }
+  let finalStatus = status;
+  let changed = false;
+  const finish = () => {
+    gw.finalizedAt = now;
+    gw.finalGoalStatus = finalStatus;
+    gw.updatedAt = now;
+    return { status: finalStatus, changed: true };
+  };
+  const setNeedsDecision = (message) => {
+    gw.status = "needs_decision";
+    gw.mergeStatus = "needs_decision";
+    gw.error = redactGoalText(message, 1000);
+    gw.updatedAt = now;
+    changed = true;
+    if (finalStatus === "completed") finalStatus = "completed_with_issues";
+  };
+  const integrationValidation = validateGoalWorktreeCheckout(
+    gw.integrationPath,
+    gw.integrationBranch,
+  );
+  if (!integrationValidation.ok) {
+    setNeedsDecision(
+      `Integration worktree is missing or corrupt before final merge: ${integrationValidation.reason}`,
+    );
+    return finish();
+  }
+  const integrationStatus = runGitCommand(gw.integrationPath, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+  ]);
+  if (!integrationStatus.ok || integrationStatus.stdout.trim()) {
+    setNeedsDecision(
+      `Integration worktree is not clean before final merge: ${
+        integrationStatus.ok
+          ? redactGoalText(integrationStatus.stdout.trim(), 500)
+          : gitResultErrorText(integrationStatus)
+      }`,
+    );
+    return finish();
+  }
+  const aheadRes = runGitCommand(project, [
+    "rev-list",
+    "--count",
+    `refs/heads/${gw.baseRef}..refs/heads/${gw.integrationBranch}`,
+  ]);
+  if (!aheadRes.ok) {
+    setNeedsDecision(
+      `Cannot inspect integration branch commits ahead of '${gw.baseRef}': ${gitResultErrorText(aheadRes)}`,
+    );
+    return finish();
+  }
+  const ahead = Number(aheadRes.stdout.trim()) || 0;
+  if (ahead === 0) {
+    const cleanup = cleanupManagedGoalWorktree(
+      project,
+      gw.integrationPath,
+      gw.integrationBranch,
+      {
+        sharedDirectories: gw.sharedDirectories || [],
+        goalId: goal.goalId,
+        excludeEntries: gw.excludeEntries || [],
+      },
+    );
+    gw.status = "no_changes";
+    gw.mergeStatus = "no_changes";
+    gw.mainMerged = false;
+    gw.mergedAt = null;
+    gw.mergeCommit = "";
+    gw.cleaned = cleanup.ok;
+    gw.cleanedAt = now;
+    const cleanupWarning = cleanup.ok
+      ? ""
+      : redactGoalText(
+          `Worktree cleanup failed: ${cleanup.warning || "unknown cleanup failure"}; worktree/branch preserved for manual inspection.`,
+          1000,
+        );
+    gw.error = cleanupWarning;
+    if (!cleanup.ok) appendUniqueGoalWorktreeWarnings(gw, [cleanupWarning]);
+    changed = true;
+    return finish();
+  }
+  if (gw.mergeToMain !== true) {
+    gw.status = "awaiting_merge";
+    gw.mergeStatus = "awaiting_merge";
+    gw.mainMerged = false;
+    gw.error = "";
+    gw.updatedAt = now;
+    changed = true;
+    return finish();
+  }
+  const allTasksDone = (Array.isArray(goal.tasks) ? goal.tasks : []).every(
+    (task) => task.status === "done",
+  );
+  if (!allTasksDone) {
+    setNeedsDecision(
+      `Integration branch '${gw.integrationBranch}' has commits ahead of '${gw.baseRef}' but the Goal has unresolved tasks; integration worktree/branch preserved and main was not modified.`,
+    );
+    return finish();
+  }
+  const mainBranch = runGitCommand(project, [
+    "rev-parse",
+    "--abbrev-ref",
+    "HEAD",
+  ]);
+  if (!mainBranch.ok || mainBranch.stdout.trim() !== gw.baseRef) {
+    setNeedsDecision(
+      `Main workspace is on branch '${
+        mainBranch.stdout.trim() || "unknown"
+      }', expected '${gw.baseRef}'; integration branch preserved and main was not modified.`,
+    );
+    return finish();
+  }
+  const mainStatus = runGitCommand(project, [
+    "status",
+    "--porcelain=v1",
+    "--untracked-files=all",
+  ]);
+  if (!mainStatus.ok || mainStatus.stdout.trim()) {
+    setNeedsDecision(
+      `Main workspace is not clean; integration branch '${gw.integrationBranch}' preserved and main was not modified.`,
+    );
+    return finish();
+  }
+  const merge = runGitWithIdentity(project, [
+    "merge",
+    "--no-ff",
+    "--no-edit",
+    gw.integrationBranch,
+  ]);
+  if (!merge.ok) {
+    runGitCommand(project, ["merge", "--abort"]);
+    setNeedsDecision(
+      `Merge conflict merging integration branch '${gw.integrationBranch}' into '${gw.baseRef}': ${gitResultErrorText(merge)}`,
+    );
+    return finish();
+  }
+  const mainHead = runGitCommand(project, ["rev-parse", "HEAD"]);
+  gw.mainMerged = true;
+  gw.mainMergedAt = now;
+  gw.mainMergeCommit = mainHead.ok ? mainHead.stdout.trim() : "";
+  gw.mergeCommit = gw.mainMergeCommit;
+  gw.mergedAt = now;
+  gw.mergeStatus = "merged";
+  gw.status = "merged";
+  gw.error = "";
+  const cleanup = cleanupManagedGoalWorktree(
+    project,
+    gw.integrationPath,
+    gw.integrationBranch,
+    {
+      sharedDirectories: gw.sharedDirectories || [],
+      goalId: goal.goalId,
+      excludeEntries: gw.excludeEntries || [],
+    },
+  );
+  gw.cleaned = cleanup.ok;
+  gw.cleanedAt = now;
+  if (!cleanup.ok) {
+    const cleanupWarning = redactGoalText(
+      `Worktree cleanup failed after main merge (mainMerged=${Boolean(gw.mainMerged)}, mergeStatus=${gw.mergeStatus}): ${cleanup.warning || "unknown cleanup failure"}; worktree/branch preserved for manual inspection.`,
+      1000,
+    );
+    appendUniqueGoalWorktreeWarnings(gw, [cleanupWarning]);
+    gw.error = cleanupWarning;
+  }
+  changed = true;
+  return finish();
+}
+
 function buildGoalFinalSummary(goal, status) {
   const counts = goalTaskCounts(goal.tasks);
   const parts = Object.entries(counts)
@@ -7477,6 +10315,9 @@ function buildGoalFinalWakePrompt(goal, finalStatus = goal.status) {
     );
   }
   lines.push(
+    `Worktree: enabled=${Boolean(report.worktree.enabled)} status=${report.worktree.status || "-"} mergeStatus=${report.worktree.mergeStatus || "-"} mainMerged=${Boolean(report.worktree.mainMerged)}`,
+  );
+  lines.push(
     `Wake: status=${report.wake.status}${report.wake.error ? ` error=${report.wake.error}` : ""}`,
   );
   lines.push(
@@ -7535,6 +10376,31 @@ function sendGoalFinalWake(project, goal, finalStatus = goal.status) {
 
 function finalizeGoalLocked(project, state, goal, status, nowMs) {
   const now = new Date().toISOString();
+  const worktreeResult = finalizeGoalWorktreeMain(project, goal, status, now);
+  const effectiveStatus = worktreeResult.status || status;
+  if (
+    !goal.shutdown &&
+    !(
+      goal.stopPolicy?.shutdown === true &&
+      Boolean(goal.shutdownAuthorizedAt)
+    )
+  ) {
+    const enabled = goal.stopPolicy?.shutdown === true;
+    const authorized = Boolean(goal.shutdownAuthorizedAt);
+    goal.shutdown = {
+      enabled,
+      authorized,
+      authorizedAt: goal.shutdownAuthorizedAt || null,
+      status: !enabled ? "not_requested" : "not_authorized",
+      requestedAt: null,
+      finishedAt: null,
+      error: "",
+      platform: process.platform,
+      program: "",
+      args: [],
+      dryRun: false,
+    };
+  }
   const wakeAlreadyAttempted =
     Boolean(goal.wakeFinishedAt) ||
     ["success", "failed", "unavailable", "skipped"].includes(goal.wakeStatus);
@@ -7544,19 +10410,19 @@ function finalizeGoalLocked(project, state, goal, status, nowMs) {
     // terminal Goal before its single final wake has completed; if the process
     // dies mid-wake, resume sees finalizePendingStatus and completes without
     // sending a duplicate wake.
-    goal.finalizePendingStatus = status;
+    goal.finalizePendingStatus = effectiveStatus;
     goal.wakeStatus = "pending";
     goal.finalWakeClaimedAt = now;
     goal.updatedAt = now;
     writeGoalState(project, state);
-    sendGoalFinalWake(project, goal, status);
+    sendGoalFinalWake(project, goal, effectiveStatus);
   }
-  goal.status = status;
+  goal.status = effectiveStatus;
   goal.finishedAt = now;
   goal.updatedAt = new Date().toISOString();
   goal.stopping = false;
   delete goal.finalizePendingStatus;
-  goal.summary = buildGoalFinalSummary(goal, status);
+  goal.summary = buildGoalFinalSummary(goal, effectiveStatus);
   goal.finalReport = buildGoalReport(goal, { final: true });
   // Persist terminal state and the complete report before any optional
   // shutdown attempt.
@@ -7601,6 +10467,26 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
     );
     return { changed: true, goal };
   }
+  const worktreeEnabled = goalWorktreeEnabled(goal);
+  let worktreeReady = true;
+  if (worktreeEnabled) {
+    ensureGoalWorktreeRuntime(goal, new Date().toISOString());
+    const worktreeValidation = validateGoalWorktreeCheckout(
+      goal.worktree.integrationPath,
+      goal.worktree.integrationBranch,
+    );
+    if (!worktreeValidation.ok) {
+      worktreeReady = false;
+      goal.worktree.status = "needs_decision";
+      goal.worktree.mergeStatus = "needs_decision";
+      goal.worktree.error = redactGoalText(
+        `Integration worktree is missing or corrupt: ${worktreeValidation.reason}`,
+        1000,
+      );
+      goal.worktree.updatedAt = new Date().toISOString();
+      changed = true;
+    }
+  }
   reconcileQueue(project);
   let pendingDispatchTried = false;
   for (let pass = 0; pass < 25; pass += 1) {
@@ -7610,6 +10496,12 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
       if (syncGoalTaskFromQueue(project, goal, task, queueEntries, now)) {
         changed = true;
       }
+    }
+    for (const task of goal.tasks) {
+      if (updateGoalTaskWorktreeLifecycle(task, now)) changed = true;
+    }
+    if (worktreeEnabled && syncGoalWorktreeActiveFields(goal, now)) {
+      changed = true;
     }
     if (propagateGoalBlocked(goal, now)) changed = true;
 
@@ -7667,15 +10559,86 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
     }
 
     const entriesNow = readQueueEntries(project);
-    const readyTasks = goal.tasks.filter((task) => {
+    let readyTasks = goal.tasks.filter((task) => {
       if (task.status !== "pending" || task.queueId) return false;
       if ((task.phase || "implementation") !== "implementation") return false;
       if (goalQueueEntryForTask(goal, task, entriesNow)) return false;
       const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
       return deps.every((depId) => goalTaskById(goal, depId)?.status === "done");
     });
+    let conflictWaitsNow = [];
+    if (worktreeEnabled) {
+      if (!worktreeReady) {
+        readyTasks = [];
+      } else {
+        const lanes = goalWorktreeEffectiveParallelism(goal);
+        const readyTaskIds = new Set(readyTasks.map((task) => task.taskId));
+        const activeTasks = goal.tasks.filter(
+          (task) =>
+            goalTaskHasActiveWorktree(task) &&
+            !readyTaskIds.has(task.taskId),
+        );
+        const availableSlots = Math.max(0, lanes - activeTasks.length);
+        const selected = [];
+        for (const task of readyTasks) {
+          if (selected.length >= availableSlots) break;
+          let conflict = null;
+          let conflictingTask = null;
+          for (const other of [...activeTasks, ...selected]) {
+            if (other.taskId === task.taskId) continue;
+            const detail = goalAllowedPathsConflictDetail(
+              task.allowedPaths || [],
+              other.allowedPaths || [],
+            );
+            if (detail.conflict) {
+              conflict = detail;
+              conflictingTask = other;
+              break;
+            }
+          }
+          if (conflict) {
+            conflictWaitsNow.push({
+              taskId: task.taskId,
+              waitingForTaskId: conflictingTask.taskId,
+              reason: conflict.reason,
+              pathA: conflict.pathA,
+              pathB: conflict.pathB,
+              recordedAt: now,
+            });
+            continue;
+          }
+          selected.push(task);
+        }
+        readyTasks = selected;
+      }
+      const waitsSignature = (list) =>
+        (Array.isArray(list) ? list : [])
+          .map((wait) => [
+            wait?.taskId || "",
+            wait?.waitingForTaskId || "",
+            wait?.reason || "",
+          ])
+          .map((parts) => parts.join("|"))
+          .join(";");
+      if (
+        waitsSignature(goal.worktree.conflictWaits) !==
+        waitsSignature(conflictWaitsNow)
+      ) {
+        goal.worktree.conflictWaits = conflictWaitsNow;
+        goal.worktree.updatedAt = now;
+        changed = true;
+      }
+    }
     let enqueuedAny = false;
     for (const task of readyTasks) {
+      if (worktreeEnabled) {
+        const ensured = ensureGoalTaskWorktree(project, goal, task, now);
+        if (ensured.changed) changed = true;
+        if (!ensured.ok) {
+          if (propagateGoalBlocked(goal, now)) changed = true;
+          continue;
+        }
+      }
       const result = enqueueGoalTask(project, goal, task, entriesNow, now);
       if (result.changed) changed = true;
       if (result.created) enqueuedAny = true;
@@ -7689,6 +10652,20 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
       const expectedPhase = goalTaskExpectedEntryPhase(task);
       if (!expectedPhase || expectedPhase === "implementation") continue;
       if (goalQueueEntryForTask(goal, task, phaseEntriesNow)) continue;
+      if (worktreeEnabled) {
+        if (!worktreeReady) continue;
+        if (!task.worktree || task.worktree.status !== "active") {
+          markGoalTaskWorktreeDecision(
+            task,
+            `Task worktree is missing for task '${task.taskId}' before ${task.phase} stage.`,
+            now,
+            { source: "worktree" },
+          );
+          changed = true;
+          if (propagateGoalBlocked(goal, now)) changed = true;
+          continue;
+        }
+      }
       const result = enqueueGoalGeneratedTask(
         project,
         goal,
@@ -7699,6 +10676,10 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
       if (result.changed) changed = true;
       if (result.created) enqueuedAny = true;
       if (result.error) changed = true;
+    }
+    if (propagateGoalBlocked(goal, now)) changed = true;
+    if (worktreeEnabled && syncGoalWorktreeActiveFields(goal, now)) {
+      changed = true;
     }
     const pendingGoalEntries = readQueueEntries(project).filter(
       (entry) =>
@@ -7746,11 +10727,45 @@ async function advanceGoalLocked(project, state, goal, nowMs = Date.now()) {
   return { changed, goal };
 }
 
-async function advanceRunningGoals(project) {
+async function drainPendingGoalAdvances(project) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    const pending = readPendingGoalAdvances(project);
+    if (pending.length === 0) return { ok: true, drained: pass };
+    const stateResult = readGoalState(project);
+    if (stateResult.ok) {
+      for (const entry of pending) {
+        const goal = stateResult.state.goals.find(
+          (item) => item.goalId === entry.goalId,
+        );
+        if (!goal || goal.status !== "running") {
+          clearPendingGoalAdvance(project, entry.goalId);
+        }
+      }
+    }
+    if (readPendingGoalAdvances(project).length === 0) {
+      return { ok: true, drained: pass };
+    }
+    const result = await advanceRunningGoals(project, {
+      fromDrain: true,
+      lockMaxAttempts: 250,
+    });
+    if (!result.ok) return result;
+    if (result.lockFailures > 0) {
+      return {
+        ok: true,
+        pending: readPendingGoalAdvances(project).length,
+        lockFailures: result.lockFailures,
+      };
+    }
+  }
+  return { ok: true, pending: readPendingGoalAdvances(project).length };
+}
+
+async function advanceRunningGoals(project, options = {}) {
   const initial = readGoalState(project);
   if (!initial.ok) return { ok: false, code: initial.code, error: initial.error };
   if (initial.state.goals.some((goal) => goal.shutdown?.status === "pending")) {
-    const recoveryLock = acquireGoalLock(project);
+    const recoveryLock = acquireGoalLock(project, { maxAttempts: 750 });
     if (recoveryLock) {
       try {
         const loaded = readGoalState(project);
@@ -7772,23 +10787,49 @@ async function advanceRunningGoals(project) {
   const runningIds = initial.state.goals
     .filter((goal) => goal.status === "running")
     .map((goal) => goal.goalId);
-  if (runningIds.length === 0) return { ok: true, advanced: 0 };
+  if (runningIds.length === 0) {
+    for (const entry of readPendingGoalAdvances(project)) {
+      clearPendingGoalAdvance(project, entry.goalId);
+    }
+    return { ok: true, advanced: 0, lockFailures: 0, pending: 0 };
+  }
   let advanced = 0;
+  let lockFailures = 0;
   for (const goalId of runningIds) {
-    const lockFile = acquireGoalLock(project);
-    if (!lockFile) continue;
+    const lockFile = acquireGoalLock(project, {
+      maxAttempts: Number(options.lockMaxAttempts) || 1000,
+    });
+    if (!lockFile) {
+      markPendingGoalAdvance(project, goalId);
+      lockFailures += 1;
+      continue;
+    }
+    const lockAcquiredAt = Date.now();
     try {
       const loaded = readGoalState(project);
       if (!loaded.ok) continue;
       const goal = loaded.state.goals.find((item) => item.goalId === goalId);
-      if (!goal || goal.status !== "running") continue;
+      if (!goal || goal.status !== "running") {
+        clearPendingGoalAdvance(project, goalId, lockAcquiredAt);
+        continue;
+      }
       await advanceGoalLocked(project, loaded.state, goal, Date.now());
+      clearPendingGoalAdvance(project, goalId, lockAcquiredAt);
       advanced += 1;
     } finally {
       releaseGoalLock(lockFile);
     }
   }
-  return { ok: true, advanced };
+  const remaining = readPendingGoalAdvances(project);
+  if (!options.fromDrain && lockFailures === 0 && remaining.length > 0) {
+    await drainPendingGoalAdvances(project);
+  }
+  return {
+    ok: true,
+    advanced,
+    lockFailures,
+    pending: readPendingGoalAdvances(project).length,
+  };
 }
 
 async function goalStartCommand(project, key, args, options = {}) {
@@ -7816,8 +10857,47 @@ async function goalStartCommand(project, key, args, options = {}) {
     );
     return 2;
   }
+  const parallelismFlagPresent = hasOptionArg(args, "--parallelism");
+  if (options.allowStart === false && parallelismFlagPresent) {
+    printJson(
+      goalFailure(
+        "GOAL_PARALLELISM_ONLY_FOR_START",
+        "goal advance does not accept --parallelism; use goal start --parallelism auto|1|2|3 to override worktree parallelism.",
+        { project, projectKey: key, goalId },
+      ),
+    );
+    return 2;
+  }
+  let requestedParallelismOverride = null;
+  if (parallelismFlagPresent) {
+    const rawParallelism = String(readOptionArg(args, "--parallelism") ?? "")
+      .trim()
+      .toLowerCase();
+    if (rawParallelism === "auto") {
+      requestedParallelismOverride = "auto";
+    } else if (/^[123]$/.test(rawParallelism)) {
+      requestedParallelismOverride = Number(rawParallelism);
+    } else {
+      printJson(
+        goalFailure(
+          "INVALID_GOAL_PARALLELISM",
+          "--parallelism must be auto or an integer from 1 to 3.",
+          {
+            project,
+            projectKey: key,
+            goalId,
+            parallelism: rawParallelism,
+          },
+        ),
+      );
+      return 2;
+    }
+  }
   const lockFile = acquireGoalLock(project);
   if (!lockFile) {
+    if (options.allowStart === false && goalId) {
+      markPendingGoalAdvance(project, goalId);
+    }
     printJson(
       goalFailure("GOAL_LOCK_BUSY", "Another Goal operation is in progress for this project.", {
         project,
@@ -7898,6 +10978,48 @@ async function goalStartCommand(project, key, args, options = {}) {
     }
     const now = new Date().toISOString();
     let changed = false;
+    if (requestedParallelismOverride !== null && !goalWorktreeEnabled(goal)) {
+      printJson(
+        goalFailure(
+          "WORKTREE_NOT_ENABLED",
+          "--parallelism requires a worktree-enabled Goal.",
+          { project, projectKey: key, goalId },
+        ),
+      );
+      return 2;
+    }
+    if (goalWorktreeEnabled(goal)) {
+      if (ensureGoalWorktreeRuntime(goal, now)) changed = true;
+      if (requestedParallelismOverride !== null) {
+        goal.worktree.parallelismOverride = requestedParallelismOverride;
+        goal.worktree.requestedParallelism = requestedParallelismOverride;
+        goal.worktree.effectiveParallelism =
+          requestedParallelismOverride === "auto"
+            ? 3
+            : requestedParallelismOverride;
+        goal.worktree.updatedAt = now;
+        goal.updatedAt = now;
+        changed = true;
+      }
+      const preflight = ensureGoalWorktreePreflight(project, goal, now);
+      if (preflight.changed) changed = true;
+      if (!preflight.ok) {
+        if (preflight.changed) writeGoalState(project, state);
+        printJson(
+          goalFailure(
+            preflight.code || "WORKTREE_PREFLIGHT_FAILED",
+            preflight.error || "Worktree preflight failed.",
+            {
+              project,
+              projectKey: key,
+              goalId,
+              worktree: goalReportWorktree(goal),
+            },
+          ),
+        );
+        return 2;
+      }
+    }
     if (
       hasFlag(args, "--allow-shutdown") &&
       !goal.shutdownAuthorizedAt
@@ -7947,6 +11069,7 @@ async function goalStartCommand(project, key, args, options = {}) {
     return 0;
   } finally {
     releaseGoalLock(lockFile);
+    await drainPendingGoalAdvances(project);
   }
 }
 
@@ -8136,6 +11259,7 @@ async function goalDecisionCommand(project, key, args) {
     return 0;
   } finally {
     releaseGoalLock(lockFile);
+    await drainPendingGoalAdvances(project);
   }
 }
 
@@ -8312,6 +11436,7 @@ async function goalCommand(args) {
             deadlineMode: goalDeadlineMode(existing),
             taskCount: existing.tasks.length,
             tasks: existing.tasks.map(goalTaskSummary),
+            worktree: goalReportWorktree(existing),
             message: "Goal already exists with identical spec.",
           });
           return 0;
@@ -8359,12 +11484,14 @@ async function goalCommand(args) {
         deadlineMode: goalDeadlineMode(goal),
         taskCount: goal.tasks.length,
         tasks: goal.tasks.map(goalTaskSummary),
+        worktree: goalReportWorktree(goal),
         message:
           "Goal created in goal state only; no tasks were queued or dispatched.",
       });
       return 0;
     } finally {
       releaseGoalLock(lockFile);
+      await drainPendingGoalAdvances(project);
     }
   }
   if (action === "list") {
@@ -8429,6 +11556,9 @@ async function goalCommand(args) {
       goal = goals[0];
     }
     const safeGoal = sanitizeGoalForOutput(goal);
+    if (!safeGoal.worktree) {
+      safeGoal.worktree = goalReportWorktree(goal);
+    }
     const tasks = Array.isArray(safeGoal.tasks) ? safeGoal.tasks : [];
     printJson({
       ok: true,
@@ -8500,6 +11630,9 @@ function usage() {
   );
   console.log(
     "  M4 report/shutdown: goal report renders JSON/markdown/text progress or final report (pure read). Optional shutdown is disabled by default and requires BOTH stopPolicy.shutdown=true AND an explicit goal start --allow-shutdown authorization (persisted as shutdownAuthorizedAt); otherwise shutdown status is not_requested/not_authorized and no command runs. Supported platforms: Windows (shutdown.exe /s /t 60) and Linux (systemctl poweroff --no-wall); other platforms record unsupported. Tests/dry-run use AISWITCH_COLLAB_SHUTDOWN_DRY_RUN=1 and never spawn a real shutdown; crash-pending attempts recover as failed without retry.",
+  );
+  console.log(
+    "  M5 worktree (optional, default shared): spec.worktree {enabled:true, parallelism:\"auto\"|1|2|3, baseRef:\"main\", mergeToMain:true, sharedDirectories:[\"node_modules\"]}. Preflight requires a clean git repo root, existing local baseRef, creates managed integration worktree on branch aiswitch/<goalId>/integration and task worktrees on branches aiswitch/<goalId>/task-<taskId>, merges successful task commits locally into the integration branch, and (when all tasks are done, main is clean on baseRef, mergeToMain=true) locally merges into main without push/release. M5-B runs up to the effective lane limit (auto=3 hard cap, or 1-3; goal start --parallelism auto|1|2|3 overrides), gates lanes by dependsOn and conservative allowedPaths overlap, serializes integration merges, and preserves managed worktrees/branches for conflicts/manual decisions while never removing manual worktrees.",
   );
   console.log("  status --project <dir> [--role <role>]");
   console.log("  jobs --project <dir> [--role <role>]");
@@ -8766,6 +11899,15 @@ export {
   goalReport,
   buildGoalReport,
   sanitizeGoalForOutput,
+  goalAllowedPathStaticPrefix,
+  goalAllowedPathsConflict,
+  goalAllowedPathsConflictDetail,
+  goalPathMatchesAllowedPatterns,
+  classifyTaskWorktreeChanges,
+  validateGoalSharedDirectoryEntry,
+  validateGoalWorktreeJobScope,
+  goalWorktreeEffectiveParallelism,
+  goalWorktreeRequestedParallelism,
   formatGoalReportMarkdown,
   renderGoalReportText,
   buildGoalShutdownInvocation,

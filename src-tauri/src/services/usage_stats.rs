@@ -3557,6 +3557,12 @@ fn find_direct_model_pricing_row(
         if let Some(stripped) = strip_model_date_suffix(&candidate) {
             queue.push_back(stripped);
         }
+        if let Some(stripped) = strip_gateway_auto_prefix(&candidate) {
+            queue.push_back(stripped);
+        }
+        if let Some(dotted) = dashed_version_dot(&candidate) {
+            queue.push_back(dotted);
+        }
     }
 
     for candidate in &candidates {
@@ -3926,6 +3932,16 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
         if let Some(stripped) = strip_reasoning_effort_suffix(&candidate) {
             push_derived(&mut queue, stripped);
         }
+        // Some gateways prefix canonical model IDs with `auto-`
+        // (`group/auto-deepseek-v4-1-flash` -> `auto-deepseek-v4-1-flash`).
+        // Only strip it as an exact-only candidate: an unknown or suffixed
+        // `auto-*` ID must not borrow a sibling's price through prefix matching.
+        if let Some(stripped) = strip_gateway_auto_prefix(&candidate) {
+            queue.push_back(PricingCandidate {
+                model_id: stripped,
+                allow_prefix_match: false,
+            });
+        }
         // Fireworks spells version dots as `p` (`accounts/fireworks/models/glm-5p3`,
         // `deepseek-v4p1-flash`); try the dotted name the pricing table uses. Exact-only,
         // so a missing dotted row never borrows a longer sibling's price by prefix.
@@ -4028,6 +4044,16 @@ fn push_unique_candidate(
     }
     candidates.push(candidate);
     true
+}
+
+/// Strip a leading gateway `auto-` prefix from an already-cleaned model ID
+/// (`auto-deepseek-v4-1-flash` -> `deepseek-v4-1-flash`). Callers treat the
+/// result as an exact-only candidate so unknown `auto-*` variants stay unpriced.
+fn strip_gateway_auto_prefix(model_id: &str) -> Option<String> {
+    model_id
+        .strip_prefix("auto-")
+        .filter(|stripped| !stripped.is_empty())
+        .map(str::to_owned)
 }
 
 fn strip_known_model_namespace(model_id: &str) -> Option<String> {

@@ -267,6 +267,7 @@ fn codex_table_has_column(conn: &Connection, table: &str, column: &str) -> bool 
         return false;
     };
     let found = rows.filter_map(Result::ok).any(|name| name == column);
+    drop(stmt);
     found
 }
 

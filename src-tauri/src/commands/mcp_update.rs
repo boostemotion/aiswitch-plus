@@ -672,8 +672,7 @@ async fn load_mcp_server(
     server_id: &str,
 ) -> Result<McpServer, String> {
     let target = server_id.to_string();
-    let servers =
-        super::run_db_task(state, move |state| McpService::get_all_servers(state)).await?;
+    let servers = super::run_db_task(state, McpService::get_all_servers).await?;
     servers
         .get(server_id)
         .cloned()
@@ -700,8 +699,7 @@ pub(crate) fn classify_mcp_update_targets(
 pub async fn get_all_mcp_update_statuses(
     state: State<'_, AppState>,
 ) -> Result<Vec<McpUpdateStatus>, String> {
-    let servers =
-        super::run_db_task(&state, move |state| McpService::get_all_servers(state)).await?;
+    let servers = super::run_db_task(&state, McpService::get_all_servers).await?;
     let (mut statuses, targets) = classify_mcp_update_targets(servers);
     use futures::stream::{self, StreamExt};
     let fetched: Vec<McpUpdateStatus> =
@@ -715,20 +713,6 @@ pub async fn get_all_mcp_update_statuses(
     statuses.extend(fetched);
     statuses.sort_by(|left, right| left.server_id.cmp(&right.server_id));
     Ok(statuses)
-}
-
-#[tauri::command]
-pub async fn get_mcp_update_status(
-    state: State<'_, AppState>,
-    server_id: String,
-) -> Result<McpUpdateStatus, String> {
-    let server = load_mcp_server(&state, &server_id).await?;
-    let Some(source) = detect_npm_mcp(&server.server) else {
-        return Ok(unsupported_status(&server_id));
-    };
-    let resolved = resolve_npm_mcp(&source);
-    let latest = fetch_npm_latest_info(&resolved.package).await;
-    Ok(build_update_status(&server_id, Some(resolved), latest))
 }
 
 #[tauri::command]

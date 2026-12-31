@@ -5637,6 +5637,11 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
             "deepseek-v4.1-flash",
         ),
         ("minimax/m3.1-flash", "minimax-m3.1-flash"),
+        ("deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+        ("auto/deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+        ("group/auto-deepseek-v4-1-flash", "deepseek-v4.1-flash"),
+        ("group/auto-deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+        ("group/auto-kimi-k3-2-flash", "kimi-k3.2-flash"),
     ] {
         let expected = find_model_pricing_row(&conn, base)?;
         assert!(expected.is_some(), "{base} should be seeded");
@@ -5645,7 +5650,55 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
             expected,
             "{preset_id} should price like {base}"
         );
+        if preset_id.starts_with("group/auto-") {
+            assert_eq!(
+                find_direct_model_pricing_row(&*conn, preset_id)?,
+                expected,
+                "direct lookup for {preset_id} should price like {base}"
+            );
+        }
     }
+    // The `auto-` gateway prefix is exact-only: unknown or suffix-variant IDs must not
+    // borrow a neighboring canonical model's price.
+    for unpriced in [
+        "group/auto-zz-9-1-flash",
+        "group/auto-deepseek-v4-1-flash-fast",
+        "group/auto-deepseek-v4-1-flash-free",
+        "group/auto-deepseek-v4-1-flash-eco",
+    ] {
+        assert_eq!(
+            find_model_pricing_row(&conn, unpriced)?,
+            None,
+            "{unpriced} must stay unpriced"
+        );
+        assert_eq!(find_direct_model_pricing_row(&*conn, unpriced)?, None);
+    }
+    assert_eq!(strip_gateway_auto_prefix("auto-"), None);
+    assert_eq!(
+        strip_gateway_auto_prefix("auto-deepseek-v4-1-flash").as_deref(),
+        Some("deepseek-v4-1-flash")
+    );
+    // Explicit user-configured alias rows keep priority over the exact stripped fallback.
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES ('group/auto-deepseek-v4-1-flash', 'Custom Group Alias', '9', '9', '0', '0'),
+                 ('auto-deepseek-v4-1-flash', 'Custom Auto Alias', '7', '7', '0', '0')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "group/auto-deepseek-v4-1-flash")?
+            .expect("custom group alias row")
+            .0,
+        "9"
+    );
+    assert_eq!(
+        find_model_pricing_row(&conn, "auto-deepseek-v4-1-flash")?
+            .expect("custom auto alias row")
+            .0,
+        "7"
+    );
 
     // The vendor rejoin only applies to shortened names and stays exact-only.
     assert_eq!(
@@ -5673,6 +5726,116 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
         fireworks_version_dots("llama-v3p1-405b").as_deref(),
         Some("llama-v3.1-405b")
     );
+    Ok(())
+}
+
+#[test]
+fn test_backfill_prices_gateway_auto_prefix_alias_from_canonical_row() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model, pricing_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                    total_cost_usd, latency_ms, status_code, cost_multiplier, created_at, data_source
+                ) VALUES (
+                    'pi-auto-deepseek-alias', 'tokey', 'pi',
+                    'group/auto-deepseek-v4-1-flash', 'auto/deepseek-v4.1-flash',
+                    'group/auto-deepseek-v4-1-flash',
+                    1000000, 1000000, 1000000, 1000000,
+                    '0', '0', '0', '0',
+                    '0', 100, 200, '1', 1000, 'pi_session'
+                )",
+            [],
+        )?;
+    }
+
+    assert_eq!(db.backfill_missing_usage_costs()?, 1);
+    {
+        let conn = lock_conn!(db.conn);
+        let row = conn.query_row(
+            "SELECT model, request_model, pricing_model, input_cost_usd, output_cost_usd,
+                    cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id = 'pi-auto-deepseek-alias'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            },
+        )?;
+        assert_eq!(row.0, "group/auto-deepseek-v4-1-flash");
+        assert_eq!(row.1, "auto/deepseek-v4.1-flash");
+        assert_eq!(row.2, "group/auto-deepseek-v4-1-flash");
+        assert_eq!(row.3, "0.300000");
+        assert_eq!(row.4, "1.200000");
+        assert_eq!(row.5, "0.006000");
+        assert_eq!(row.6, "0.000000");
+        assert_eq!(row.7, "1.506000");
+    }
+    // Re-running backfill is idempotent: the row already has cost and is not touched again.
+    assert_eq!(db.backfill_missing_usage_costs()?, 0);
+    {
+        let conn = lock_conn!(db.conn);
+        let (pricing_model, total_cost): (String, String) = conn.query_row(
+            "SELECT pricing_model, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id = 'pi-auto-deepseek-alias'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(pricing_model, "group/auto-deepseek-v4-1-flash");
+        assert_eq!(total_cost, "1.506000");
+
+        // Scoped backfill also normalizes the `group/auto-*` alias to the canonical
+        // resolved model (dashed version -> dotted pricing row).
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model, pricing_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+                    total_cost_usd, latency_ms, status_code, cost_multiplier, created_at, data_source
+                ) VALUES (
+                    'pi-auto-kimi-alias', 'tokey', 'pi',
+                    'group/auto-kimi-k3-2-flash', 'auto/kimi-k3.2-flash',
+                    'group/auto-kimi-k3-2-flash',
+                    1000000, 0, 0, 0,
+                    '0', '0', '0', '0',
+                    '0', 100, 200, '1', 1000, 'pi_session'
+                )",
+            [],
+        )?;
+    }
+
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k3.2-flash")?,
+        1
+    );
+    {
+        let conn = lock_conn!(db.conn);
+        let (pricing_model, total_cost): (String, String) = conn.query_row(
+            "SELECT pricing_model, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id = 'pi-auto-kimi-alias'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(pricing_model, "group/auto-kimi-k3-2-flash");
+        assert_eq!(total_cost, "0.300000");
+    }
+    assert_eq!(
+        db.backfill_missing_usage_costs_for_model("kimi-k3.2-flash")?,
+        0
+    );
+
     Ok(())
 }
 
